@@ -21,7 +21,6 @@ import {
   firebaseAuth,
   googleProvider,
   hasFirebaseConfig,
-  IS_STAGING,
 } from '@/lib/firebase';
 import { LanguageSelect, useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
@@ -53,7 +52,7 @@ export function AuthModal({
 }: AuthModalProps) {
   const { t, lang } = useLanguage();
   const [authTab, setAuthTab] = useState<'dummy' | 'live'>(
-    IS_STAGING ? 'dummy' : 'live'
+    process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' ? 'dummy' : 'live'
   );
   const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signin');
   const [name, setName] = useState('');
@@ -75,7 +74,9 @@ export function AuthModal({
 
   useEffect(() => {
     if (!open) {
-      setAuthTab(IS_STAGING ? 'dummy' : 'live');
+      setAuthTab(
+        process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' ? 'dummy' : 'live'
+      );
       setMode('signin');
       setName('');
       setEmail('');
@@ -183,7 +184,12 @@ export function AuthModal({
 
   const handleDummyEmailSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!IS_STAGING || !onStagingDummyEmailLogin) return;
+    if (
+      process.env.NEXT_PUBLIC_PORTAL_ENV !== 'staging' ||
+      !onStagingDummyEmailLogin
+    ) {
+      return;
+    }
     setDummyError(null);
     const res = onStagingDummyEmailLogin(dummyEmail, dummyPassword);
     if (!res.ok) {
@@ -198,17 +204,23 @@ export function AuthModal({
       open={open}
       onClose={onClose}
       labelledBy="auth-modal-title"
-      maxWidthClass={IS_STAGING && authTab === 'dummy' ? 'max-w-xl' : 'max-w-md'}
+      maxWidthClass={
+        process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' && authTab === 'dummy'
+          ? 'max-w-xl'
+          : 'max-w-md'
+      }
     >
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-success">
-            {IS_STAGING && authTab === 'dummy' ? (
+            {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' &&
+            authTab === 'dummy' ? (
               <FlaskConical className="h-3.5 w-3.5" />
             ) : (
               <ShieldCheck className="h-3.5 w-3.5" />
             )}
-            {IS_STAGING && authTab === 'dummy'
+            {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' &&
+            authTab === 'dummy'
               ? t('stagingTestLogin')
               : lang === 'fr'
                 ? 'Accès Vitara vérifié'
@@ -224,7 +236,8 @@ export function AuthModal({
               id="auth-modal-title"
               className="font-serif-editorial text-2xl font-medium text-[var(--text-primary)]"
             >
-              {IS_STAGING && authTab === 'dummy'
+              {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' &&
+              authTab === 'dummy'
                 ? t('stagingTestLogin')
                 : lang === 'fr'
                   ? 'Connexion à Vitara'
@@ -232,7 +245,8 @@ export function AuthModal({
             </h2>
           </div>
           <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
-            {IS_STAGING && authTab === 'dummy'
+            {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' &&
+            authTab === 'dummy'
               ? t('stagingTestLoginSub')
               : t('authSub')}
           </p>
@@ -255,7 +269,7 @@ export function AuthModal({
       </div>
 
       {/* Staging-only switcher between Dummy Test Login & Live Work Account */}
-      {IS_STAGING && (
+      {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' && (
         <div className="mt-4 flex rounded-xl bg-[var(--bg-elevated)] p-1 text-xs">
           <button
             type="button"
@@ -283,7 +297,8 @@ export function AuthModal({
       )}
 
       {/* STAGING-ONLY DUMMY LOGIN PANEL */}
-      {IS_STAGING && authTab === 'dummy' ? (
+      {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' &&
+      authTab === 'dummy' ? (
         <div className="mt-4 space-y-4">
           <div className="grid gap-2 sm:grid-cols-2">
             {STAGING_DUMMY_ACCOUNTS.map((acct) => {
@@ -589,17 +604,19 @@ export function AuthModal({
         </div>
       )}
 
-      <div className="mt-4 border-t border-[var(--border-subtle)] pt-3 text-center">
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-        >
-          {lang === 'fr'
-            ? 'Continuer en mode Aperçu'
-            : 'Continue in Preview Mode'}
-        </button>
-      </div>
+      {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' && (
+        <div className="mt-4 border-t border-[var(--border-subtle)] pt-3 text-center">
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            {lang === 'fr'
+              ? 'Continuer en mode Aperçu'
+              : 'Continue in Preview Mode'}
+          </button>
+        </div>
+      )}
     </ModalFrame>
   );
 }

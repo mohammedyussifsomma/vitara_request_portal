@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { RequestRecord } from '@/domain/types';
-import { declineRequestSchema } from '@/domain/validation';
+import { declineRequestSchema, formatValidationError } from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
 import { useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
@@ -48,7 +48,7 @@ export function DeclineModal({
       complianceNote: complianceCheck ? reason : null,
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Provide a clear reason.');
+      setError(formatValidationError(parsed.error.issues[0]?.message, lang));
       return;
     }
 

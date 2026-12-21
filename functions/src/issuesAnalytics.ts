@@ -831,16 +831,44 @@ export async function runReportedIssuesAnalysis(input: {
       topVersions: versions,
       sampleReportIds: sampleIds,
       attachmentCount: bucket.attachments,
-      summary: `${occurrences} open field report(s) from ${affectedUsers} user(s) across ${orgs.join(', ') || 'multiple orgs'} with ${bucket.attachments} Firebase Storage evidence file(s).`,
+      summary: `${occurrences} open field report(s) from ${affectedUsers} user(s) across ${orgs.join(', ') || 'multiple orgs'} with ${bucket.attachments} uploaded screenshot(s) & attachment(s).`,
       suggestedTeam: bucket.rule.suggestedTeam,
       suggestedPriority:
         severity === 'Critical' || severity === 'High'
           ? 'Requester scored P1'
           : 'Requester scored P2',
       draftRequestTitle: `Fix TreeSyt ${bucket.rule.title}`,
-      draftRequestProblem: `Field issue analysis (${userReportsCollection}, ${input.days}d window) surfaced ${occurrences} open user reports affecting ${affectedUsers} user(s) across ${orgs.join(', ') || 'TreeSyt field orgs'} (${bucket.attachments} Storage attachment(s)).\n\nTop reported symptoms:\n${sampleQuotes}\n\nSample Firestore IDs: ${sampleIds.join(', ')}.`,
+      draftRequestProblem: `Field issue analysis (${input.env} workspace, last ${input.days} days) surfaced ${occurrences} open user reports affecting ${affectedUsers} user(s) across ${orgs.join(', ') || 'TreeSyt field orgs'} (${bucket.attachments} uploaded attachment(s)).\n\nTop reported symptoms:\n${sampleQuotes}\n\nSample report IDs: ${sampleIds.join(', ')}.`,
     });
   }
+
+  const formatPlainServiceArea = (endpoint: string): string => {
+    const lower = endpoint.toLowerCase();
+    if (lower.includes('login') || lower.includes('auth') || lower.includes('token')) {
+      return 'Account Sign-In';
+    }
+    if (lower.includes('inventory') || lower.includes('bag') || lower.includes('warehouse')) {
+      return 'Warehouse & Bag Sync';
+    }
+    if (lower.includes('pre') || lower.includes('purchase') || lower.includes('payment')) {
+      return 'Purchase & Payment Sync';
+    }
+    if (lower.includes('farmer') || lower.includes('member') || lower.includes('kyc')) {
+      return 'Farmer Profile Sync';
+    }
+    if (lower.includes('sync') || lower.includes('upload') || lower.includes('media')) {
+      return 'Offline Data & Photo Upload';
+    }
+    const lastSegment = endpoint
+      .split('/')
+      .filter((s) => s && !s.startsWith(':') && s !== 'api' && !/^v\d+$/i.test(s))
+      .slice(-1)[0];
+    if (lastSegment) {
+      const clean = lastSegment.replace(/[-_]+/g, ' ');
+      return `${clean.charAt(0).toUpperCase()}${clean.slice(1)} Sync`;
+    }
+    return 'Mobile App Sync';
+  };
 
   for (const ep of endpointMap.values()) {
     const has5xx = Array.from(ep.errorCodes).some((c) => c >= 500);
@@ -848,6 +876,7 @@ export async function runReportedIssuesAnalysis(input: {
     const severity = severityFromMetrics(ep.count, ep.users.size, has5xx);
     const codes = Array.from(ep.errorCodes).sort((a, b) => a - b);
     const orgs = Array.from(ep.orgs).slice(0, 4);
+    const plainServiceArea = formatPlainServiceArea(ep.endpoint);
     const suggestedTeam =
       ep.endpoint.includes('pre') || ep.endpoint.includes('payment')
         ? 'Finance'
@@ -857,8 +886,8 @@ export async function runReportedIssuesAnalysis(input: {
 
     clusters.push({
       id: `cluster-net-${ep.key.replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase()}`,
-      title: `API Failure: ${ep.method} ${ep.endpoint}`,
-      category: 'Backend & Network Errors',
+      title: `Connection Failure: ${plainServiceArea}`,
+      category: 'Connection & Sync Errors',
       severity,
       source: 'network_errors',
       occurrences: ep.count,
@@ -867,14 +896,14 @@ export async function runReportedIssuesAnalysis(input: {
       topVersions: [],
       sampleReportIds: ep.ids.slice(0, 4),
       attachmentCount: 0,
-      summary: `${ep.count} failure(s) (${codes.join(', ')}) impacting ${ep.users.size} user(s). Sample: ${ep.sampleMessage}`,
+      summary: `${ep.count} failure(s) (error code ${codes.join(', ')}) impacting ${ep.users.size} user(s). Sample: ${ep.sampleMessage}`,
       suggestedTeam,
       suggestedPriority:
         severity === 'Critical' || severity === 'High'
           ? 'Requester scored P1'
           : 'Requester scored P2',
-      draftRequestTitle: `Stabilize ${ep.method} ${ep.endpoint} (${codes.join('/')})`,
-      draftRequestProblem: `Network telemetry (${networkErrorsCollection}) logged ${ep.count} failure(s) for ${ep.method} ${ep.endpoint} with HTTP status ${codes.join(', ')}, affecting ${ep.users.size} field user(s) across ${orgs.join(', ') || 'TreeSyt orgs'}.\n\nRepresentative error response: ${ep.sampleMessage}\nSample log IDs: ${ep.ids.slice(0, 4).join(', ')}.`,
+      draftRequestTitle: `Fix TreeSyt ${plainServiceArea} (${codes.join('/')})`,
+      draftRequestProblem: `Field connection summary (${input.env} workspace, last ${input.days} days) logged ${ep.count} failure(s) during ${plainServiceArea} (error code ${codes.join(', ')}), affecting ${ep.users.size} field user(s) across ${orgs.join(', ') || 'TreeSyt orgs'}.\n\nRepresentative error message: ${ep.sampleMessage}\nSample report IDs: ${ep.ids.slice(0, 4).join(', ')}.`,
     });
   }
 

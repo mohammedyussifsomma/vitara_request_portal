@@ -968,6 +968,17 @@ export async function executePortalTool(
               : `I couldn't find request "${refText}" to draft a product spec for.`,
           };
         }
+        if (found.status === 'Withdrawn' || found.status === 'Declined') {
+          return {
+            toolName,
+            toolLabel: localizedLabel ?? spec.label,
+            ok: false,
+            reply: isFr
+              ? `Impossible de rédiger une spécification produit pour **${found.displayId}** car cette demande est clôturée (${translateStatus(found.status, 'fr')}).`
+              : `Cannot draft a Product Spec for **${found.displayId}** because it is closed (${found.status}).`,
+            requestRefs: [toRequestRef(found)],
+          };
+        }
         const drafted = await draftPrdWithFirebaseAi(
           found,
           ctx.vision,
@@ -988,7 +999,12 @@ export async function executePortalTool(
       }
 
       case 'export_excel_workbook': {
-        await exportPortalWorkbook(ctx.requests, ctx.roadmap, ctx.vision);
+        await exportPortalWorkbook(
+          ctx.requests,
+          ctx.roadmap,
+          ctx.vision,
+          isFr ? 'fr' : 'en'
+        );
         return {
           toolName,
           toolLabel: localizedLabel ?? spec.label,
@@ -1013,7 +1029,13 @@ export async function executePortalTool(
         }
         const lines = ctx.connectors.map(
           (c) =>
-            `• **${c.name}** (${c.teamFilter}) — ${
+            `• **${c.name}** (${
+              c.teamFilter === 'ALL'
+                ? isFr
+                  ? 'Toutes les équipes'
+                  : 'All teams'
+                : translateTeam(c.teamFilter, isFr ? 'fr' : 'en')
+            }) — ${
               c.enabled
                 ? isFr
                   ? 'Actif'
@@ -1316,8 +1338,51 @@ function detectDeterministicIntent(
     };
   }
 
-  // 3. Explicit ID lookup, watch, or PRD draft
-  const idMatch = text.match(/\b(REQ-\d+|L\d+|F\d+|O\d+|PRD-\d+)\b/i);
+  // 3a. Product Spec lookup (SPEC-001 or legacy PRD-001) -> look up in Product Hub specs cleanly
+  const specMatch = text.match(/\b((?:SPEC|PRD)-\d+)\b/i);
+  if (specMatch) {
+    const rawToken = specMatch[1].toUpperCase();
+    const numericSuffix = rawToken.replace(/^(?:SPEC|PRD)-/i, '');
+    if (!ctx.canViewProductHub) {
+      return {
+        directReply: isFr
+          ? 'L’Espace Produit (spécifications produit) n’est pas activé pour votre compte.'
+          : 'Product Hub (Product Specs) is not enabled for your account.',
+        suggestedPrompts: tools.slice(0, 3).map((t) => t.examplePrompt),
+      };
+    }
+    const foundSpec = ctx.prds.find((p) => {
+      const codeUpper = p.code.toUpperCase();
+      return (
+        codeUpper === rawToken ||
+        codeUpper === `SPEC-${numericSuffix}` ||
+        codeUpper === `PRD-${numericSuffix}` ||
+        p.id.toLowerCase() === `prd-${numericSuffix}`
+      );
+    });
+    if (foundSpec) {
+      if (ctx.allowedTabs.includes('product')) {
+        ctx.navigateTab('product');
+      }
+      return {
+        directReply: isFr
+          ? `**${foundSpec.code} — ${foundSpec.title}**\n• Équipe : **${translateTeam(foundSpec.ownerTeam, 'fr')}** · Statut : **${foundSpec.status}**\n• Résumé : ${foundSpec.summary}\n\nVue ouverte sur **Espace Produit**.`
+          : `**${foundSpec.code} — ${foundSpec.title}**\n• Team: **${foundSpec.ownerTeam}** · Status: **${foundSpec.status}**\n• Summary: ${foundSpec.summary}\n\nOpened **Product Hub** so you can read the full specification.`,
+        suggestedPrompts: isFr
+          ? ['Ouvrir Espace Produit', 'Afficher le classement des candidats de cycle']
+          : ['Open Product Hub', 'Show sprint candidates ranking'],
+      };
+    }
+    return {
+      directReply: isFr
+        ? `Aucune spécification produit trouvée pour **${rawToken}**. Vous pouvez consulter toutes les spécifications dans **Espace Produit**.`
+        : `No Product Spec found matching **${rawToken}**. You can browse all specs in **Product Hub**.`,
+      suggestedPrompts: isFr ? ['Ouvrir Espace Produit'] : ['Open Product Hub'],
+    };
+  }
+
+  // 3b. Explicit Request ID lookup, watch, or Product Spec draft
+  const idMatch = text.match(/\b(REQ-\d+|L\d+|F\d+|O\d+)\b/i);
   if (idMatch) {
     const idToken = idMatch[1].toUpperCase();
     if (
@@ -1382,7 +1447,7 @@ function detectDeterministicIntent(
 
   if (
     allowedNames.has('list_connected_tools') &&
-    /\b(connected tool|outils connectés|integration|google chat|slack|connector)\b/i.test(
+    /\b(connected tools?|outils? connectés?|integrations?|google chat|slack|connectors?)\b/i.test(
       lower
     ) &&
     !/\b(need|besoin|add|create|créer|request|demande|issue|bug|feature|want)\b/i.test(
@@ -1436,9 +1501,9 @@ function detectDeterministicIntent(
     return { toolName: 'get_portal_summary', args: {} };
   }
 
-  // 8. Search / filter existing requests (H5: extract English & French status terms cleanly)
+  // 8. Search / filter existing requests (H5 + F7: extract English & French verbs/status terms cleanly)
   if (
-    /^(show|find|list|search|which|what requests|filter|afficher|chercher|lister|quelles demandes)\b/i.test(
+    /^(show|find|list|search|which|what requests|filter|afficher|chercher|lister|montrer|voir|trouver|filtrer|quelles? demandes?)\b/i.test(
       lower
     ) &&
     !/\b(create|créer|submit|soumettre|draft|rédiger|new request|nouvelle demande)\b/i.test(
@@ -1499,7 +1564,7 @@ function detectDeterministicIntent(
     ) {
       args.query = text
         .replace(
-          /^(show|find|list|search|which|what|afficher|chercher|lister)\s+(me\s+|moi\s+)?(all\s+|toutes\s+les\s+|les\s+)?/i,
+          /^(show|find|list|search|which|what|filter|afficher|chercher|lister|montrer|voir|trouver|filtrer)\s+(me\s+|moi\s+)?(all\s+|toutes\s+les\s+|les\s+|des\s+)?/i,
           ''
         )
         .replace(/\b(requests?|demandes?)\b/gi, '')

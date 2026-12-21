@@ -394,6 +394,34 @@ export function buildIssuesAnalysis(params: {
     });
   }
 
+  const formatPlainServiceArea = (endpoint: string): string => {
+    const lower = endpoint.toLowerCase();
+    if (lower.includes('login') || lower.includes('auth') || lower.includes('token')) {
+      return 'Account Sign-In';
+    }
+    if (lower.includes('inventory') || lower.includes('bag') || lower.includes('warehouse')) {
+      return 'Warehouse & Bag Sync';
+    }
+    if (lower.includes('pre') || lower.includes('purchase') || lower.includes('payment')) {
+      return 'Purchase & Payment Sync';
+    }
+    if (lower.includes('farmer') || lower.includes('member') || lower.includes('kyc')) {
+      return 'Farmer Profile Sync';
+    }
+    if (lower.includes('sync') || lower.includes('upload') || lower.includes('media')) {
+      return 'Offline Data & Photo Upload';
+    }
+    const lastSegment = endpoint
+      .split('/')
+      .filter((s) => s && !s.startsWith(':') && s !== 'api' && !/^v\d+$/i.test(s))
+      .slice(-1)[0];
+    if (lastSegment) {
+      const clean = lastSegment.replace(/[-_]+/g, ' ');
+      return `${clean.charAt(0).toUpperCase()}${clean.slice(1)} Sync`;
+    }
+    return 'Mobile App Sync';
+  };
+
   // Endpoint failure clusters
   for (const ep of endpointMap.values()) {
     const has5xx = Array.from(ep.errorCodes).some((c) => c >= 500);
@@ -401,6 +429,7 @@ export function buildIssuesAnalysis(params: {
     const severity = severityFromMetrics(ep.count, ep.users.size, has5xx);
     const codes = Array.from(ep.errorCodes).sort((a, b) => a - b);
     const orgs = Array.from(ep.orgs).slice(0, 4);
+    const plainServiceArea = formatPlainServiceArea(ep.endpoint);
     const suggestedTeam: TeamName = ep.endpoint.includes('pre') || ep.endpoint.includes('payment')
       ? 'Finance'
       : ep.endpoint.includes('inventory') || ep.endpoint.includes('bag')
@@ -409,7 +438,7 @@ export function buildIssuesAnalysis(params: {
 
     clusters.push({
       id: `cluster-net-${ep.key.replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase()}`,
-      title: `Connection Failure: ${ep.method} ${ep.endpoint}`,
+      title: `Connection Failure: ${plainServiceArea}`,
       category: 'Connection Errors',
       severity,
       source: 'network_errors',
@@ -419,14 +448,14 @@ export function buildIssuesAnalysis(params: {
       topVersions: [],
       sampleReportIds: ep.ids.slice(0, 4),
       attachmentCount: 0,
-      summary: `${ep.count} failure(s) (${codes.join(', ')}) impacting ${ep.users.size} user(s). Sample: ${ep.sampleMessage}`,
+      summary: `${ep.count} failure(s) (error code ${codes.join(', ')}) impacting ${ep.users.size} user(s). Sample: ${ep.sampleMessage}`,
       suggestedTeam,
       suggestedPriority:
         severity === 'Critical' || severity === 'High'
           ? 'Requester scored P1'
           : 'Requester scored P2',
-      draftRequestTitle: `Stabilize ${ep.method} ${ep.endpoint} (${codes.join('/')})`,
-      draftRequestProblem: `Mobile connection logs recorded ${ep.count} failure(s) for ${ep.method} ${ep.endpoint} (error code ${codes.join(', ')}), affecting ${ep.users.size} field user(s) across ${orgs.join(', ') || 'TreeSyt teams'}.\n\nRepresentative error message: ${ep.sampleMessage}\nReference IDs: ${ep.ids.slice(0, 4).join(', ')}.`,
+      draftRequestTitle: `Fix TreeSyt ${plainServiceArea} (${codes.join('/')})`,
+      draftRequestProblem: `Mobile connection summary recorded ${ep.count} failure(s) during ${plainServiceArea} (error code ${codes.join(', ')}), affecting ${ep.users.size} field user(s) across ${orgs.join(', ') || 'TreeSyt teams'}.\n\nRepresentative error message: ${ep.sampleMessage}\nSample report IDs: ${ep.ids.slice(0, 4).join(', ')}.`,
     });
   }
 

@@ -25,7 +25,7 @@ import {
   parseExcelWorkbookFile,
   type ParsedExcelRequestRow,
 } from '@/domain/excelUtils';
-import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
+import { getConceptExplanation } from '@/domain/explanations';
 import {
   buildTreesytFormAppsScript,
   composeTreesytFormRequest,
@@ -33,13 +33,13 @@ import {
   TREESYT_FORM_QUESTIONS,
 } from '@/domain/googleForm';
 import {
-  AI_BACKEND_LABELS,
   AI_BACKENDS,
-  AI_MODEL_LABELS,
   AI_MODELS,
   AUTOMATION_EVENTS,
   CONNECTOR_PROVIDERS,
-  CONNECTOR_PROVIDER_LABELS,
+  getAiBackendLabel,
+  getAiModelLabel,
+  getConnectorProviderLabel,
   TEAMS,
   type AiBackend,
   type AiModel,
@@ -56,11 +56,12 @@ import {
   type VisionConfig,
 } from '@/domain/types';
 import {
+  formatValidationError,
   isValidHttpsUrl,
   upsertConnectorSchema,
   validateConnectorWebhookUrl,
 } from '@/domain/validation';
-import { translateAutomationEvent } from '@/domain/i18n';
+import { translateAutomationEvent, translateTeam } from '@/domain/i18n';
 import { extractErrorMessage } from '@/lib/api';
 import { IS_STAGING } from '@/lib/firebase';
 import { generateExecutiveDigestWithFirebaseAi } from '@/lib/firebaseAi';
@@ -137,21 +138,6 @@ const FORM_WEBHOOK_URL =
   `https://us-central1-treesyt-3bac7.cloudfunctions.net/vrpGoogleFormWebhook${ENV_SUFFIX}`;
 const CHAT_WEBHOOK_URL =
   `https://us-central1-treesyt-3bac7.cloudfunctions.net/vrpGoogleChatWebhook${ENV_SUFFIX}`;
-
-const EVENT_LABELS: Record<string, string> = {
-  'request.created': 'New request submitted',
-  'request.updated': 'Request updated',
-  'unit.impact_requested': 'Unit check requested',
-  'digest.stale_requests': 'Weekly check summary',
-  'bulk.import': 'Spreadsheet bulk import',
-  'gdoc.import.vision': 'Vision doc imported',
-  'gdoc.import.prd': 'Product spec imported',
-  'gdoc.import.roadmap': 'Roadmap doc imported',
-};
-
-function formatEventLabel(event: string): string {
-  return EVENT_LABELS[event] ?? event;
-}
 
 export function IntakeTab({
   intakeSettings,
@@ -597,8 +583,8 @@ function doPost(e) {
                       : 'Active AI Mode & Automation Policy'}
                   </h3>
                   <InfoHint
-                    title={CONCEPT_EXPLANATIONS.ai_assistant.title}
-                    content={CONCEPT_EXPLANATIONS.ai_assistant.body}
+                    title={getConceptExplanation('ai_assistant', lang).title}
+                    content={getConceptExplanation('ai_assistant', lang).body}
                     placement="top"
                   />
                 </div>
@@ -623,7 +609,7 @@ function doPost(e) {
                 >
                   {AI_MODELS.map((m) => (
                     <option key={m} value={m}>
-                      {AI_MODEL_LABELS[m]}
+                      {getAiModelLabel(m, lang)}
                     </option>
                   ))}
                 </select>
@@ -641,7 +627,7 @@ function doPost(e) {
                 >
                   {AI_BACKENDS.map((b) => (
                     <option key={b} value={b}>
-                      {AI_BACKEND_LABELS[b]}
+                      {getAiBackendLabel(b, lang)}
                     </option>
                   ))}
                 </select>
@@ -753,7 +739,11 @@ function doPost(e) {
             {digestText ? (
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                  <span>Generated via {digestEngine}</span>
+                  <span>
+                    {lang === 'fr'
+                      ? `Généré via ${digestEngine}`
+                      : `Generated via ${digestEngine}`}
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -768,7 +758,13 @@ function doPost(e) {
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
-                    {copiedDigest ? 'Copied!' : 'Copy digest'}
+                    {copiedDigest
+                      ? lang === 'fr'
+                        ? 'Copié !'
+                        : 'Copied!'
+                      : lang === 'fr'
+                        ? 'Copier la synthèse'
+                        : 'Copy digest'}
                   </button>
                 </div>
                 <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-[var(--bg-elevated)] p-3.5 font-mono-tabular text-xs leading-relaxed text-[var(--text-primary)]">
@@ -777,7 +773,21 @@ function doPost(e) {
               </div>
             ) : (
               <div className="rounded-2xl border border-dashed border-[var(--border-strong)] p-8 text-center text-xs text-[var(--text-muted)]">
-                Click <strong>Draft with AI</strong> to synthesize a Google Chat-ready digest across {requests.length} requests.
+                {lang === 'fr' ? (
+                  <>
+                    Cliquez sur <strong>Rédiger avec l’IA</strong> pour générer
+                    une synthèse prête pour Google Chat à partir de{' '}
+                    {requests.filter((r) => r.visibility !== 'restricted').length}{' '}
+                    demandes d’équipe.
+                  </>
+                ) : (
+                  <>
+                    Click <strong>Draft with AI</strong> to synthesize a Google
+                    Chat-ready digest across{' '}
+                    {requests.filter((r) => r.visibility !== 'restricted').length}{' '}
+                    team requests.
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -791,23 +801,29 @@ function doPost(e) {
             <div>
               <div className="flex items-center gap-1.5">
                 <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                  Active Tool Automations ({connectors.length})
+                  {lang === 'fr'
+                    ? `Automatisations actives (${connectors.length})`
+                    : `Active Tool Automations (${connectors.length})`}
                 </h3>
                 <InfoHint
-                  title={CONCEPT_EXPLANATIONS.connected_tools.title}
-                  content={CONCEPT_EXPLANATIONS.connected_tools.body}
+                  title={getConceptExplanation('connected_tools', lang).title}
+                  content={getConceptExplanation('connected_tools', lang).body}
                   placement="top"
                 />
               </div>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Automatically send Google Chat summary cards, update Google Sheets rows, or notify Slack / Teams / Zapier / ClickUp on every portal update.
+                {lang === 'fr'
+                  ? 'Envoyez automatiquement des cartes récapitulatives Google Chat, mettez à jour Google Sheets ou notifiez Slack / Teams / Zapier / ClickUp.'
+                  : 'Automatically send Google Chat summary cards, update Google Sheets rows, or notify Slack / Teams / Zapier / ClickUp on every portal update.'}
               </p>
             </div>
 
             <div className="space-y-3">
               {connectors.length === 0 ? (
                 <p className="text-xs text-[var(--text-muted)]">
-                  No tool connections added yet. Add Google Chat, Google Sheets, Slack, or another tool on the right.
+                  {lang === 'fr'
+                    ? 'Aucun outil connecté pour le moment. Ajoutez Google Chat, Google Sheets, Slack ou un autre outil à droite.'
+                    : 'No tool connections added yet. Add Google Chat, Google Sheets, Slack, or another tool on the right.'}
                 </p>
               ) : (
                 connectors.map((c) => (
@@ -822,7 +838,7 @@ function doPost(e) {
                             {c.name}
                           </span>
                           <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-accent">
-                            {CONNECTOR_PROVIDER_LABELS[c.provider]}
+                            {getConnectorProviderLabel(c.provider, lang)}
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -834,14 +850,26 @@ function doPost(e) {
                             }`}
                           >
                             {c.lastStatus === 'ok'
-                              ? 'Healthy'
+                              ? lang === 'fr'
+                                ? 'Actif'
+                                : 'Healthy'
                               : c.lastStatus === 'error'
-                                ? 'Delivery error'
-                                : 'Untested'}
+                                ? lang === 'fr'
+                                  ? 'Erreur d’envoi'
+                                  : 'Delivery error'
+                                : lang === 'fr'
+                                  ? 'Non testé'
+                                  : 'Untested'}
                           </span>
                         </div>
                         <div className="mt-1 break-all font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                          {c.maskedUrl} · Team: {c.teamFilter}
+                          {c.maskedUrl} ·{' '}
+                          {lang === 'fr' ? 'Équipe :' : 'Team:'}{' '}
+                          {c.teamFilter === 'ALL'
+                            ? lang === 'fr'
+                              ? 'Toutes les équipes'
+                              : 'All teams'
+                            : translateTeam(c.teamFilter, lang)}
                         </div>
                       </div>
 
@@ -855,11 +883,15 @@ function doPost(e) {
                             className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer"
                           >
                             <Play className="h-3 w-3" />
-                            Test
+                            {lang === 'fr' ? 'Tester' : 'Test'}
                           </button>
                           <button
                             type="button"
-                            aria-label={`Delete ${c.name}`}
+                            aria-label={
+                              lang === 'fr'
+                                ? `Supprimer ${c.name}`
+                                : `Delete ${c.name}`
+                            }
                             onClick={() =>
                               void onDeleteConnector(c.id).catch(onError)
                             }
@@ -876,7 +908,7 @@ function doPost(e) {
                           key={ev}
                           className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]"
                         >
-                          {formatEventLabel(ev)}
+                          {translateAutomationEvent(ev, lang)}
                         </span>
                       ))}
                     </div>
@@ -888,9 +920,23 @@ function doPost(e) {
             {/* Inbound Google Chat Bot & Google Sheets Apps Script */}
             <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs">
-                <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                  <MessageSquare className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  Google Chat Bot Link (`status REQ-104` or `/request Team | Title | Problem`)
+                <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                  <span>
+                    {lang === 'fr'
+                      ? 'Lien du bot Google Chat ('
+                      : 'Google Chat Bot Link ('}
+                    <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono-tabular text-[10px]">
+                      status REQ-104
+                    </code>
+                    {lang === 'fr' ? ' ou ' : ' or '}
+                    <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono-tabular text-[10px]">
+                      {lang === 'fr'
+                        ? '/request Équipe | Titre | Problème'
+                        : '/request Team | Title | Problem'}
+                    </code>
+                    )
+                  </span>
                 </div>
                 <div className="mt-1 break-all font-mono-tabular text-[11px] text-[var(--text-secondary)]">
                   {CHAT_WEBHOOK_URL}
@@ -900,7 +946,9 @@ function doPost(e) {
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px]">
                   <span className="font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Google Sheets Auto-Sync Setup
+                    {lang === 'fr'
+                      ? 'Configuration synchro auto Google Sheets'
+                      : 'Google Sheets Auto-Sync Setup'}
                   </span>
                   <button
                     type="button"
@@ -911,7 +959,13 @@ function doPost(e) {
                     }}
                     className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] cursor-pointer"
                   >
-                    {copiedSheetsScript ? 'Copied' : 'Copy script'}
+                    {copiedSheetsScript
+                      ? lang === 'fr'
+                        ? 'Copié'
+                        : 'Copied'
+                      : lang === 'fr'
+                        ? 'Copier le script'
+                        : 'Copy script'}
                   </button>
                 </div>
                 <pre className="max-h-40 overflow-auto rounded-2xl bg-[var(--bg-elevated)] p-3 font-mono-tabular text-[11px] text-[var(--text-secondary)]">
@@ -928,36 +982,46 @@ function doPost(e) {
           >
             <div>
               <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                Add Tool Connection
+                {lang === 'fr'
+                  ? 'Ajouter une connexion d’outil'
+                  : 'Add Tool Connection'}
               </h3>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Connection links and security keys are stored safely on the server and never exposed publicly.
+                {lang === 'fr'
+                  ? 'Les liens de connexion et clés de sécurité sont stockés de façon sécurisée sur le serveur et jamais exposés publiquement.'
+                  : 'Connection links and security keys are stored safely on the server and never exposed publicly.'}
               </p>
             </div>
 
             {!isSuperAdmin ? (
               <div className="rounded-2xl px-4 py-3 text-xs badge-warning">
-                Only Super Admins can add, test, or remove tool connections.
+                {lang === 'fr'
+                  ? 'Seuls les Super Admins peuvent ajouter, tester ou supprimer des connexions d’outils.'
+                  : 'Only Super Admins can add, test, or remove tool connections.'}
               </div>
             ) : (
               <>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      Connector name *
+                      {lang === 'fr' ? 'Nom de la connexion *' : 'Connector name *'}
                     </label>
                     <input
                       type="text"
                       required
                       value={connName}
                       onChange={(e) => setConnName(e.target.value)}
-                      placeholder="e.g., Finance Google Chat Space"
+                      placeholder={
+                        lang === 'fr'
+                          ? 'ex. Espace Google Chat Finance'
+                          : 'e.g., Finance Google Chat Space'
+                      }
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      Provider
+                      {lang === 'fr' ? 'Service' : 'Provider'}
                     </label>
                     <select
                       value={connProvider}
@@ -968,7 +1032,7 @@ function doPost(e) {
                     >
                       {CONNECTOR_PROVIDERS.map((p) => (
                         <option key={p} value={p}>
-                          {CONNECTOR_PROVIDER_LABELS[p]}
+                          {getConnectorProviderLabel(p, lang)}
                         </option>
                       ))}
                     </select>
@@ -977,7 +1041,7 @@ function doPost(e) {
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    Connection Link *
+                    {lang === 'fr' ? 'Lien de connexion *' : 'Connection Link *'}
                   </label>
                   <input
                     type="url"
@@ -1000,7 +1064,7 @@ function doPost(e) {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      Team Scope Filter
+                      {lang === 'fr' ? 'Filtre d’équipe' : 'Team Scope Filter'}
                     </label>
                     <select
                       value={connTeamFilter}
@@ -1009,23 +1073,33 @@ function doPost(e) {
                       }
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                     >
-                      <option value="ALL">All teams &amp; units</option>
+                      <option value="ALL">
+                        {lang === 'fr'
+                          ? 'Toutes les équipes et unités'
+                          : 'All teams & units'}
+                      </option>
                       {TEAMS.map((t) => (
                         <option key={t} value={t}>
-                          {t}
+                          {translateTeam(t, lang)}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      Security Key (optional)
+                      {lang === 'fr'
+                        ? 'Clé de sécurité (optionnelle)'
+                        : 'Security Key (optional)'}
                     </label>
                     <input
                       type="password"
                       value={connSecret}
                       onChange={(e) => setConnSecret(e.target.value)}
-                      placeholder="Optional security key"
+                      placeholder={
+                        lang === 'fr'
+                          ? 'Clé de sécurité optionnelle'
+                          : 'Optional security key'
+                      }
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                     />
                   </div>
@@ -1033,7 +1107,9 @@ function doPost(e) {
 
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                    Subscribed Automation Events
+                    {lang === 'fr'
+                      ? 'Événements automatisés abonnés'
+                      : 'Subscribed Automation Events'}
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     {AUTOMATION_EVENTS.map((ev) => {
@@ -1058,7 +1134,7 @@ function doPost(e) {
 
                 {connError && (
                   <div className="rounded-xl px-3 py-2 text-xs badge-danger">
-                    {connError}
+                    {formatValidationError(connError, lang)}
                   </div>
                 )}
 
@@ -1068,7 +1144,13 @@ function doPost(e) {
                     disabled={savingConn}
                     className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
                   >
-                    {savingConn ? 'Saving...' : 'Save Connector'}
+                    {savingConn
+                      ? lang === 'fr'
+                        ? 'Enregistrement...'
+                        : 'Saving...'
+                      : lang === 'fr'
+                        ? 'Enregistrer la connexion'
+                        : 'Save Connector'}
                   </button>
                 </div>
               </>
@@ -1099,9 +1181,12 @@ function doPost(e) {
                 <button
                   type="button"
                   onClick={() =>
-                    void exportPortalWorkbook(requests, roadmap, vision).catch(
-                      onError
-                    )
+                    void exportPortalWorkbook(
+                      requests,
+                      roadmap,
+                      vision,
+                      lang
+                    ).catch(onError)
                   }
                   className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
                 >
@@ -1117,11 +1202,15 @@ function doPost(e) {
               <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    Import Requests from Excel (.xlsx / .csv)
+                    {lang === 'fr'
+                      ? 'Importer des demandes depuis Excel (.xlsx / .csv)'
+                      : 'Import Requests from Excel (.xlsx / .csv)'}
                   </span>
                   <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
                     <Upload className="h-3.5 w-3.5" />
-                    Choose .xlsx / .csv
+                    {lang === 'fr'
+                      ? 'Choisir .xlsx / .csv'
+                      : 'Choose .xlsx / .csv'}
                     <input
                       type="file"
                       accept=".xlsx,.csv"
@@ -1135,7 +1224,10 @@ function doPost(e) {
                   <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-[var(--text-primary)]">
-                        {excelFileLabel} — {excelPreview.length} valid row(s) ready
+                        {excelFileLabel} — {excelPreview.length}{' '}
+                        {lang === 'fr'
+                          ? 'ligne(s) valide(s) prête(s)'
+                          : 'valid row(s) ready'}
                       </span>
                       <button
                         type="button"
@@ -1144,8 +1236,12 @@ function doPost(e) {
                         className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] disabled:opacity-50 btn-tactile cursor-pointer"
                       >
                         {excelBusy
-                          ? 'AI Scoring & Importing...'
-                          : `Import ${excelPreview.length} Row(s)`}
+                          ? lang === 'fr'
+                            ? 'Notation IA & import...'
+                            : 'AI Scoring & Importing...'
+                          : lang === 'fr'
+                            ? `Importer ${excelPreview.length} ligne(s)`
+                            : `Import ${excelPreview.length} Row(s)`}
                       </button>
                     </div>
                     <div className="max-h-40 space-y-1.5 overflow-auto">
@@ -1158,7 +1254,7 @@ function doPost(e) {
                             {r.title}
                           </span>{' '}
                           <span className="text-[var(--text-muted)]">
-                            · {r.team} · {r.requesterName}
+                            · {translateTeam(r.team, lang)} · {r.requesterName}
                           </span>
                         </div>
                       ))}
@@ -1182,22 +1278,44 @@ function doPost(e) {
           >
             <div>
               <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                Google Docs Live Importer
+                {lang === 'fr'
+                  ? 'Importateur direct Google Docs'
+                  : 'Google Docs Live Importer'}
               </h3>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Paste a Google Docs link (<code className="font-mono-tabular">https://docs.google.com/document/d/...</code>) to import directly into Company Vision, Product Specs, or Quarterly Roadmap.
+                {lang === 'fr' ? (
+                  <>
+                    Collez un lien Google Docs (
+                    <code className="font-mono-tabular">
+                      https://docs.google.com/document/d/...
+                    </code>
+                    ) pour l’importer directement dans Vision, Spécifications
+                    produit ou Feuille de route.
+                  </>
+                ) : (
+                  <>
+                    Paste a Google Docs link (
+                    <code className="font-mono-tabular">
+                      https://docs.google.com/document/d/...
+                    </code>
+                    ) to import directly into Company Vision, Product Specs, or
+                    Quarterly Roadmap.
+                  </>
+                )}
               </p>
             </div>
 
             {!isAdmin ? (
               <div className="rounded-2xl px-4 py-3 text-xs badge-warning">
-                Sign in as Product Admin or Super Admin to import Google Docs.
+                {lang === 'fr'
+                  ? 'Connectez-vous en tant qu’Admin Produit ou Super Admin pour importer des Google Docs.'
+                  : 'Sign in as Product Admin or Super Admin to import Google Docs.'}
               </div>
             ) : (
               <>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    Google Doc URL *
+                    {lang === 'fr' ? 'Lien Google Doc *' : 'Google Doc URL *'}
                   </label>
                   <input
                     type="url"
@@ -1212,7 +1330,7 @@ function doPost(e) {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      Import Target
+                      {lang === 'fr' ? 'Destination' : 'Import Target'}
                     </label>
                     <select
                       value={gdocTarget}
@@ -1223,15 +1341,25 @@ function doPost(e) {
                       }
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                     >
-                      <option value="prd">Product Specs</option>
-                      <option value="roadmap">Roadmap Items</option>
-                      <option value="vision">Company Vision</option>
+                      <option value="prd">
+                        {lang === 'fr'
+                          ? 'Spécifications produit'
+                          : 'Product Specs'}
+                      </option>
+                      <option value="roadmap">
+                        {lang === 'fr' ? 'Feuille de route' : 'Roadmap Items'}
+                      </option>
+                      <option value="vision">
+                        {lang === 'fr'
+                          ? 'Vision de l’entreprise'
+                          : 'Company Vision'}
+                      </option>
                     </select>
                   </div>
 
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      Owner Team
+                      {lang === 'fr' ? 'Équipe responsable' : 'Owner Team'}
                     </label>
                     <select
                       value={gdocTeam}
@@ -1240,7 +1368,7 @@ function doPost(e) {
                     >
                       {TEAMS.map((t) => (
                         <option key={t} value={t}>
-                          {t}
+                          {translateTeam(t, lang)}
                         </option>
                       ))}
                     </select>
@@ -1248,13 +1376,13 @@ function doPost(e) {
 
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      Title Override
+                      {lang === 'fr' ? 'Titre personnalisé' : 'Title Override'}
                     </label>
                     <input
                       type="text"
                       value={gdocTitle}
                       onChange={(e) => setGdocTitle(e.target.value)}
-                      placeholder="Optional"
+                      placeholder={lang === 'fr' ? 'Optionnel' : 'Optional'}
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                     />
                   </div>
@@ -1262,7 +1390,7 @@ function doPost(e) {
 
                 {gdocError && (
                   <div className="rounded-xl px-3 py-2 text-xs badge-danger">
-                    {gdocError}
+                    {formatValidationError(gdocError, lang)}
                   </div>
                 )}
 
@@ -1272,7 +1400,13 @@ function doPost(e) {
                     disabled={gdocBusy}
                     className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
                   >
-                    {gdocBusy ? 'Importing Google Doc...' : 'Import Google Doc'}
+                    {gdocBusy
+                      ? lang === 'fr'
+                        ? 'Import Google Doc...'
+                        : 'Importing Google Doc...'
+                      : lang === 'fr'
+                        ? 'Importer le Google Doc'
+                        : 'Import Google Doc'}
                   </button>
                 </div>
               </>
@@ -1289,20 +1423,28 @@ function doPost(e) {
               <div className="min-w-0">
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
                   <FileSpreadsheet className="h-3.5 w-3.5" />
-                  Google Form Connection
+                  {lang === 'fr'
+                    ? 'Connexion Google Form'
+                    : 'Google Form Connection'}
                 </div>
                 <h3 className="mt-1 font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                  Connect TREESYT Feature Request Form
+                  {lang === 'fr'
+                    ? 'Connecter le formulaire TREESYT'
+                    : 'Connect TREESYT Feature Request Form'}
                 </h3>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Form submissions are verified with your security key, scored automatically by AI, and routed to impacted Unit Leads and connected tools.
+                  {lang === 'fr'
+                    ? 'Les soumissions du formulaire sont vérifiées par votre clé de sécurité, notées automatiquement par l’IA et transmises aux chefs d’unité concernés.'
+                    : 'Form submissions are verified with your security key, scored automatically by AI, and routed to impacted Unit Leads and connected tools.'}
                 </p>
               </div>
             </div>
 
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Connected Form Questions
+                {lang === 'fr'
+                  ? 'Questions du formulaire connecté'
+                  : 'Connected Form Questions'}
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {TREESYT_FORM_QUESTIONS.map((q) => (
@@ -1315,13 +1457,17 @@ function doPost(e) {
                 ))}
               </div>
               <p className="mt-2 text-[11px] text-[var(--text-muted)]">
-                Team is matched automatically from the requester&apos;s profile or request details.
+                {lang === 'fr'
+                  ? 'L’équipe est détectée automatiquement depuis le profil du demandeur ou le contenu de la demande.'
+                  : "Team is matched automatically from the requester's profile or request details."}
               </p>
             </div>
 
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Form Connection Link
+                {lang === 'fr'
+                  ? 'Lien de connexion du formulaire'
+                  : 'Form Connection Link'}
               </div>
               <div className="mt-1 break-all font-mono-tabular text-[var(--text-primary)]">
                 {FORM_WEBHOOK_URL}
@@ -1341,7 +1487,9 @@ function doPost(e) {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
                 >
-                  Open TREESYT Feature Request Form
+                  {lang === 'fr'
+                    ? 'Ouvrir le formulaire de demande TREESYT'
+                    : 'Open TREESYT Feature Request Form'}
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               )}
@@ -1349,7 +1497,9 @@ function doPost(e) {
             {isSuperAdmin && (
               <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
                 <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  Google Form Link (Super Admin)
+                  {lang === 'fr'
+                    ? 'Lien Google Form (Super Admin)'
+                    : 'Google Form Link (Super Admin)'}
                 </label>
                 <div className="flex flex-wrap gap-2">
                   <input
@@ -1365,7 +1515,7 @@ function doPost(e) {
                     onClick={() => handleSaveConfig(false)}
                     className="rounded-full border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                   >
-                    Save Link
+                    {lang === 'fr' ? 'Enregistrer le lien' : 'Save Link'}
                   </button>
                   <button
                     type="button"
@@ -1374,13 +1524,17 @@ function doPost(e) {
                     className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold badge-warning hover:opacity-90 cursor-pointer"
                   >
                     <KeyRound className="h-3.5 w-3.5" />
-                    Generate New Key
+                    {lang === 'fr'
+                      ? 'Générer une nouvelle clé'
+                      : 'Generate New Key'}
                   </button>
                 </div>
                 {revealedSecret && (
                   <div className="rounded-2xl p-3 text-xs badge-success">
                     <div className="font-semibold">
-                      New Security Key (shown once — already inserted into the script below):
+                      {lang === 'fr'
+                        ? 'Nouvelle clé de sécurité (affichée une fois — déjà insérée dans le script ci-dessous) :'
+                        : 'New Security Key (shown once — already inserted into the script below):'}
                     </div>
                     <div className="mt-1 break-all font-mono-tabular text-[var(--text-primary)]">
                       {revealedSecret}
@@ -1397,25 +1551,62 @@ function doPost(e) {
 
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-secondary)]">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                3-Step Form Setup
+                {lang === 'fr'
+                  ? 'Configuration en 3 étapes'
+                  : '3-Step Form Setup'}
               </div>
               <ol className="mt-1.5 list-decimal space-y-1 pl-4">
-                <li>
-                  Click <strong>Save Link</strong> &amp; <strong>Generate New Key</strong> above so the script below fills in your security key automatically.
-                </li>
-                <li>
-                  Open the Google Form → <strong>⋮</strong> (More) → <strong>Script editor</strong> → paste the script and save.
-                </li>
-                <li>
-                  Open <strong>Triggers</strong> (alarm clock icon) → <strong>Add Trigger</strong> → <code>onFormSubmit</code> → <strong>On form submit</strong>. Run <code>backfillExistingFormResponses</code> once if you want to import past entries.
-                </li>
+                {lang === 'fr' ? (
+                  <>
+                    <li>
+                      Cliquez sur <strong>Enregistrer le lien</strong> et{' '}
+                      <strong>Générer une nouvelle clé</strong> ci-dessus pour
+                      insérer la clé automatiquement dans le script.
+                    </li>
+                    <li>
+                      Ouvrez le Google Form → <strong>⋮</strong> (Plus) →{' '}
+                      <strong>Éditeur de script</strong> → collez le script et
+                      enregistrez.
+                    </li>
+                    <li>
+                      Ouvrez <strong>Déclencheurs</strong> →{' '}
+                      <strong>Ajouter un déclencheur</strong> →{' '}
+                      <code>onFormSubmit</code> →{' '}
+                      <strong>À l’envoi du formulaire</strong>. Lancez{' '}
+                      <code>backfillExistingFormResponses</code> une fois pour
+                      importer les réponses existantes.
+                    </li>
+                  </>
+                ) : (
+                  <>
+                    <li>
+                      Click <strong>Save Link</strong> &amp;{' '}
+                      <strong>Generate New Key</strong> above so the script
+                      below fills in your security key automatically.
+                    </li>
+                    <li>
+                      Open the Google Form → <strong>⋮</strong> (More) →{' '}
+                      <strong>Script editor</strong> → paste the script and
+                      save.
+                    </li>
+                    <li>
+                      Open <strong>Triggers</strong> (alarm clock icon) →{' '}
+                      <strong>Add Trigger</strong> → <code>onFormSubmit</code> →{' '}
+                      <strong>On form submit</strong>. Run{' '}
+                      <code>backfillExistingFormResponses</code> once if you
+                      want to import past entries.
+                    </li>
+                  </>
+                )}
               </ol>
             </div>
 
             <div className="min-w-0">
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Google Form Auto-Connect Script
+                  {lang === 'fr'
+                    ? 'Script de connexion automatique Google Form'
+                    : 'Google Form Auto-Connect Script'}
                 </span>
                 <button
                   type="button"
@@ -1429,12 +1620,12 @@ function doPost(e) {
                   {copiedScript ? (
                     <>
                       <Check className="h-3 w-3 text-[var(--accent)]" />
-                      Copied
+                      {lang === 'fr' ? 'Copié' : 'Copied'}
                     </>
                   ) : (
                     <>
                       <Copy className="h-3 w-3" />
-                      Copy script
+                      {lang === 'fr' ? 'Copier le script' : 'Copy script'}
                     </>
                   )}
                 </button>
@@ -1452,12 +1643,18 @@ function doPost(e) {
             >
               <div>
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Test Google Form Flow {isLive ? '(Preview Only)' : ''}
+                  {lang === 'fr'
+                    ? `Tester le flux Google Form${isLive ? ' (Aperçu uniquement)' : ''}`
+                    : `Test Google Form Flow${isLive ? ' (Preview Only)' : ''}`}
                 </h3>
                 <p className="text-xs text-[var(--text-secondary)]">
                   {isLive
-                    ? 'Use Staging Preview mode to test Google Form entries without adding test items to your live workspace.'
-                    : 'Simulates an employee submitting the TREESYT Feature Request Google Form to preview AI scoring and Unit Lead alerts.'}
+                    ? lang === 'fr'
+                      ? 'Utilisez le mode Aperçu Staging pour tester les envois Google Form sans ajouter d’entrées de test dans votre espace en direct.'
+                      : 'Use Staging Preview mode to test Google Form entries without adding test items to your live workspace.'
+                    : lang === 'fr'
+                      ? 'Simule un employé soumettant le formulaire TREESYT pour prévisualiser le score IA et les alertes aux chefs d’unité.'
+                      : 'Simulates an employee submitting the TREESYT Feature Request Google Form to preview AI scoring and Unit Lead alerts.'}
                 </p>
               </div>
 
@@ -1467,14 +1664,20 @@ function doPost(e) {
                   required
                   value={simRequester}
                   onChange={(e) => setSimRequester(e.target.value)}
-                  placeholder="Name of feature requester"
+                  placeholder={
+                    lang === 'fr'
+                      ? 'Nom du demandeur'
+                      : 'Name of feature requester'
+                  }
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
                 <input
                   type="email"
                   value={simEmail}
                   onChange={(e) => setSimEmail(e.target.value)}
-                  placeholder="Requester email"
+                  placeholder={
+                    lang === 'fr' ? 'E-mail du demandeur' : 'Requester email'
+                  }
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
               </div>
@@ -1483,12 +1686,16 @@ function doPost(e) {
                 <select
                   value={simTeam}
                   onChange={(e) => setSimTeam(e.target.value as TeamName)}
-                  aria-label="Inferred or selected team"
+                  aria-label={
+                    lang === 'fr'
+                      ? 'Équipe détectée ou sélectionnée'
+                      : 'Inferred or selected team'
+                  }
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 >
                   {TEAMS.map((t) => (
                     <option key={t} value={t}>
-                      {t}
+                      {translateTeam(t, lang)}
                     </option>
                   ))}
                 </select>
@@ -1497,7 +1704,11 @@ function doPost(e) {
                   required
                   value={simProblem}
                   onChange={(e) => setSimProblem(e.target.value)}
-                  placeholder="What problem are you facing that this feature/change would solve?"
+                  placeholder={
+                    lang === 'fr'
+                      ? 'Quel problème cette fonctionnalité résoudrait-elle ?'
+                      : 'What problem are you facing that this feature/change would solve?'
+                  }
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
               </div>
@@ -1507,7 +1718,11 @@ function doPost(e) {
                 required
                 value={simOutcome}
                 onChange={(e) => setSimOutcome(e.target.value)}
-                placeholder="What specific outcome do you expect from this feature/change?"
+                placeholder={
+                  lang === 'fr'
+                    ? 'Quel résultat précis attendez-vous de cette amélioration ?'
+                    : 'What specific outcome do you expect from this feature/change?'
+                }
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-primary)]"
               />
               <div className="grid gap-3 sm:grid-cols-2">
@@ -1515,14 +1730,22 @@ function doPost(e) {
                   rows={2}
                   value={simModel}
                   onChange={(e) => setSimModel(e.target.value)}
-                  placeholder="Similar features seen or used elsewhere"
+                  placeholder={
+                    lang === 'fr'
+                      ? 'Fonctionnalités similaires vues ailleurs'
+                      : 'Similar features seen or used elsewhere'
+                  }
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-primary)]"
                 />
                 <textarea
                   rows={2}
                   value={simConsequences}
                   onChange={(e) => setSimConsequences(e.target.value)}
-                  placeholder="Consequences if not implemented"
+                  placeholder={
+                    lang === 'fr'
+                      ? 'Conséquences si non mis en œuvre'
+                      : 'Consequences if not implemented'
+                  }
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-primary)]"
                 />
               </div>
@@ -1535,22 +1758,32 @@ function doPost(e) {
                 >
                   <Send className="h-3.5 w-3.5" />
                   {simBusy
-                    ? 'Importing...'
+                    ? lang === 'fr'
+                      ? 'Importation...'
+                      : 'Importing...'
                     : isLive
-                      ? 'Available in Preview'
-                      : 'Run Google Form Test'}
+                      ? lang === 'fr'
+                        ? 'Disponible en Aperçu'
+                        : 'Available in Preview'
+                      : lang === 'fr'
+                        ? 'Lancer le test Google Form'
+                        : 'Run Google Form Test'}
                 </button>
               </div>
             </form>
 
             <div className="rounded-3xl surface-card p-5">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Recent Intake Activity Log
+                {lang === 'fr'
+                  ? 'Journal récent des réceptions'
+                  : 'Recent Intake Activity Log'}
               </h3>
               <div className="mt-3 space-y-2">
                 {intakeLogs.length === 0 ? (
                   <p className="text-xs text-[var(--text-muted)]">
-                    No intake events logged yet.
+                    {lang === 'fr'
+                      ? 'Aucune réception enregistrée pour le moment.'
+                      : 'No intake events logged yet.'}
                   </p>
                 ) : (
                   intakeLogs.slice(0, 8).map((log) => (
@@ -1567,7 +1800,7 @@ function doPost(e) {
                             {log.source}
                           </span>
                           <span className="text-[11px] text-[var(--text-muted)]">
-                            {log.team}
+                            {translateTeam(log.team, lang)}
                           </span>
                         </div>
                         <div className="truncate text-[var(--text-secondary)]">
@@ -1575,7 +1808,7 @@ function doPost(e) {
                         </div>
                       </div>
                       <span className="shrink-0 rounded-full px-2 py-0.5 font-mono-tabular text-[11px] font-semibold badge-accent">
-                        AI {log.aiScore}
+                        {lang === 'fr' ? 'IA' : 'AI'} {log.aiScore}
                       </span>
                     </div>
                   ))
@@ -1593,16 +1826,20 @@ function doPost(e) {
             <div>
               <div className="flex items-center gap-1.5">
                 <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                  Weekly Checks &amp; Activity Log
+                  {lang === 'fr'
+                    ? 'Vérifications hebdomadaires et journal d’activité'
+                    : 'Weekly Checks & Activity Log'}
                 </h3>
                 <InfoHint
-                  title={CONCEPT_EXPLANATIONS.weekly_checks.title}
-                  content={CONCEPT_EXPLANATIONS.weekly_checks.body}
+                  title={getConceptExplanation('weekly_checks', lang).title}
+                  content={getConceptExplanation('weekly_checks', lang).body}
                   placement="top"
                 />
               </div>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Runs automatically every Monday at 9:00 AM or on demand to flag overdue estimates and notify connected tools.
+                {lang === 'fr'
+                  ? 'S’exécute automatiquement chaque lundi à 9h00 ou à la demande pour signaler les estimations dépassées et avertir les outils connectés.'
+                  : 'Runs automatically every Monday at 9:00 AM or on demand to flag overdue estimates and notify connected tools.'}
               </p>
               {sweepSummary && (
                 <p className="mt-2 rounded-xl px-3 py-2 text-xs badge-success">
@@ -1619,7 +1856,13 @@ function doPost(e) {
                 className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
               >
                 <Play className="h-3.5 w-3.5" />
-                {sweepBusy ? 'Checking...' : 'Run Weekly Check Now'}
+                {sweepBusy
+                  ? lang === 'fr'
+                    ? 'Vérification...'
+                    : 'Checking...'
+                  : lang === 'fr'
+                    ? 'Lancer la vérification maintenant'
+                    : 'Run Weekly Check Now'}
               </button>
             )}
           </div>
@@ -1627,7 +1870,9 @@ function doPost(e) {
           <div className="space-y-2.5">
             {automationLogs.length === 0 ? (
               <div className="rounded-3xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
-                No automated activity recorded yet.
+                {lang === 'fr'
+                  ? 'Aucune activité automatisée enregistrée pour le moment.'
+                  : 'No automated activity recorded yet.'}
               </div>
             ) : (
               automationLogs.map((log) => (
@@ -1646,7 +1891,17 @@ function doPost(e) {
                               : 'badge-neutral'
                         }`}
                       >
-                        {log.status}
+                        {log.status === 'sent'
+                          ? lang === 'fr'
+                            ? 'Envoyé'
+                            : 'Sent'
+                          : log.status === 'failed'
+                            ? lang === 'fr'
+                              ? 'Échec'
+                              : 'Failed'
+                            : lang === 'fr'
+                              ? 'Ignoré'
+                              : 'Skipped'}
                       </span>
                       <span className="font-semibold text-[var(--text-primary)]">
                         {log.connectorName}

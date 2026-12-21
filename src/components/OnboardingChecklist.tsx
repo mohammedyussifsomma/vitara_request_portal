@@ -24,17 +24,23 @@ const STEP_FR: Record<
   string,
   { title: string; description: string; ctaLabel: string }
 > = {
-  emp_submit: {
-    title: 'Soumettre ou rédiger une demande',
+  emp_explore: {
+    title: 'Explorer les demandes de l’équipe',
     description:
-      'Décrivez un besoin en termes simples et laissez l’IA évaluer automatiquement son alignement.',
-    ctaLabel: 'Nouvelle demande',
+      'Filtrez par équipe, statut ou score IA pour voir les travaux en cours.',
+    ctaLabel: 'Parcourir',
+  },
+  emp_submit: {
+    title: 'Tester la soumission assistée IA',
+    description:
+      'Transformez une idée ou un message en demande structurée et évaluée.',
+    ctaLabel: 'Rédiger avec IA',
   },
   emp_watch: {
     title: 'Suivre une demande ouverte',
     description:
       'Cliquez sur le marque-page d’une carte pour être averti dès que son statut ou délai évolue.',
-    ctaLabel: 'Voir les demandes',
+    ctaLabel: 'Choisir',
   },
   emp_vision: {
     title: 'Consulter la Vision et priorités',
@@ -42,23 +48,23 @@ const STEP_FR: Record<
       'Découvrez les priorités trimestrielles de Vitara pour comprendre les scores d’alignement.',
     ctaLabel: 'Ouvrir Vision',
   },
-  emp_notifs: {
-    title: 'Consulter vos notifications',
+  ul_check: {
+    title: 'Repérer les demandes en attente d’unité',
     description:
-      'Retrouvez toutes les mises à jour sur vos demandes et celles que vous suivez.',
-    ctaLabel: 'Notifications',
+      'Filtrez la file pour voir les demandes ouvertes en attente de votre département.',
+    ctaLabel: 'Voir validations',
   },
   ul_respond: {
-    title: 'Répondre à une validation d’unité',
+    title: 'Confirmer ou signaler un impact d’unité',
     description:
-      'Confirmez ou signalez l’impact opérationnel sur les demandes concernant votre équipe.',
-    ctaLabel: 'Filtrer validations',
+      'Ouvrez les détails d’une demande et enregistrez la décision de votre unité.',
+    ctaLabel: 'Ouvrir alertes',
   },
   ul_watch: {
-    title: 'Suivre les demandes transverses',
+    title: 'Suivre une demande clé',
     description:
-      'Ajoutez un marque-page sur les demandes clés touchant votre unité.',
-    ctaLabel: 'Voir les demandes',
+      'Cliquez sur le marque-page d’une carte pour suivre les mises à jour de délai.',
+    ctaLabel: 'Voir demandes',
   },
   ul_notifs: {
     title: 'Consulter vos alertes chef d’unité',
@@ -66,58 +72,52 @@ const STEP_FR: Record<
       'Restez informé dès qu’une nouvelle demande mentionne votre unité.',
     ctaLabel: 'Notifications',
   },
-  ul_vision: {
-    title: 'Vérifier les priorités trimestrielles',
+  adm_stale: {
+    title: 'Revoir les éléments « Mise à jour requise »',
     description:
-      'Comparez les demandes entrantes aux objectifs trimestriels de Vitara.',
-    ctaLabel: 'Ouvrir Vision',
-  },
-  adm_triage: {
-    title: 'Trier les éléments à mettre à jour',
-    description:
-      'Mettez à jour le statut, les délais honnêtes ou la prochaine revue des demandes ouvertes.',
-    ctaLabel: 'Voir à mettre à jour',
+      'Vérifiez les demandes dont l’estimation provisoire est dépassée.',
+    ctaLabel: 'Voir en retard',
   },
   adm_product: {
-    title: 'Gérer Spécifications et Feuille de route',
+    title: 'Gérer Spécifications et candidats de cycle',
     description:
-      'Reliez les demandes aux Spécifications produit, à la Feuille de route et aux cycles.',
+      'Consultez le classement de priorité et rédigez une Spécification avec l’IA.',
     ctaLabel: 'Espace Produit',
   },
   adm_vision: {
-    title: 'Actualiser Vision et priorités',
+    title: 'Vérifier Vision et poids des priorités',
     description:
-      'Maintenez à jour la charte de Vision qui alimente le score IA automatique.',
+      'Confirmez les priorités trimestrielles qui alimentent le score IA automatique.',
     ctaLabel: 'Ouvrir Vision',
   },
   adm_tools: {
-    title: 'Utiliser IA, Excel et formulaires',
+    title: 'Essayer Excel ou l’import Google Doc',
     description:
-      'Importez des classeurs Excel, des Google Docs ou générez une synthèse exécutive.',
-    ctaLabel: 'Ouvrir IA & Outils',
+      'Téléchargez un classeur 4 feuilles ou importez un document Google partagé.',
+    ctaLabel: 'IA & Outils',
   },
   sa_users: {
-    title: 'Gérer Admins, rôles et invitations',
+    title: 'Gérer les rôles et accès d’équipe',
     description:
-      'Ajoutez des Super Admins, Admins Produit, Chefs d’unité ou invitations pré-connexion.',
+      'Assignez Employé, Chef d’unité, Admin Produit ou Super Admin.',
     ctaLabel: 'Admin & Accès',
   },
   sa_ai: {
-    title: 'Configurer le modèle et les règles IA',
+    title: 'Configurer les paramètres IA Vitara',
     description:
-      'Choisissez le modèle IA et activez la notation automatique, les unités et la conformité.',
-    ctaLabel: 'Paramètres IA',
+      'Choisissez le mode IA et activez le tri automatique.',
+    ctaLabel: 'Assistant IA',
   },
   sa_connectors: {
-    title: 'Connecter Chat, Sheets, Slack ou Teams',
+    title: 'Connecter Google Chat ou Slack',
     description:
-      'Testez les synchronisations Google Sheets et notifications d’équipe.',
+      'Ajoutez un lien de connexion pour les mises à jour automatiques.',
     ctaLabel: 'Outils connectés',
   },
   sa_sweep: {
     title: 'Lancer la vérification hebdomadaire',
     description:
-      'Contrôlez les demandes ouvertes dépassées et les validations en attente.',
+      'Envoyez les alertes de délais dépassés et consultez les journaux.',
     ctaLabel: 'Contrôle hebdo',
   },
 };

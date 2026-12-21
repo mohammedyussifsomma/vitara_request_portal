@@ -12,10 +12,21 @@ interface ModalFrameProps {
 
 const openModalStack: symbol[] = [];
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
 /**
  * Accessible modal shell providing:
  * - role="dialog", aria-modal="true", aria-labelledby
  * - LIFO Escape key dismissal (only the topmost open modal closes on Escape)
+ * - Tab / Shift+Tab focus trapping within the topmost open modal
+ * - Focus restoration to the triggering element on close
  * - Backdrop click dismissal
  * - Ref-counted body scroll lock across stacked modals
  */
@@ -27,23 +38,61 @@ export function ModalFrame({
   children,
 }: ModalFrameProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
 
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
     const modalId = Symbol('modal');
     openModalStack.push(modalId);
     document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key === 'Escape' &&
-        openModalStack[openModalStack.length - 1] === modalId
-      ) {
+      if (openModalStack[openModalStack.length - 1] !== modalId) return;
+
+      if (e.key === 'Escape') {
         e.preventDefault();
         onCloseRef.current();
+        return;
+      }
+
+      if (e.key === 'Tab' && containerRef.current) {
+        const focusables = Array.from(
+          containerRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        ).filter(
+          (el) =>
+            el.offsetParent !== null ||
+            window.getComputedStyle(el).position === 'fixed'
+        );
+
+        if (focusables.length === 0) {
+          e.preventDefault();
+          containerRef.current.focus();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (e.shiftKey) {
+          if (!active || active === first || !containerRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (!active || active === last || !containerRef.current.contains(active)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -54,7 +103,13 @@ export function ModalFrame({
         containerRef.current &&
         !containerRef.current.contains(document.activeElement)
       ) {
-        containerRef.current.focus();
+        const firstFocusable =
+          containerRef.current.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        if (firstFocusable) {
+          firstFocusable.focus();
+        } else {
+          containerRef.current.focus();
+        }
       }
     }, 0);
 
@@ -66,6 +121,15 @@ export function ModalFrame({
         document.body.style.overflow = '';
       }
       window.removeEventListener('keydown', onKeyDown);
+      // Restore focus to the element that triggered the modal
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected) {
+        try {
+          prev.focus();
+        } catch {
+          // Ignore focus errors if element is no longer focusable
+        }
+      }
     };
   }, [open]);
 

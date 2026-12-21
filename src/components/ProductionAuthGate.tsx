@@ -137,9 +137,9 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-page)] px-4 py-10 text-[var(--text-primary)]">
-      <div className="w-full max-w-md space-y-6 rounded-3xl surface-card p-7 sm:p-8">
-        <div className="flex justify-end">
-          <LanguageSelect className="w-56" />
+      <div className="w-full max-w-md space-y-6 rounded-3xl surface-card p-6 sm:p-8">
+        <div className="flex justify-center">
+          <LanguageSelect className="w-full max-w-[240px]" />
         </div>
 
         <div className="space-y-3 text-center">

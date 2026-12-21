@@ -19,7 +19,8 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes } from '@/domain/issuesAnalysis';
-import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
+import { getConceptExplanation } from '@/domain/explanations';
+import { translateTeam } from '@/domain/i18n';
 import {
   ISSUES_ENVIRONMENTS,
   REPORT_ISSUE_STATUSES,
@@ -390,15 +391,15 @@ export function FieldIssuesTab({
         <>
           {/* KPI Strip */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="rounded-2xl surface-card p-4 card-interactive">
+            <div className="flex h-full flex-col justify-between rounded-2xl surface-card p-4 card-interactive">
               <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <Bug className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  User Reports
+                  {lang === 'fr' ? 'Signalements' : 'User Reports'}
                 </span>
                 <InfoHint
-                  title={CONCEPT_EXPLANATIONS.field_reports.title}
-                  content={CONCEPT_EXPLANATIONS.field_reports.body}
+                  title={getConceptExplanation('field_reports', lang).title}
+                  content={getConceptExplanation('field_reports', lang).body}
                   placement="top"
                 />
               </div>
@@ -406,20 +407,22 @@ export function FieldIssuesTab({
                 {report.kpis.totalUserReports}
               </div>
               <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                {report.kpis.openUserReports} open &middot;{' '}
-                {report.kpis.resolvedRatePercent}% resolved
+                {report.kpis.openUserReports}{' '}
+                {lang === 'fr' ? 'ouverts' : 'open'} &middot;{' '}
+                {report.kpis.resolvedRatePercent}%{' '}
+                {lang === 'fr' ? 'résolus' : 'resolved'}
               </p>
             </div>
 
-            <div className="rounded-2xl surface-card p-4 card-interactive">
+            <div className="flex h-full flex-col justify-between rounded-2xl surface-card p-4 card-interactive">
               <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <ServerCrash className="h-3.5 w-3.5 text-rose-500" />
-                  Connection Errors
+                  {lang === 'fr' ? 'Erreurs connexion' : 'Connection Errors'}
                 </span>
                 <InfoHint
-                  title={CONCEPT_EXPLANATIONS.field_connection_errors.title}
-                  content={CONCEPT_EXPLANATIONS.field_connection_errors.body}
+                  title={getConceptExplanation('field_connection_errors', lang).title}
+                  content={getConceptExplanation('field_connection_errors', lang).body}
                   placement="top"
                 />
               </div>
@@ -427,61 +430,68 @@ export function FieldIssuesTab({
                 {report.kpis.totalNetworkErrors}
               </div>
               <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                {report.kpis.criticalNetwork5xx} server errors &middot;{' '}
-                {report.kpis.authFailures4xx} sign-in errors
+                {report.kpis.criticalNetwork5xx}{' '}
+                {lang === 'fr' ? 'erreurs serveur' : 'server errors'} &middot;{' '}
+                {report.kpis.authFailures4xx}{' '}
+                {lang === 'fr' ? 'erreurs d’accès' : 'sign-in errors'}
               </p>
             </div>
 
-            <div className="rounded-2xl surface-card p-4 card-interactive">
+            <div className="flex h-full flex-col justify-between rounded-2xl surface-card p-4 card-interactive">
               <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <Users className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  Affected Users
+                  {lang === 'fr' ? 'Utilisateurs touchés' : 'Affected Users'}
                 </span>
                 <InfoHint
-                  title={CONCEPT_EXPLANATIONS.field_affected_users.title}
-                  content={CONCEPT_EXPLANATIONS.field_affected_users.body}
+                  title={getConceptExplanation('field_affected_users', lang).title}
+                  content={getConceptExplanation('field_affected_users', lang).body}
                   placement="top"
                 />
               </div>
               <div className="mt-1.5 font-mono-tabular text-2xl font-bold text-[var(--text-primary)]">
-                {report.kpis.uniqueAffectedUsers} users
+                {report.kpis.uniqueAffectedUsers}{' '}
+                {lang === 'fr' ? 'agents' : 'users'}
               </div>
               <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                Across {report.kpis.uniqueOrganisations} organisation(s)
+                {lang === 'fr'
+                  ? `Dans ${report.kpis.uniqueOrganisations} organisation(s)`
+                  : `Across ${report.kpis.uniqueOrganisations} organisation(s)`}
               </p>
             </div>
 
-            <div className="rounded-2xl surface-card p-4 card-interactive">
+            <div className="flex h-full flex-col justify-between rounded-2xl surface-card p-4 card-interactive">
               <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  Attached Files
+                  {lang === 'fr' ? 'Pièces jointes' : 'Attached Files'}
                 </span>
                 <InfoHint
-                  title={CONCEPT_EXPLANATIONS.field_files.title}
-                  content={CONCEPT_EXPLANATIONS.field_files.body}
+                  title={getConceptExplanation('field_files', lang).title}
+                  content={getConceptExplanation('field_files', lang).body}
                   placement="top"
                 />
               </div>
               <div className="mt-1.5 font-mono-tabular text-2xl font-bold text-[var(--text-primary)]">
-                {report.kpis.totalStorageFiles} files
+                {report.kpis.totalStorageFiles}{' '}
+                {lang === 'fr' ? 'fichiers' : 'files'}
               </div>
               <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
                 {formatBytes(report.kpis.totalStorageBytes)} &middot;{' '}
-                {report.kpis.missingStorageRefs} incomplete upload(s)
+                {report.kpis.missingStorageRefs}{' '}
+                {lang === 'fr' ? 'envoi(s) incomplet(s)' : 'incomplete upload(s)'}
               </p>
             </div>
 
-            <div className="rounded-2xl surface-card p-4 card-interactive">
+            <div className="flex h-full flex-col justify-between rounded-2xl surface-card p-4 card-interactive">
               <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  Root-Cause Groups
+                  {lang === 'fr' ? 'Groupes de causes' : 'Root-Cause Groups'}
                 </span>
                 <InfoHint
-                  title={CONCEPT_EXPLANATIONS.field_clusters.title}
-                  content={CONCEPT_EXPLANATIONS.field_clusters.body}
+                  title={getConceptExplanation('field_clusters', lang).title}
+                  content={getConceptExplanation('field_clusters', lang).body}
                   placement="top"
                   align="end"
                 />
@@ -495,7 +505,9 @@ export function FieldIssuesTab({
                     (c) => c.severity === 'Critical' || c.severity === 'High'
                   ).length
                 }{' '}
-                Critical/High priority
+                {lang === 'fr'
+                  ? 'priorité Critique/Haute'
+                  : 'Critical/High priority'}
               </p>
             </div>
           </div>
@@ -515,7 +527,7 @@ export function FieldIssuesTab({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--accent)]">
                       <Sparkles className="h-4 w-4" />
-                      AI Issue Summary
+                      {lang === 'fr' ? 'Synthèse IA des incidents' : 'AI Issue Summary'}
                     </div>
                     <span className="rounded-full bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[var(--text-secondary)]">
                       {aiSynthesis.engine}
@@ -530,7 +542,9 @@ export function FieldIssuesTab({
                   <div className="grid gap-4 pt-1 md:grid-cols-2">
                     <div className="rounded-2xl bg-[var(--bg-surface)]/80 p-3.5 space-y-1.5">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Likely Root Causes
+                        {lang === 'fr'
+                          ? 'Causes probables'
+                          : 'Likely Root Causes'}
                       </p>
                       <ul className="space-y-1 text-xs text-[var(--text-primary)]">
                         {aiSynthesis.rootCauseHypotheses.map((h) => (
@@ -540,7 +554,9 @@ export function FieldIssuesTab({
                     </div>
                     <div className="rounded-2xl bg-[var(--bg-surface)]/80 p-3.5 space-y-1.5">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Recommended Sprint Actions
+                        {lang === 'fr'
+                          ? 'Actions recommandées pour le cycle'
+                          : 'Recommended Sprint Actions'}
                       </p>
                       <ul className="space-y-1 text-xs text-[var(--text-primary)]">
                         {aiSynthesis.recommendedSprintActions.map((a) => (
@@ -556,20 +572,39 @@ export function FieldIssuesTab({
               <div className="grid gap-5 lg:grid-cols-12">
                 <div className="lg:col-span-7">
                   <StackedCapsuleChart
-                    title="14-Day Issue Trend"
-                    subtitle="Daily user reports and connection errors stacked for quick pattern spotting"
-                    helpTitle="Daily Field Activity"
-                    helpText="Hover any day column to compare direct user bug reports against automatic mobile connection errors."
+                    title={
+                      lang === 'fr'
+                        ? 'Tendance des incidents (14 jours)'
+                        : '14-Day Issue Trend'
+                    }
+                    subtitle={
+                      lang === 'fr'
+                        ? 'Signalements utilisateurs et erreurs de connexion empilés par jour'
+                        : 'Daily user reports and connection errors stacked for quick pattern spotting'
+                    }
+                    helpTitle={
+                      lang === 'fr'
+                        ? 'Activité terrain quotidienne'
+                        : 'Daily Field Activity'
+                    }
+                    helpText={
+                      lang === 'fr'
+                        ? 'Survolez chaque jour pour comparer les signalements directs et les erreurs de connexion automatiques.'
+                        : 'Hover any day column to compare direct user bug reports against automatic mobile connection errors.'
+                    }
                     series={[
                       {
                         key: 'reports',
-                        label: 'User Reports',
+                        label: lang === 'fr' ? 'Signalements' : 'User Reports',
                         colorFrom: VITARA_CHART_GRADIENTS[0].from,
                         colorTo: VITARA_CHART_GRADIENTS[0].to,
                       },
                       {
                         key: 'errors',
-                        label: 'Connection Errors',
+                        label:
+                          lang === 'fr'
+                            ? 'Erreurs de connexion'
+                            : 'Connection Errors',
                         colorFrom: VITARA_CHART_GRADIENTS[4].from,
                         colorTo: VITARA_CHART_GRADIENTS[4].to,
                       },
@@ -588,12 +623,22 @@ export function FieldIssuesTab({
 
                 <div className="lg:col-span-5">
                   <DonutChart
-                    title="Root-Cause Severity Summary"
-                    subtitle="Grouped field issues ranked by urgency"
-                    helpTitle={CONCEPT_EXPLANATIONS.field_clusters.title}
-                    helpText={CONCEPT_EXPLANATIONS.field_clusters.body}
+                    title={
+                      lang === 'fr'
+                        ? 'Gravité des regroupements'
+                        : 'Root-Cause Severity Summary'
+                    }
+                    subtitle={
+                      lang === 'fr'
+                        ? 'Incidents terrain regroupés et classés par urgence'
+                        : 'Grouped field issues ranked by urgency'
+                    }
+                    helpTitle={getConceptExplanation('field_clusters', lang).title}
+                    helpText={getConceptExplanation('field_clusters', lang).body}
                     centerValue={report.clusters.length}
-                    centerLabel="Issue groups"
+                    centerLabel={
+                      lang === 'fr' ? 'Groupes d’incidents' : 'Issue groups'
+                    }
                     segments={severitySegments}
                   />
                 </div>
@@ -602,7 +647,9 @@ export function FieldIssuesTab({
               {/* Top Organisations & Builds */}
               <div className="rounded-3xl surface-card p-5 space-y-3">
                 <h4 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Most Impacted Organisations &amp; App Versions
+                  {lang === 'fr'
+                    ? 'Organisations les plus touchées et versions de l’application'
+                    : 'Most Impacted Organisations & App Versions'}
                 </h4>
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
                   {report.topOrganisations.slice(0, 5).map((org) => (
@@ -614,8 +661,10 @@ export function FieldIssuesTab({
                         {org.name}
                       </span>
                       <span className="shrink-0 font-mono-tabular text-[11px] text-[var(--text-secondary)]">
-                        {org.userReports} reports &middot; {org.networkErrors}{' '}
-                        errors
+                        {org.userReports}{' '}
+                        {lang === 'fr' ? 'rapports' : 'reports'} &middot;{' '}
+                        {org.networkErrors}{' '}
+                        {lang === 'fr' ? 'erreurs' : 'errors'}
                       </span>
                     </div>
                   ))}
@@ -638,37 +687,50 @@ export function FieldIssuesTab({
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="font-serif-editorial text-lg font-medium text-[var(--text-primary)]">
-                    Prioritized Root-Cause Clusters
+                    {lang === 'fr'
+                      ? 'Regroupements par cause racine prioritaires'
+                      : 'Prioritized Root-Cause Clusters'}
                   </h4>
                   {!canPromote && (
                     <span className="text-[11px] text-[var(--text-muted)]">
-                      Ask a Super Admin to enable Promote Field Issues access
-                      for your account.
+                      {lang === 'fr'
+                        ? 'Demandez à un Super Admin d’activer le droit de transformation en demande.'
+                        : 'Ask a Super Admin to enable Promote Field Issues access for your account.'}
                     </span>
                   )}
                 </div>
 
                 {report.clusters.length === 0 ? (
                   <div className="rounded-3xl surface-card p-8 text-center text-xs text-[var(--text-muted)]">
-                    No recurring clusters found in this time window.
+                    {lang === 'fr'
+                      ? 'Aucun regroupement récurrent trouvé sur cette période.'
+                      : 'No recurring clusters found in this time window.'}
                   </div>
                 ) : (
                   <div className="grid gap-4 md:grid-cols-2">
                     {report.clusters.map((cluster) => (
                       <div
                         key={cluster.id}
-                        className="flex flex-col justify-between gap-3 rounded-3xl surface-card p-5"
+                        className="flex h-full flex-col justify-between gap-3 rounded-3xl surface-card p-5"
                       >
                         <div className="space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${severityBadge(cluster.severity)}`}
                             >
-                              {cluster.severity}
+                              {lang === 'fr'
+                                ? cluster.severity === 'Critical'
+                                  ? 'Critique'
+                                  : cluster.severity === 'High'
+                                    ? 'Haute'
+                                    : cluster.severity === 'Medium'
+                                      ? 'Moyenne'
+                                      : 'Faible'
+                                : cluster.severity}
                             </span>
                             <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
                               {cluster.category} &middot; {cluster.occurrences}{' '}
-                              hits
+                              {lang === 'fr' ? 'occurrences' : 'hits'}
                             </span>
                           </div>
                           <h5 className="text-sm font-bold text-[var(--text-primary)]">
@@ -679,11 +741,15 @@ export function FieldIssuesTab({
                           </p>
                           <div className="flex flex-wrap gap-1.5 text-[10px] text-[var(--text-muted)]">
                             <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5">
-                              Team: {cluster.suggestedTeam}
+                              {lang === 'fr' ? 'Équipe :' : 'Team:'}{' '}
+                              {translateTeam(cluster.suggestedTeam, lang)}
                             </span>
                             {cluster.attachmentCount > 0 && (
                               <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5">
-                                {cluster.attachmentCount} attached file(s)
+                                {cluster.attachmentCount}{' '}
+                                {lang === 'fr'
+                                  ? 'pièce(s) jointe(s)'
+                                  : 'attached file(s)'}
                               </span>
                             )}
                             {cluster.topVersions.slice(0, 2).map((v) => (
@@ -712,7 +778,9 @@ export function FieldIssuesTab({
                               }
                               className="inline-flex items-center gap-1 rounded-full bg-[var(--pill-active-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                             >
-                              Promote to Request
+                              {lang === 'fr'
+                                ? 'Créer une demande'
+                                : 'Promote to Request'}
                               <ArrowUpRight className="h-3.5 w-3.5" />
                             </button>
                           </div>
@@ -735,12 +803,20 @@ export function FieldIssuesTab({
                     type="text"
                     value={reportQuery}
                     onChange={(e) => setReportQuery(e.target.value)}
-                    placeholder="Filter by description, user, organisation, device, version..."
+                    placeholder={
+                      lang === 'fr'
+                        ? 'Filtrer par description, agent, organisation, appareil, version...'
+                        : 'Filter by description, user, organisation, device, version...'
+                    }
                     className="min-w-0 flex-1 bg-transparent text-[var(--text-primary)] outline-none"
                   />
                 </div>
                 <select
-                  aria-label="Filter report status"
+                  aria-label={
+                    lang === 'fr'
+                      ? 'Filtrer par statut de signalement'
+                      : 'Filter report status'
+                  }
                   value={reportStatus}
                   onChange={(e) =>
                     setReportStatus(
@@ -749,7 +825,9 @@ export function FieldIssuesTab({
                   }
                   className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)]"
                 >
-                  <option value="ALL">All statuses</option>
+                  <option value="ALL">
+                    {lang === 'fr' ? 'Tous les statuts' : 'All statuses'}
+                  </option>
                   {REPORT_ISSUE_STATUSES.map((s) => (
                     <option key={s} value={s}>
                       {s}
@@ -801,7 +879,7 @@ export function FieldIssuesTab({
                           }
                           className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"
                         >
-                          Promote
+                          {lang === 'fr' ? 'Créer demande' : 'Promote'}
                           <ArrowUpRight className="h-3 w-3" />
                         </button>
                       )}
@@ -843,7 +921,9 @@ export function FieldIssuesTab({
                                 </span>
                               )}
                               {!att.exists && (
-                                <span className="text-rose-500">(missing)</span>
+                                <span className="text-rose-500">
+                                  ({lang === 'fr' ? 'manquant' : 'missing'})
+                                </span>
                               )}
                             </button>
                           ))}
@@ -861,7 +941,9 @@ export function FieldIssuesTab({
             <div className="space-y-4">
               <div className="rounded-3xl surface-card p-5 space-y-3">
                 <h4 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Most Affected Features
+                  {lang === 'fr'
+                    ? 'Fonctionnalités les plus touchées'
+                    : 'Most Affected Features'}
                 </h4>
                 <div className="grid gap-3 md:grid-cols-2">
                   {report.topEndpoints.map((ep) => (
@@ -871,10 +953,10 @@ export function FieldIssuesTab({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <code className="text-xs font-bold text-[var(--text-primary)] break-all">
-                          {ep.method} {ep.endpoint}
+                          {ep.endpoint}
                         </code>
                         <span className="rounded-full px-2 py-0.5 font-mono-tabular text-[10px] font-bold badge-danger">
-                          {ep.count} fails
+                          {ep.count} {lang === 'fr' ? 'échecs' : 'fails'}
                         </span>
                       </div>
                       <p className="text-xs text-[var(--text-secondary)]">
@@ -882,8 +964,10 @@ export function FieldIssuesTab({
                       </p>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
                         <span>
-                          Codes: {ep.errorCodes.join(', ')} &middot;{' '}
-                          {ep.affectedUsers} user(s)
+                          {lang === 'fr' ? 'Codes :' : 'Codes:'}{' '}
+                          {ep.errorCodes.join(', ')} &middot;{' '}
+                          {ep.affectedUsers}{' '}
+                          {lang === 'fr' ? 'agent(s)' : 'user(s)'}
                         </span>
                         {canPromote && (
                           <button
@@ -891,7 +975,7 @@ export function FieldIssuesTab({
                             onClick={() =>
                               onPromoteToRequest({
                                 title: `Fix connection errors on ${ep.endpoint}`,
-                                problem: `${ep.method} ${ep.endpoint} recorded ${ep.count} failure(s) (error code ${ep.errorCodes.join(', ')}) affecting ${ep.affectedUsers} user(s).\n\nSample error: ${ep.sampleMessage}`,
+                                problem: `Mobile connection logs recorded ${ep.count} failure(s) on ${ep.endpoint} (error code ${ep.errorCodes.join(', ')}) affecting ${ep.affectedUsers} user(s).\n\nSample error: ${ep.sampleMessage}`,
                                 team: 'Engineering',
                                 priority: 'Requester scored P1',
                                 source: 'TreeSyt Field Issue',
@@ -899,7 +983,7 @@ export function FieldIssuesTab({
                             }
                             className="font-semibold text-[var(--accent)] hover:underline cursor-pointer"
                           >
-                            Promote &rarr;
+                            {lang === 'fr' ? 'Créer demande →' : 'Promote →'}
                           </button>
                         )}
                       </div>
@@ -914,7 +998,11 @@ export function FieldIssuesTab({
                   type="text"
                   value={netQuery}
                   onChange={(e) => setNetQuery(e.target.value)}
-                  placeholder="Search connection errors by feature, error code, message, or user..."
+                  placeholder={
+                    lang === 'fr'
+                      ? 'Rechercher par fonctionnalité, code d’erreur, message ou agent...'
+                      : 'Search connection errors by feature, error code, message, or user...'
+                  }
                   className="min-w-0 flex-1 bg-transparent text-[var(--text-primary)] outline-none"
                 />
               </div>
@@ -932,14 +1020,17 @@ export function FieldIssuesTab({
                             n.errorCode >= 500 ? 'badge-danger' : 'badge-warning'
                           }`}
                         >
-                          Error {n.errorCode}
+                          {lang === 'fr' ? 'Erreur' : 'Error'} {n.errorCode}
                         </span>
                         <code className="font-mono-tabular font-semibold text-[var(--text-primary)] break-all">
-                          {n.method} {n.normalizedEndpoint}
+                          {n.normalizedEndpoint}
                         </code>
                       </div>
                       <p className="text-[var(--text-secondary)]">
-                        {n.responseMessage || 'No response body captured'}
+                        {n.responseMessage ||
+                          (lang === 'fr'
+                            ? 'Aucun détail d’erreur capturé'
+                            : 'No response body captured')}
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">
                         {formatShortDate(n.timestamp)} &middot; {n.userName} (
@@ -953,7 +1044,7 @@ export function FieldIssuesTab({
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-[11px] font-semibold text-[var(--accent)] hover:underline"
                       >
-                        View file
+                        {lang === 'fr' ? 'Voir le fichier' : 'View file'}
                         <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
@@ -969,23 +1060,32 @@ export function FieldIssuesTab({
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 {[
                   {
-                    label: 'Screenshots & Images',
+                    label:
+                      lang === 'fr'
+                        ? 'Captures & images'
+                        : 'Screenshots & Images',
                     stat: report.storageBreakdown.images,
                   },
                   {
-                    label: 'Diagnostic Logs',
+                    label:
+                      lang === 'fr'
+                        ? 'Journaux de diagnostic'
+                        : 'Diagnostic Logs',
                     stat: report.storageBreakdown.logs,
                   },
                   {
-                    label: 'Audio / Video',
+                    label: lang === 'fr' ? 'Audio / Vidéo' : 'Audio / Video',
                     stat: report.storageBreakdown.media,
                   },
                   {
-                    label: 'Other Files',
+                    label: lang === 'fr' ? 'Autres fichiers' : 'Other Files',
                     stat: report.storageBreakdown.other,
                   },
                 ].map((box) => (
-                  <div key={box.label} className="rounded-2xl surface-card p-4">
+                  <div
+                    key={box.label}
+                    className="flex h-full flex-col justify-between rounded-2xl surface-card p-4"
+                  >
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       {box.label}
                     </p>
@@ -998,17 +1098,21 @@ export function FieldIssuesTab({
                   </div>
                 ))}
 
-                <div className="rounded-2xl surface-card p-4">
+                <div className="flex h-full flex-col justify-between rounded-2xl surface-card p-4">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Incomplete Uploads
+                    {lang === 'fr' ? 'Envois incomplets' : 'Incomplete Uploads'}
                   </p>
                   <p className="mt-1 font-mono-tabular text-xl font-bold text-rose-500">
                     {report.storageBreakdown.missingRefs}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
                     {report.storageBreakdown.bucketPrefixFileCount !== null
-                      ? `${report.storageBreakdown.bucketPrefixFileCount}+ files stored`
-                      : 'Files checked'}
+                      ? lang === 'fr'
+                        ? `${report.storageBreakdown.bucketPrefixFileCount}+ fichiers stockés`
+                        : `${report.storageBreakdown.bucketPrefixFileCount}+ files stored`
+                      : lang === 'fr'
+                        ? 'Fichiers vérifiés'
+                        : 'Files checked'}
                   </p>
                 </div>
               </div>
@@ -1017,19 +1121,24 @@ export function FieldIssuesTab({
                 {report.storageGallery.map((att) => (
                   <div
                     key={`${att.reportId}-${att.path}`}
-                    className="rounded-3xl surface-card p-4 flex flex-col justify-between gap-3"
+                    className="rounded-3xl surface-card p-4 flex h-full flex-col justify-between gap-3"
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono-tabular text-[10px] font-semibold text-[var(--text-muted)]">
-                          Report: {att.reportId}
+                          {lang === 'fr' ? 'Rapport :' : 'Report:'}{' '}
+                          {att.reportId}
                         </span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                             att.exists ? 'badge-success' : 'badge-danger'
                           }`}
                         >
-                          {att.exists ? att.kind : 'missing'}
+                          {att.exists
+                            ? att.kind
+                            : lang === 'fr'
+                              ? 'manquant'
+                              : 'missing'}
                         </span>
                       </div>
                       {att.kind === 'image' &&
@@ -1049,8 +1158,12 @@ export function FieldIssuesTab({
                       ) : (
                         <div className="flex h-24 items-center justify-center rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-center text-[11px] text-[var(--text-muted)]">
                           {att.exists
-                            ? `${att.contentType || 'Attached file'} · Click to preview`
-                            : 'File was not uploaded'}
+                            ? lang === 'fr'
+                              ? `${att.contentType || 'Fichier joint'} · Cliquer pour voir`
+                              : `${att.contentType || 'Attached file'} · Click to preview`
+                            : lang === 'fr'
+                              ? 'Le fichier n’a pas été téléversé'
+                              : 'File was not uploaded'}
                         </div>
                       )}
                       <p className="truncate font-mono-tabular text-[11px] text-[var(--text-primary)]">
@@ -1062,14 +1175,16 @@ export function FieldIssuesTab({
                       <span>
                         {att.sizeBytes !== null
                           ? formatBytes(att.sizeBytes)
-                          : 'Unknown size'}
+                          : lang === 'fr'
+                            ? 'Taille inconnue'
+                            : 'Unknown size'}
                       </span>
                       <button
                         type="button"
                         onClick={() => setLightboxAttachment(att)}
                         className="font-semibold text-[var(--accent)] hover:underline cursor-pointer"
                       >
-                        Inspect
+                        {lang === 'fr' ? 'Examiner' : 'Inspect'}
                       </button>
                     </div>
                   </div>
@@ -1092,7 +1207,8 @@ export function FieldIssuesTab({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-                  Attached File &middot; Report {lightboxAttachment.reportId}
+                  {lang === 'fr' ? 'Pièce jointe · Rapport' : 'Attached File · Report'}{' '}
+                  {lightboxAttachment.reportId}
                 </p>
                 <h4
                   id="storage-lightbox-title"
@@ -1104,7 +1220,11 @@ export function FieldIssuesTab({
               <button
                 type="button"
                 onClick={() => setLightboxAttachment(null)}
-                aria-label="Close attachment preview"
+                aria-label={
+                  lang === 'fr'
+                    ? 'Fermer l’aperçu'
+                    : 'Close attachment preview'
+                }
                 className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -1131,18 +1251,30 @@ export function FieldIssuesTab({
                 <div>
                   <p className="font-semibold text-[var(--text-primary)]">
                     {lightboxAttachment.exists
-                      ? `File verified (${lightboxAttachment.contentType || 'artifact'}, ${
-                          lightboxAttachment.sizeBytes !== null
-                            ? formatBytes(lightboxAttachment.sizeBytes)
-                            : 'size unknown'
-                        })`
-                      : 'This attached file could not be found.'}
+                      ? lang === 'fr'
+                        ? `Fichier vérifié (${lightboxAttachment.contentType || 'fichier'}, ${
+                            lightboxAttachment.sizeBytes !== null
+                              ? formatBytes(lightboxAttachment.sizeBytes)
+                              : 'taille inconnue'
+                          })`
+                        : `File verified (${lightboxAttachment.contentType || 'artifact'}, ${
+                            lightboxAttachment.sizeBytes !== null
+                              ? formatBytes(lightboxAttachment.sizeBytes)
+                              : 'size unknown'
+                          })`
+                      : lang === 'fr'
+                        ? 'Cette pièce jointe est introuvable.'
+                        : 'This attached file could not be found.'}
                   </p>
                   {!lightboxAttachment.url && lightboxAttachment.exists && (
                     <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                       {isLive
-                        ? 'This file requires direct admin access to preview.'
-                        : 'Sign in to preview attached files.'}
+                        ? lang === 'fr'
+                          ? 'Ce fichier nécessite un accès administrateur direct pour l’aperçu.'
+                          : 'This file requires direct admin access to preview.'
+                        : lang === 'fr'
+                          ? 'Connectez-vous pour prévisualiser les pièces jointes.'
+                          : 'Sign in to preview attached files.'}
                     </p>
                   )}
                 </div>
@@ -1162,7 +1294,7 @@ export function FieldIssuesTab({
                       color: 'var(--accent-contrast)',
                     }}
                   >
-                    Open in new tab
+                    {lang === 'fr' ? 'Ouvrir dans un nouvel onglet' : 'Open in new tab'}
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 )}

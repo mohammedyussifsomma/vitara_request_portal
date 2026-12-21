@@ -161,7 +161,8 @@ export const updateRequestSchema = z
       });
     }
     if (
-      (data.status === 'Backlog' ||
+      (data.status === 'Under review' ||
+        data.status === 'Backlog' ||
         data.status === 'Planned' ||
         data.status === 'In progress') &&
       data.timingType === 'not_estimated' &&
@@ -171,7 +172,7 @@ export const updateRequestSchema = z
         code: z.ZodIssueCode.custom,
         path: ['nextReview'],
         message:
-          'Provide either a timing estimate or a next review date for Backlog, Planned, or In progress requests.',
+          'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.',
       });
     }
     if (data.status === 'Declined' && data.reason.length < 10) {
@@ -680,3 +681,47 @@ export const analyzeReportedIssuesSchema = z
     includeStorageAudit: z.boolean().default(true),
   })
   .strict();
+
+export function formatValidationError(
+  message: string | undefined,
+  lang: 'en' | 'fr' = 'en'
+): string {
+  const msg = message?.trim() || (lang === 'fr' ? 'Veuillez vérifier les champs saisis.' : 'Please check your inputs.');
+  if (lang !== 'fr') return msg;
+
+  const exactMap: Record<string, string> = {
+    'Title must be at least 5 characters.': 'Le titre doit contenir au moins 5 caractères.',
+    'Title must be 160 characters or fewer.': 'Le titre doit contenir 160 caractères maximum.',
+    'Problem description must be at least 10 characters.': 'La description du problème doit contenir au moins 10 caractères.',
+    'Problem description must be 3000 characters or fewer.': 'La description du problème doit contenir 3000 caractères maximum.',
+    'Please provide a short explanation (at least 5 characters).': 'Veuillez fournir une courte explication (au moins 5 caractères).',
+    'Explanation must be 1000 characters or fewer.': 'L’explication doit contenir 1000 caractères maximum.',
+    'Provide a timing window or date label for provisional or committed timing.': 'Indiquez un libellé de période ou de date pour une estimation provisoire ou une date confirmée.',
+    'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.': 'Indiquez soit une estimation de délai, soit une prochaine date de revue pour les demandes En examen, En réserve, Planifiées ou En cours.',
+    'Declining a request requires a clear explanation (at least 10 characters).': 'Le refus d’une demande nécessite une explication claire (au moins 10 caractères).',
+    'Declining requires a reason (at least 10 characters).': 'Le refus nécessite un motif (au moins 10 caractères).',
+    'Reason must be 1000 characters or fewer.': 'Le motif doit contenir 1000 caractères maximum.',
+    'Include a brief compliance review note when Compliance check is enabled.': 'Ajoutez une courte note de conformité lorsque la vérification conformité est activée.',
+    'Provide a brief reason when flagging a unit concern.': 'Indiquez un court motif pour signaler un point d’attention d’unité.',
+    'Must be a valid YYYY-MM-DD date.': 'Veuillez saisir une date valide au format AAAA-MM-JJ.',
+    'URL must be a valid https:// address.': 'L’adresse doit être une URL https:// valide.',
+    'Provide a valid Google Docs URL (https://docs.google.com/document/d/...).': 'Veuillez saisir un lien Google Docs valide (https://docs.google.com/document/d/...).',
+  };
+
+  if (exactMap[msg]) return exactMap[msg];
+  if (/at least (\d+) character/i.test(msg)) {
+    const n = msg.match(/at least (\d+)/i)?.[1] ?? '';
+    return `Ce champ doit contenir au moins ${n} caractères.`;
+  }
+  if (/(\d+) characters or fewer/i.test(msg)) {
+    const n = msg.match(/(\d+) characters/i)?.[1] ?? '';
+    return `Ce champ doit contenir au maximum ${n} caractères.`;
+  }
+  if (/valid email/i.test(msg)) {
+    return 'Veuillez saisir une adresse e-mail valide.';
+  }
+  if (/https:\/\//i.test(msg)) {
+    return 'L’adresse doit être une URL https:// valide.';
+  }
+  return msg;
+}

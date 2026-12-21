@@ -152,7 +152,7 @@ export async function draftPrdWithFirebaseAi(
   settings: AiSettings,
   useLiveFirebaseAi: boolean
 ): Promise<Omit<PrdDocument, 'id' | 'updatedAt' | 'updatedBy'>> {
-  const code = `PRD-${req.displayId.replace(/[^A-Z0-9]/gi, '').slice(0, 8)}`;
+  const code = `SPEC-${req.displayId.replace(/[^A-Z0-9]/gi, '').slice(0, 8)}`;
 
   if (useLiveFirebaseAi && firebaseApp) {
     try {
@@ -297,7 +297,9 @@ export async function generateExecutiveDigestWithFirebaseAi(
   settings: AiSettings,
   useLiveFirebaseAi: boolean
 ): Promise<{ digest: string; engine: string }> {
-  const open = requests.filter((r) => isOpenStatus(r.status));
+  // N1 Confidentiality: restricted requests must NEVER enter AI prompts or external executive digests
+  const publicRequests = requests.filter((r) => r.visibility !== 'restricted');
+  const open = publicRequests.filter((r) => isOpenStatus(r.status));
   const stale = open.filter((r) => computeNeedsUpdate(r).needed);
   const committed = open.filter((r) => r.timingType === 'committed');
   const pendingUnitChecks = open.filter((r) =>

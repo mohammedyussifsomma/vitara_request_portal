@@ -6,9 +6,20 @@ import {
   validateGoogleSheetsRedirectLocation,
 } from '../../../functions/src/automations';
 import {
+  computeDeterministicAlignment as computeBackendAlignment,
+  inferTeamFromText,
+} from '../../../functions/src/aiEngine';
+import {
+  hasExplicitPortalClaim,
+  isWatcherAuthorizedForRestricted,
+  shouldBootstrapPromoteSuperAdmin,
+} from '../../../functions/src/rbacHelpers';
+import {
   googleFormWebhookSchema as backendGoogleFormSchema,
   updateRequestSchema as backendUpdateRequestSchema,
 } from '../../../functions/src/schemas';
+import { generateExecutiveDigestWithFirebaseAi } from '@/lib/firebaseAi';
+import { formatValidationError } from '../validation';
 import { computeDeterministicAlignment } from '../aiScoring';
 import {
   matchExcelHeaderColumn,
@@ -561,5 +572,330 @@ describe('Super Admins, Staging Dummy Accounts, Complete Seed Data & i18n Zero-J
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('N1, N2, N3, F2: Deep Confidentiality, Bootstrap Demotion & Watcher Authorization', () => {
+  it('N1: excludes restricted requests from Executive Digest generation', async () => {
+    const publicReq = {
+      ...SEED_REQUESTS[0],
+      id: 'pub-1',
+      displayId: 'REQ-901',
+      title: 'Public warehouse scan update',
+      status: 'Planned' as const,
+      timingType: 'committed' as const,
+      timingLabel: '15 Jan 2027',
+      visibility: 'team' as const,
+    };
+    const secretReq = {
+      ...SEED_REQUESTS[0],
+      id: 'sec-1',
+      displayId: 'REQ-902',
+      title: 'TOP SECRET executive salary threshold',
+      status: 'Planned' as const,
+      timingType: 'committed' as const,
+      timingLabel: '20 Jan 2027',
+      visibility: 'restricted' as const,
+    };
+    const res = await generateExecutiveDigestWithFirebaseAi(
+      [publicReq, secretReq],
+      SEED_VISION,
+      SEED_AI_SETTINGS,
+      false
+    );
+    expect(res.digest).toContain('REQ-901');
+    expect(res.digest).toContain('Open Requests: *1*');
+    expect(res.digest).not.toContain('REQ-902');
+    expect(res.digest).not.toContain('TOP SECRET');
+  });
+
+  it('N2: enforces Primary Super Admin always, but promotes secondary bootstrap Super Admins only on first sync', () => {
+    const bootstrapSet = new Set<string>(
+      BOOTSTRAP_SUPER_ADMIN_EMAILS.map((e) => e.toLowerCase())
+    );
+    // Primary Super Admin always enforced even if rtRole was somehow downgraded
+    expect(
+      shouldBootstrapPromoteSuperAdmin(
+        PRIMARY_SUPER_ADMIN_EMAIL,
+        bootstrapSet,
+        { rtRole: 'employee' },
+        'employee'
+      )
+    ).toBe(true);
+
+    // Secondary bootstrap Super Admin promoted on first sync (no rtRole claim yet)
+    expect(
+      shouldBootstrapPromoteSuperAdmin(
+        'francisca@vitara.ag',
+        bootstrapSet,
+        {},
+        'employee'
+      )
+    ).toBe(true);
+
+    // Secondary bootstrap Super Admin NOT re-promoted if Primary Super Admin demoted them
+    expect(
+      shouldBootstrapPromoteSuperAdmin(
+        'francisca@vitara.ag',
+        bootstrapSet,
+        { rtRole: 'admin' },
+        'admin'
+      )
+    ).toBe(false);
+    expect(
+      shouldBootstrapPromoteSuperAdmin(
+        'benjamin@vitara.ag',
+        bootstrapSet,
+        { rtRole: 'employee' },
+        'employee'
+      )
+    ).toBe(false);
+  });
+
+  it('N3: recognizes rtInvited=true for pre-invited external employees', () => {
+    expect(
+      hasExplicitPortalClaim({ rtRole: 'employee', rtInvited: true })
+    ).toBe(true);
+    expect(hasExplicitPortalClaim({ rtRole: 'employee' })).toBe(false);
+    expect(hasExplicitPortalClaim({ rtRole: 'unit_lead' })).toBe(true);
+  });
+
+  it('F2: authorizes only requester, admins, and unit leads of remaining impacted units on restricted requests', () => {
+    expect(
+      isWatcherAuthorizedForRestricted('req-uid', 'req-uid', ['Finance'], {
+        role: 'employee',
+        unit: 'Ops',
+      })
+    ).toBe(true);
+    expect(
+      isWatcherAuthorizedForRestricted('emp-other', 'req-uid', ['Finance'], {
+        role: 'employee',
+        unit: 'Finance',
+      })
+    ).toBe(false);
+    expect(
+      isWatcherAuthorizedForRestricted('admin-1', 'req-uid', ['Finance'], {
+        role: 'admin',
+        unit: null,
+      })
+    ).toBe(true);
+    expect(
+      isWatcherAuthorizedForRestricted('ul-fin', 'req-uid', ['Finance'], {
+        role: 'unit_lead',
+        unit: 'Finance',
+      })
+    ).toBe(true);
+    // Removed unit lead must be pruned
+    expect(
+      isWatcherAuthorizedForRestricted('ul-log', 'req-uid', ['Finance'], {
+        role: 'unit_lead',
+        unit: 'Logistics',
+      })
+    ).toBe(false);
+  });
+});
+
+describe('F7, F8, N4, N5, PRD §8, F13: French Chatbot, French AI Scoring, Spec Lookup, Closed Guard & Under Review Timing', () => {
+  it('F7: routes French search verbs (montrer, voir, trouver, filtrer) and plural demandes to search_requests', async () => {
+    const ctx = makeChatContext({ lang: 'fr', locale: 'fr-CI' });
+    const res1 = await runAssistantTurn('Montrer les demandes Finance', [], ctx);
+    expect(res1.toolName).toBe('search_requests');
+    const res2 = await runAssistantTurn('Voir les demandes ouvertes', [], ctx);
+    expect(res2.toolName).toBe('search_requests');
+    const res3 = await runAssistantTurn('Trouver les demandes en cours', [], ctx);
+    expect(res3.toolName).toBe('search_requests');
+    const res4 = await runAssistantTurn('Filtrer les demandes Logistique', [], ctx);
+    expect(res4.toolName).toBe('search_requests');
+  });
+
+  it('N4: handles PRD-001 and SPEC-001 queries as Product Spec lookups instead of missing requests', async () => {
+    const ctx = makeChatContext();
+    const resPrd = await runAssistantTurn('PRD-001', [], ctx);
+    expect(resPrd.reply).toContain('SPEC-001');
+    expect(ctx.navigateTab).toHaveBeenCalledWith('product');
+
+    const resSpec = await runAssistantTurn('SPEC-002', [], ctx);
+    expect(resSpec.reply).toContain('SPEC-002');
+  });
+
+  it('N5: rejects drafting a Product Spec for Declined or Withdrawn requests', async () => {
+    const declinedReq = {
+      ...SEED_REQUESTS[0],
+      id: 'dec-1',
+      displayId: 'REQ-555',
+      status: 'Declined' as const,
+    };
+    const withdrawnReq = {
+      ...SEED_REQUESTS[0],
+      id: 'wd-1',
+      displayId: 'REQ-556',
+      status: 'Withdrawn' as const,
+    };
+    const ctx = makeChatContext({
+      isAdmin: true,
+      requests: [declinedReq, withdrawnReq],
+    });
+    const resDec = await runAssistantTurn('Draft spec for REQ-555', [], ctx);
+    expect(resDec.reply.toLowerCase()).toContain('closed');
+    expect(ctx.upsertPrd).not.toHaveBeenCalled();
+
+    const resWd = await runAssistantTurn('Draft spec for REQ-556', [], ctx);
+    expect(resWd.reply.toLowerCase()).toContain('closed');
+    expect(ctx.upsertPrd).not.toHaveBeenCalled();
+  });
+
+  it('localizes ALL teamFilter in list_connected_tools for French & English', async () => {
+    const ctxFr = makeChatContext({ lang: 'fr', locale: 'fr-CI' });
+    const resFr = await runAssistantTurn('outils connectés', [], ctxFr);
+    expect(resFr.reply).toContain('Toutes les équipes');
+    expect(resFr.reply).not.toContain('(ALL)');
+
+    const ctxEn = makeChatContext({ lang: 'en', locale: 'en' });
+    const resEn = await runAssistantTurn('connected tools', [], ctxEn);
+    expect(resEn.reply).toContain('All teams');
+    expect(resEn.reply).not.toContain('(ALL)');
+  });
+
+  it('F8: scores and routes accented French requests accurately across frontend and backend engines', () => {
+    const frInput = {
+      title: 'Réconciliation des sacs en entrepôt et paiement des commissions',
+      problem:
+        'Les agents terrain ont besoin d’une synchronisation hors ligne des inventaires et d’un export pour les versements Finance sans feuille externe contenant la carte d’identité nationale.',
+      team: 'Logistics' as const,
+      priority: 'Requester scored P1',
+    };
+    const fe = computeDeterministicAlignment(
+      frInput,
+      SEED_VISION,
+      SEED_ROADMAP,
+      SEED_FRAMEWORK
+    );
+    const be = computeBackendAlignment(
+      frInput,
+      SEED_VISION,
+      SEED_ROADMAP,
+      SEED_FRAMEWORK
+    );
+    expect(fe.alignmentScore).toBeGreaterThanOrEqual(65);
+    expect(be.alignmentScore).toBeGreaterThanOrEqual(65);
+    expect(fe.impactedUnits).toContain('Logistics');
+    expect(fe.impactedUnits).toContain('Finance');
+    expect(fe.complianceRisk).toBe(true);
+    expect(be.complianceRisk).toBe(true);
+    expect(
+      inferTeamFromText('Paiement des commissions et rapprochement factures')
+    ).toBe('Finance');
+  });
+
+  it('PRD §8: requires timing or nextReview for Under review requests and flags stale Under review items', () => {
+    const needsEn = computeNeedsUpdate(
+      {
+        status: 'Under review',
+        timingType: 'not_estimated',
+        timingEndDate: null,
+        nextReview: null,
+      },
+      new Date('2026-12-21T12:00:00Z'),
+      'en'
+    );
+    expect(needsEn.needed).toBe(true);
+    const needsFr = computeNeedsUpdate(
+      {
+        status: 'Under review',
+        timingType: 'not_estimated',
+        timingEndDate: null,
+        nextReview: null,
+      },
+      new Date('2026-12-21T12:00:00Z'),
+      'fr'
+    );
+    expect(needsFr.needed).toBe(true);
+    expect(needsFr.reason).toContain('Aucune estimation');
+
+    const badPayload = {
+      requestId: 'req-101',
+      status: 'Under review',
+      timingType: 'not_estimated',
+      timingLabel: null,
+      timingEndDate: null,
+      nextReview: null,
+      priority: 'P1',
+      roadmapLink: null,
+      complianceCheck: false,
+      complianceNote: null,
+      visibility: 'team',
+      reason: 'Moving into review for scoping.',
+    };
+    expect(frontendUpdateRequestSchema.safeParse(badPayload).success).toBe(false);
+    expect(backendUpdateRequestSchema.safeParse(badPayload).success).toBe(false);
+  });
+
+  it('F13: keeps Field Issues clusters and Product Specs free of technical jargon', () => {
+    expect(SEED_PRDS.every((p) => p.code.startsWith('SPEC-'))).toBe(true);
+
+    const analysis = buildIssuesAnalysis({
+      env: 'production',
+      days: 30,
+      sourceMode: 'sandbox',
+      collectionsRead: {
+        userReports: 'reports',
+        networkErrors: 'errors',
+        storageBucket: 'bucket',
+      },
+      userReports: [],
+      networkErrors: [
+        {
+          id: 'ne-1',
+          timestamp: '2026-12-20T10:00:00Z',
+          endpoint: '/api/v1/inventory/bags',
+          normalizedEndpoint: '/api/v1/inventory/bags',
+          method: 'POST',
+          errorCode: 500,
+          responseMessage: 'Server timeout while saving bag count',
+          userName: 'Kofi',
+          userId: 'u1',
+          organisationName: 'Vitara Ghana',
+          platform: 'Android',
+          model: 'Samsung A14',
+          osVersion: '14',
+          status: 'pending',
+          isArchived: false,
+          downloadUrl: null,
+          agentName: null,
+        },
+        {
+          id: 'ne-2',
+          timestamp: '2026-12-20T11:00:00Z',
+          endpoint: '/api/v1/inventory/bags',
+          normalizedEndpoint: '/api/v1/inventory/bags',
+          method: 'POST',
+          errorCode: 500,
+          responseMessage: 'Server timeout while saving bag count',
+          userName: 'Ama',
+          userId: 'u2',
+          organisationName: 'Vitara Ghana',
+          platform: 'Android',
+          model: 'Samsung A14',
+          osVersion: '14',
+          status: 'pending',
+          isArchived: false,
+          downloadUrl: null,
+          agentName: null,
+        },
+      ],
+    });
+    expect(analysis.clusters.length).toBeGreaterThan(0);
+    const serialized = JSON.stringify(analysis.clusters);
+    expect(serialized).not.toContain('API Failure:');
+    expect(serialized).not.toContain('HTTP status');
+    expect(serialized).not.toContain('POST /api/v1/');
+    expect(serialized).not.toContain('Firestore');
+    expect(serialized).not.toContain('Firebase Storage');
+  });
+
+  it('localizes Zod validation errors cleanly to French', () => {
+    expect(
+      formatValidationError('Title must be at least 5 characters.', 'fr')
+    ).toContain('au moins 5 caractères');
   });
 });

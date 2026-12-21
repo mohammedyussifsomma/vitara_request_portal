@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { useLanguage } from '@/components/LanguageProvider';
 import { computeDeterministicAlignment } from '@/domain/aiScoring';
 import { DEFAULT_VITARA_GOOGLE_FORM_URL } from '@/domain/googleForm';
 import { parseRoadmapText } from '@/domain/roadmapParser';
@@ -187,7 +188,98 @@ function getSandboxPersona(
   }
 }
 
+function localizeToastMessage(message: string, lang: 'en' | 'fr'): string {
+  if (lang !== 'fr') return message;
+  const exact: Record<string, string> = {
+    'Request updated and watchers notified.': 'Demande mise à jour et observateurs notifiés.',
+    'Request updated (Preview).': 'Demande mise à jour (Aperçu).',
+    'Request declined and logged in audit history.': 'Demande refusée et enregistrée dans l’historique.',
+    'Request declined (Preview).': 'Demande refusée (Aperçu).',
+    'Request withdrawn by requester.': 'Demande retirée par le demandeur.',
+    'Request withdrawn (Preview).': 'Demande retirée (Aperçu).',
+    'Company Vision updated.': 'Vision de l’entreprise mise à jour.',
+    'Company Vision updated (Preview).': 'Vision de l’entreprise mise à jour (Aperçu).',
+    'Product Spec saved.': 'Spécification produit enregistrée.',
+    'Product Spec saved (Preview).': 'Spécification produit enregistrée (Aperçu).',
+    'Decision-making framework saved.': 'Règles de classement enregistrées.',
+    'Decision-making framework saved (Preview).': 'Règles de classement enregistrées (Aperçu).',
+    'Signed out of Staging Test Account.': 'Déconnecté du compte de test Staging.',
+    'Signed out.': 'Déconnecté.',
+    'Vitara AI settings saved.': 'Paramètres IA Vitara enregistrés.',
+    'Vitara AI settings saved (Preview).': 'Paramètres IA Vitara enregistrés (Aperçu).',
+    'Intake settings saved.': 'Paramètres de réception enregistrés.',
+    'Intake settings saved (Preview).': 'Paramètres de réception enregistrés (Aperçu).',
+    'Pending role invite removed.': 'Invitation de rôle en attente supprimée.',
+    'Pending role invite removed (Preview).': 'Invitation de rôle en attente supprimée (Aperçu).',
+    'Connected tool saved.': 'Outil connecté enregistré.',
+    'Connected tool saved (Preview).': 'Outil connecté enregistré (Aperçu).',
+    'Connected tool removed.': 'Outil connecté supprimé.',
+    'Connected tool removed (Preview).': 'Outil connecté supprimé (Aperçu).',
+    'Watching this request for status & timing alerts.': 'Vous suivez désormais cette demande.',
+    'Stopped watching this request.': 'Vous ne suivez plus cette demande.',
+  };
+  if (exact[message]) return exact[message];
+  if (message.startsWith('Signed in as ')) {
+    return message.replace('Signed in as ', 'Connecté en tant que ').replace(' — Staging Test Account', ' — Compte test Staging');
+  }
+  if (message.startsWith('AI re-scored: ')) {
+    return message.replace('AI re-scored: ', 'Score IA recalculé : ');
+  }
+  if (message.startsWith('Updated role & permissions for ')) {
+    return message.replace('Updated role & permissions for ', 'Rôle et accès mis à jour pour ').replace(' (Preview).', ' (Aperçu).');
+  }
+  if (message.startsWith('Pre-assigned ')) {
+    return message
+      .replace('Pre-assigned ', 'Invitation pré-attribuée : ')
+      .replace(' — applies automatically on first sign-in.', ' — appliquée automatiquement à la première connexion.')
+      .replace(' (Preview).', ' (Aperçu).');
+  }
+  if (message.startsWith('Imported ')) {
+    return message
+      .replace('Imported & AI-scored ', 'Importées et évaluées par l’IA : ')
+      .replace('Imported ', 'Importé : ')
+      .replace(' request(s) from ', ' demande(s) depuis ')
+      .replace(' request(s) (Preview).', ' demande(s) (Aperçu).')
+      .replace(' from Google Docs.', ' depuis Google Docs.');
+  }
+  if (message.includes('submitted (Preview)')) {
+    return message.replace('submitted (Preview) · AI Alignment', 'soumise (Aperçu) · Alignement IA');
+  }
+  if (message.includes('submitted · AI Alignment')) {
+    return message.replace('submitted · AI Alignment', 'soumise · Alignement IA');
+  }
+  if (message.startsWith('Simulated test delivery to ')) {
+    return message.replace('Simulated test delivery to ', 'Envoi test simulé vers ');
+  }
+  return message;
+}
+
+function isSandboxWatcherAuthorizedForRestricted(
+  uid: string,
+  requesterUid: string,
+  impactedUnitNames: readonly TeamName[],
+  users: readonly UserProfile[]
+): boolean {
+  if (!uid) return false;
+  if (uid === requesterUid) return true;
+  if (uid === SANDBOX_ADMIN_UID || uid === SANDBOX_SUPER_ADMIN_UID) return true;
+  const user = users.find((u) => u.uid === uid);
+  if (!user) return false;
+  if (user.role === 'admin' || user.role === 'super_admin') return true;
+  if (
+    user.role === 'unit_lead' &&
+    user.unit &&
+    impactedUnitNames.includes(user.unit)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function usePortalState() {
+  const { lang } = useLanguage();
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const [authReady, setAuthReady] = useState(!hasFirebaseConfig);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [liveAuthorized, setLiveAuthorized] = useState(false);
@@ -201,7 +293,9 @@ export function usePortalState() {
   const [sandboxRole, setSandboxRole] = useState<UserRole>('employee');
   const [stagingDummyAccount, setStagingDummyAccount] =
     useState<StagingDummyAccount | null>(null);
-  const [stagingDummyHydrated, setStagingDummyHydrated] = useState(!IS_STAGING);
+  const [stagingDummyHydrated, setStagingDummyHydrated] = useState(
+    process.env.NEXT_PUBLIC_PORTAL_ENV !== 'staging'
+  );
   const [sandboxRequests, setSandboxRequests] =
     useState<RequestRecord[]>(SEED_REQUESTS);
   const [sandboxHistory, setSandboxHistory] =
@@ -270,7 +364,10 @@ export function usePortalState() {
   const showToast = useCallback(
     (message: string, tone: 'success' | 'error' = 'success') => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      setToast({ message, tone });
+      setToast({
+        message: localizeToastMessage(message, langRef.current),
+        tone,
+      });
       toastTimerRef.current = setTimeout(() => {
         setToast(null);
       }, 4800);
@@ -289,9 +386,12 @@ export function usePortalState() {
 
   const clearError = useCallback(() => setErrorBanner(null), []);
 
-  // Hydrate Staging-only dummy login session from localStorage (never runs in Production)
+  // Hydrate Staging-only dummy login session from localStorage (tree-shaken out of Production builds)
   useEffect(() => {
-    if (!IS_STAGING || typeof window === 'undefined') {
+    if (
+      process.env.NEXT_PUBLIC_PORTAL_ENV !== 'staging' ||
+      typeof window === 'undefined'
+    ) {
       setStagingDummyHydrated(true);
       return;
     }
@@ -317,7 +417,7 @@ export function usePortalState() {
 
   const signInStagingDummy = useCallback(
     (accountId: string) => {
-      if (!IS_STAGING) return;
+      if (process.env.NEXT_PUBLIC_PORTAL_ENV !== 'staging') return;
       const preset = STAGING_DUMMY_ACCOUNTS.find((a) => a.id === accountId);
       if (!preset) return;
       setStagingDummyAccount(preset);
@@ -339,7 +439,7 @@ export function usePortalState() {
 
   const signInStagingDummyByEmail = useCallback(
     (rawEmail: string, password: string): { ok: boolean; error?: string } => {
-      if (!IS_STAGING) {
+      if (process.env.NEXT_PUBLIC_PORTAL_ENV !== 'staging') {
         return { ok: false, error: 'Dummy login is only available on Staging.' };
       }
       const cleanEmail = rawEmail.trim().toLowerCase();
@@ -366,9 +466,11 @@ export function usePortalState() {
       const matchedUser = sandboxUsers.find(
         (u) => u.email?.toLowerCase() === cleanEmail
       );
+      const customUid =
+        matchedUser?.uid ?? `dummy-${cleanEmail.replace(/[^a-z0-9]/g, '-')}`;
       const customAccount: StagingDummyAccount = {
         id: `dummy-custom-${cleanEmail}`,
-        uid: matchedUser?.uid ?? `dummy-${cleanEmail.replace(/[^a-z0-9]/g, '-')}`,
+        uid: customUid,
         displayName:
           matchedUser?.displayName ??
           matchedInvite?.displayName ??
@@ -381,6 +483,27 @@ export function usePortalState() {
         taglineEn: 'Custom Staging Test Account',
         taglineFr: 'Compte de test Staging personnalisé',
       };
+      // Consume matching pending invite on first sign-in (mirroring live vrpSyncUserProfile)
+      if (matchedInvite) {
+        const nowIso = new Date().toISOString();
+        setSandboxRoleInvites((prev) =>
+          prev.filter((inv) => inv.email.toLowerCase() !== cleanEmail)
+        );
+        if (!matchedUser) {
+          setSandboxUsers((prev) => [
+            {
+              uid: customUid,
+              displayName: customAccount.displayName,
+              email: cleanEmail,
+              role: customAccount.role,
+              unit: customAccount.role === 'unit_lead' ? customAccount.unit : null,
+              permissions: customAccount.permissions,
+              updatedAt: nowIso,
+            },
+            ...prev,
+          ]);
+        }
+      }
       setStagingDummyAccount(customAccount);
       setSandboxRole(customAccount.role);
       try {
@@ -398,7 +521,7 @@ export function usePortalState() {
   );
 
   const signOutStagingDummy = useCallback(() => {
-    if (!IS_STAGING) return;
+    if (process.env.NEXT_PUBLIC_PORTAL_ENV !== 'staging') return;
     setStagingDummyAccount(null);
     try {
       window.localStorage.removeItem(STAGING_DUMMY_SESSION_KEY);
@@ -866,20 +989,23 @@ export function usePortalState() {
         },
       ],
     }));
-    setSandboxIntakeLogs((prev) => [
-      {
-        id: `in-${Date.now()}`,
-        source: newRecord.source === 'Google Form' ? 'Google Form' : 'Portal',
-        displayId,
-        title: input.title,
-        team: input.team,
-        requesterName,
-        aiScore: aiAssessment.alignmentScore,
-        status: 'accepted',
-        createdAt: nowIso,
-      },
-      ...prev,
-    ]);
+    // F1 Confidentiality: never log restricted requests in shared intake logs
+    if (input.visibility !== 'restricted') {
+      setSandboxIntakeLogs((prev) => [
+        {
+          id: `in-${Date.now()}`,
+          source: newRecord.source === 'Google Form' ? 'Google Form' : 'Portal',
+          displayId,
+          title: input.title,
+          team: input.team,
+          requesterName,
+          aiScore: aiAssessment.alignmentScore,
+          status: 'accepted',
+          createdAt: nowIso,
+        },
+        ...prev,
+      ]);
+    }
 
     if (impactedUnitNames.includes('Finance')) {
       setSandboxNotifications((prev) => [
@@ -1072,6 +1198,23 @@ export function usePortalState() {
       });
     }
 
+    // F2 Confidentiality: prune unauthorized watchers when switching to restricted or removing an impacted unit on a restricted request
+    const removedUnits = existing.impactedUnitNames.filter(
+      (u) => !nextUnitNames.includes(u)
+    );
+    const nextWatchers =
+      input.visibility === 'restricted' &&
+      (existing.visibility !== 'restricted' || removedUnits.length > 0)
+        ? existing.watchers.filter((uid) =>
+            isSandboxWatcherAuthorizedForRestricted(
+              uid,
+              existing.requesterUid,
+              nextUnitNames,
+              sandboxUsers
+            )
+          )
+        : existing.watchers;
+
     const nextRecord: RequestRecord = {
       ...existing,
       status: input.status,
@@ -1086,6 +1229,7 @@ export function usePortalState() {
       visibility: input.visibility,
       impactedUnits: nextUnits,
       impactedUnitNames: nextUnitNames,
+      watchers: nextWatchers,
       linkedPrdIds: input.linkedPrdIds ?? existing.linkedPrdIds,
       linkedRoadmapId:
         input.linkedRoadmapId !== undefined
@@ -1108,7 +1252,19 @@ export function usePortalState() {
       createdAt: nowIso,
     };
 
-    const newNotifs: PortalNotification[] = existing.watchers
+    const authorizedRecipients =
+      input.visibility === 'restricted'
+        ? nextWatchers.filter((uid) =>
+            isSandboxWatcherAuthorizedForRestricted(
+              uid,
+              existing.requesterUid,
+              nextUnitNames,
+              sandboxUsers
+            )
+          )
+        : nextWatchers;
+
+    const newNotifs: PortalNotification[] = authorizedRecipients
       .filter((w) => w !== persona.uid)
       .map((uid) => ({
         id: `n-${Date.now()}-${uid}`,
@@ -1456,6 +1612,9 @@ export function usePortalState() {
 
     const existing = sandboxRequests.find((r) => r.id === requestId);
     if (!existing) throw new Error('Request not found.');
+    if (existing.status === 'Withdrawn' || existing.status === 'Declined') {
+      throw new Error(`Closed (${existing.status}) requests cannot be re-scored.`);
+    }
     const nowIso = new Date().toISOString();
     const nextAi = computeDeterministicAlignment(
       {
@@ -1595,12 +1754,17 @@ export function usePortalState() {
       await api.markNotificationsRead(opts);
       return;
     }
+    // F9: ONLY mark notifications belonging to the active persona (never mutate other users' notifications)
     setSandboxNotifications((prev) =>
       prev.map((n) => {
-        if (opts.markAll && (isAdmin || n.recipientUid === persona.uid)) {
+        if (opts.markAll && n.recipientUid === persona.uid) {
           return { ...n, read: true };
         }
-        if (opts.notificationId && n.id === opts.notificationId) {
+        if (
+          opts.notificationId &&
+          n.id === opts.notificationId &&
+          n.recipientUid === persona.uid
+        ) {
           return { ...n, read: true };
         }
         return n;
@@ -1620,6 +1784,13 @@ export function usePortalState() {
       throw new Error(
         `Primary Super Admin (${PRIMARY_SUPER_ADMIN_EMAIL}) cannot be demoted.`
       );
+    }
+    if (
+      persona.email &&
+      cleanEmail === persona.email.trim().toLowerCase() &&
+      role !== 'super_admin'
+    ) {
+      throw new Error('You cannot remove your own super_admin role.');
     }
 
     const effectivePermissions =
@@ -1998,37 +2169,48 @@ export function usePortalState() {
           createdAt: nowIso,
         },
       ];
-      createdLogs.push({
-        id: `in-${id}`,
-        source: 'Portal',
-        displayId,
-        title: row.title,
-        team: row.team,
-        requesterName: row.requesterName,
-        aiScore: aiAssessment.alignmentScore,
-        status: 'accepted',
-        createdAt: nowIso,
-      });
+      // F1 Confidentiality: never log restricted requests in shared intake_logs
+      if (row.visibility !== 'restricted') {
+        createdLogs.push({
+          id: `in-${id}`,
+          source: 'Portal',
+          displayId,
+          title: row.title,
+          team: row.team,
+          requesterName: row.requesterName,
+          aiScore: aiAssessment.alignmentScore,
+          status: 'accepted',
+          createdAt: nowIso,
+        });
+      }
     }
+
+    const publicCreatedRecords = createdRecords.filter(
+      (r) => r.visibility !== 'restricted'
+    );
 
     setSandboxNextSeq(seq);
     setSandboxRequests((prev) => [...createdRecords, ...prev]);
     setSandboxHistory((prev) => ({ ...prev, ...createdHist }));
-    setSandboxIntakeLogs((prev) => [...createdLogs, ...prev]);
-    setSandboxAutomationLogs((prev) => [
-      {
-        id: `alog-${Date.now()}`,
-        connectorId: 'excel_import',
-        connectorName: sourceLabel,
-        provider: 'excel_import',
-        event: 'bulk.import',
-        status: 'sent',
-        detail: `Imported & AI-scored ${createdRecords.length} rows in Preview.`,
-        requestDisplayId: createdRecords[0]?.displayId ?? null,
-        createdAt: nowIso,
-      },
-      ...prev,
-    ]);
+    if (createdLogs.length > 0) {
+      setSandboxIntakeLogs((prev) => [...createdLogs, ...prev]);
+    }
+    if (publicCreatedRecords.length > 0) {
+      setSandboxAutomationLogs((prev) => [
+        {
+          id: `alog-${Date.now()}`,
+          connectorId: 'excel_import',
+          connectorName: sourceLabel,
+          provider: 'excel_import',
+          event: 'bulk.import',
+          status: 'sent',
+          detail: `Imported & AI-scored ${publicCreatedRecords.length} team rows in Preview.`,
+          requestDisplayId: publicCreatedRecords[0]?.displayId ?? null,
+          createdAt: nowIso,
+        },
+        ...prev,
+      ]);
+    }
     showToast(`Imported ${createdRecords.length} request(s) (Preview).`);
     return {
       count: createdRecords.length,
@@ -2063,7 +2245,7 @@ export function usePortalState() {
       setSandboxPrds((prev) => [
         {
           id: `prd-${Date.now()}`,
-          code: input.prdCode || 'PRD-GDOC',
+          code: input.prdCode || 'SPEC-GDOC',
           title,
           ownerTeam: input.ownerTeam,
           status: 'Draft',

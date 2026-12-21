@@ -16,15 +16,58 @@ export interface ScoringInput {
   requestedImpactedUnits?: TeamName[];
 }
 
+export function foldAccents(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+const FRENCH_SYNONYM_MAP: Array<[RegExp, string]> = [
+  [/\b(entrepots?|magasins?)\b/gi, 'warehouse'],
+  [/\b(sacs?|balles?)\b/gi, 'bag'],
+  [/\b(stocks?|inventaires?)\b/gi, 'inventory stock'],
+  [/\b(expeditions?|livraisons?|transferts?)\b/gi, 'dispatch transfer'],
+  [/\b(receptions?|entrees?)\b/gi, 'inbound'],
+  [/\b(paiements?|versements?|decaissements?)\b/gi, 'payout payment disbursement'],
+  [/\b(commissions?)\b/gi, 'commission'],
+  [/\b(factures?|facturation)\b/gi, 'invoice'],
+  [/\b(reconciliations?|rapprochements?)\b/gi, 'reconciliation'],
+  [/\b(hors[- ]ligne|deconnecte\w*)\b/gi, 'offline'],
+  [/\b(synchronisations?|synchro)\b/gi, 'sync'],
+  [/\b(terrains?|agents?)\b/gi, 'field agent'],
+  [/\b(achats?|demandes? d['’ ]achat)\b/gi, 'purchase request'],
+  [/\b(remises?|passations?)\b/gi, 'handover'],
+  [/\b(donateurs?|bailleurs?)\b/gi, 'donor'],
+  [/\b(partenaires?)\b/gi, 'partner'],
+  [/\b(contrats?)\b/gi, 'contract'],
+  [/\b(cartes? producteurs?|producteurs?|agriculteurs?)\b/gi, 'farmer card'],
+  [/\b(forets?|boisements?)\b/gi, 'forest'],
+  [/\b(carbone|durabilite)\b/gi, 'carbon sustainability'],
+  [/\b(application mobile|appli mobile)\b/gi, 'mobile app'],
+  [/\b(donnees personnelles|carte d['’ ]identite|piece d['’ ]identite|passeports?)\b/gi, 'national id passport personal data'],
+  [/\b(feuilles? externes?|tableurs? externes?)\b/gi, 'external sheet'],
+  [/\b(ajustements? de stock|ecarts? de stock)\b/gi, 'stock adjustment'],
+];
+
+function expandBilingualText(raw: string): string {
+  const folded = foldAccents(raw);
+  const extras: string[] = [];
+  for (const [rx, enEquiv] of FRENCH_SYNONYM_MAP) {
+    if (rx.test(folded)) {
+      extras.push(enEquiv);
+    }
+    rx.lastIndex = 0;
+  }
+  return extras.length > 0 ? `${folded} ${extras.join(' ')}` : folded;
+}
+
 const COMPLIANCE_TRIGGERS: Array<{ pattern: RegExp; note: string }> = [
   {
     pattern:
-      /\b(national id|id scan|id card|passport|pii|personal data|external sheet|google sheet)\b/i,
+      /\b(national id|id scan|id card|passport|passeport|carte d[' ]?identite|piece d[' ]?identite|pii|personal data|donnees personnelles|external sheet|google sheet|feuille externe|tableur externe)\b/i,
     note: 'Touches personal details or external spreadsheet export — verify Vitara data-handling rules.',
   },
   {
     pattern:
-      /\b(stock adjustment|warehouse transfer|inter-warehouse|disbursement|payout|commission)\b/i,
+      /\b(stock adjustment|ajustement de stock|warehouse transfer|transfert entrepot|inter-warehouse|inter-entrepot|disbursement|decaissement|payout|versement|paiement|commission)\b/i,
     note: 'Impacts financial or inventory control boundaries — requires audit-trail and dual sign-off review.',
   },
 ];
@@ -35,7 +78,8 @@ const PRE_TERM_REGEX = /(?<![a-z0-9-])pres?(?![a-z0-9-])/i;
 const UNIT_KEYWORDS: Array<{ unit: TeamName; pattern: RegExp }> = [
   {
     unit: 'Logistics',
-    pattern: /\b(warehouse|bag|qr|inbound|dispatch|transfer|stock|inventory)\b/i,
+    pattern:
+      /\b(warehouse|entrepot\w*|bag|sac\w*|qr|inbound|reception\w*|dispatch|expedition\w*|transfer\w*|stock\w*|inventory|inventaire\w*|logistique)\b/i,
   },
   {
     unit: 'Logistics',
@@ -44,21 +88,27 @@ const UNIT_KEYWORDS: Array<{ unit: TeamName; pattern: RegExp }> = [
   {
     unit: 'Finance',
     pattern:
-      /\b(reconcil\w*|commission\w*|payout\w*|payment\w*|finance|disbursement\w*|invoice\w*|aggregator\w*)\b/i,
+      /\b(reconcil\w*|rapprochement\w*|commission\w*|payout\w*|payment\w*|paiement\w*|versement\w*|finance\w*|disbursement\w*|decaissement\w*|invoice\w*|factur\w*|aggregator\w*|agregateur\w*)\b/i,
   },
   {
     unit: 'Ops',
     pattern:
-      /\b(purchase request|handover|offline|field|agent|ops|operations|tally)\b/i,
+      /\b(purchase request|demande d[' ]?achat|handover|remise|offline|hors[- ]ligne|field|terrain|agent\w*|ops|operations?|tally|comptage)\b/i,
   },
-  { unit: 'BD', pattern: /\b(donor|partner|nfc|farmer card|contract|bd)\b/i },
+  {
+    unit: 'BD',
+    pattern:
+      /\b(donor\w*|donateur\w*|bailleur\w*|partner\w*|partenaire\w*|nfc|farmer card|carte producteur|contract\w*|contrat\w*|bd|commercial\w*)\b/i,
+  },
   {
     unit: 'Conservation',
-    pattern: /\b(green tracker|sustainability|conservation|carbon|forest)\b/i,
+    pattern:
+      /\b(green tracker|sustainability|durabilite|conservation|carbon\w*|forest\w*|foret\w*|environnement\w*)\b/i,
   },
   {
     unit: 'Engineering',
-    pattern: /\b(sync|queue|api|mobile app|treesyt|database|schema|retry)\b/i,
+    pattern:
+      /\b(sync\w*|synchronis\w*|queue|file d[' ]?attente|api|mobile app|application mobile|treesyt|database|base de donnees|schema|retry|ingenier\w*)\b/i,
   },
 ];
 
@@ -67,21 +117,22 @@ function escapeRegex(s: string): string {
 }
 
 function matchesKeyword(text: string, kw: string): boolean {
-  const clean = kw.trim();
+  const clean = foldAccents(kw.trim());
   if (!clean) return false;
+  const foldedText = foldAccents(text);
   if (clean.toLowerCase() === 'pre') {
-    return PRE_TERM_REGEX.test(text);
+    return PRE_TERM_REGEX.test(foldedText);
   }
   if (clean.length <= 3) {
     const rx = new RegExp(`(?<![a-z0-9-])${escapeRegex(clean)}(?![a-z0-9-])`, 'i');
-    return rx.test(text);
+    return rx.test(foldedText);
   }
-  return text.toLowerCase().includes(clean.toLowerCase());
+  return foldedText.toLowerCase().includes(clean.toLowerCase());
 }
 
 function tokenize(text: string): Set<string> {
   return new Set(
-    text
+    foldAccents(text)
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
       .split(/\s+/)
@@ -115,7 +166,7 @@ export function computeDeterministicAlignment(
   framework: DecisionFramework,
   now: Date = new Date()
 ): AiAssessment {
-  const combined = `${input.title} ${input.problem} ${input.team}`;
+  const combined = expandBilingualText(`${input.title} ${input.problem} ${input.team}`);
   const tokens = tokenize(combined);
 
   // 1. Match against Company Vision Top Priorities
@@ -194,16 +245,16 @@ export function computeDeterministicAlignment(
   const isP1 = (input.priority ?? '').includes('P1');
   const urgencySignal = isP1
     ? 88
-    : /\b(deadline|urgent|block|mismatch|loss|reconcil\w*|31 jan|regulatory)\b/i.test(
+    : /\b(deadline|echeance|urgent\w*|block\w*|bloqu\w*|mismatch|ecart\w*|loss|perte\w*|reconcil\w*|31 jan|regulatory|reglementaire)\b/i.test(
           combined
         )
       ? 80
       : 55;
-  const lowEffortSignal = /\b(export|copy|filter|csv|small|bounded|flag)\b/i.test(
+  const lowEffortSignal = /\b(export\w*|copy|copie\w*|filter|filtr\w*|csv|small|petit\w*|bounded|flag|alerte)\b/i.test(
     combined
   )
     ? 82
-    : /\b(end-to-end|programme|complete|migration)\b/i.test(combined)
+    : /\b(end-to-end|programme|complete|complet\w*|migration|refonte)\b/i.test(combined)
       ? 42
       : 64;
   const complianceReadiness = complianceRisk ? 45 : 88;

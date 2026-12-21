@@ -381,13 +381,13 @@ export const SEED_FRAMEWORK: DecisionFramework = {
 export const SEED_PRDS: PrdDocument[] = [
   {
     id: 'prd-001',
-    code: 'PRD-001',
+    code: 'SPEC-001',
     title: 'TreeSyt End-to-End Inventory & Bag QR Architecture',
     ownerTeam: 'Logistics',
     status: 'In Review',
     summary:
       'Unified bag-level QR lifecycle from farm-gate sourcing through warehouse inbound, inter-warehouse transfers, and finance reconciliation.',
-    content: `# PRD-001: TreeSyt End-to-End Inventory\n\n## Scope\n- Bag-level QR registration at sourcing\n- Mandatory Inventory Officer confirmation on warehouse inbound\n- Dual-approval workflow for inter-warehouse transfers and stock adjustments\n\n## Compliance Guardrail\nInter-warehouse adjustments require Finance + Ops Unit Lead sign-off.`,
+    content: `# SPEC-001: TreeSyt End-to-End Inventory\n\n## Scope\n- Bag-level QR registration at sourcing\n- Mandatory Inventory Officer confirmation on warehouse inbound\n- Dual-approval workflow for inter-warehouse transfers and stock adjustments\n\n## Compliance Guardrail\nInter-warehouse adjustments require Finance + Ops Unit Lead sign-off.`,
     externalUrl: null,
     linkedRequestIds: ['seed-l1', 'seed-l13', 'seed-l7', 'seed-req-004'],
     updatedAt: '2026-12-08T11:00:00Z',
@@ -395,13 +395,13 @@ export const SEED_PRDS: PrdDocument[] = [
   },
   {
     id: 'prd-002',
-    code: 'PRD-002',
+    code: 'SPEC-002',
     title: 'VitaraRequestPortal & Honest Timing Standard',
     ownerTeam: 'Product Committee',
     status: 'Approved',
     summary:
       'Self-service request tracker distinguishing provisional estimates from committed dates, logging change reasons, and alerting unit leads.',
-    content: `# PRD-002: Request Tracking Tool\n\n## Core Questions Answered\n1. Was my request logged?\n2. What is happening with it?\n3. When should I expect it or the next decision about it?\n\n## Timing Honesty\nProvisional windows use dashed pills; committed dates are explicitly marked; unestimated requests carry a Next Review cycle.`,
+    content: `# SPEC-002: Request Tracking Tool\n\n## Core Questions Answered\n1. Was my request logged?\n2. What is happening with it?\n3. When should I expect it or the next decision about it?\n\n## Timing Honesty\nProvisional windows use dashed pills; committed dates are explicitly marked; unestimated requests carry a Next Review cycle.`,
     externalUrl: null,
     linkedRequestIds: ['seed-req-104'],
     updatedAt: '2026-12-21T09:30:00Z',
@@ -409,13 +409,13 @@ export const SEED_PRDS: PrdDocument[] = [
   },
   {
     id: 'prd-003',
-    code: 'PRD-003',
+    code: 'SPEC-003',
     title: 'Aggregator PRE Multi-Stage Approval & Export Spec',
     ownerTeam: 'Finance',
     status: 'Approved',
     summary:
       'Sequential Logistics → Finance Officer → Head of Finance Ops sign-off flow plus full PRE data export for HR commissions.',
-    content: `# PRD-003: Aggregator PRE Approvals & Export\n\n## Approval Chain\n1. Logistics Officer verifies physical receipt.\n2. Finance Officer reconciles aggregator rate & weight.\n3. Head of Finance Ops releases payment.\n\n## Export\nMirrors Sourcing Data export schema with commission breakdown columns.`,
+    content: `# SPEC-003: Aggregator PRE Approvals & Export\n\n## Approval Chain\n1. Logistics Officer verifies physical receipt.\n2. Finance Officer reconciles aggregator rate & weight.\n3. Head of Finance Ops releases payment.\n\n## Export\nMirrors Sourcing Data export schema with commission breakdown columns.`,
     externalUrl: null,
     linkedRequestIds: ['seed-f6', 'seed-req-015'],
     updatedAt: '2026-12-09T14:30:00Z',
@@ -423,13 +423,13 @@ export const SEED_PRDS: PrdDocument[] = [
   },
   {
     id: 'prd-004',
-    code: 'PRD-004',
+    code: 'SPEC-004',
     title: 'FAA NFC Farmer Card Assignment Tracking',
     ownerTeam: 'BD',
     status: 'Draft',
     summary:
       'Farmer profile extension to record issued NFC card UIDs and replacement history ahead of the 31 Jan donor audit.',
-    content: `# PRD-004: FAA NFC Farmer Card Tracking\n\n## Deliverable\n- Attach NFC UID to farmer profile\n- Audit log of lost/reissued cards\n- Donor compliance export without raw national ID scans.`,
+    content: `# SPEC-004: FAA NFC Farmer Card Tracking\n\n## Deliverable\n- Attach NFC UID to farmer profile\n- Audit log of lost/reissued cards\n- Donor compliance export without raw national ID scans.`,
     externalUrl: null,
     linkedRequestIds: ['seed-req-014'],
     updatedAt: '2026-12-09T13:55:00Z',

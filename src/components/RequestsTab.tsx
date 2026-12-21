@@ -245,11 +245,12 @@ export function RequestsTab({
 
   const needsUpdateMap = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeNeedsUpdate>>();
+    const now = new Date();
     for (const r of requests) {
-      map.set(r.id, computeNeedsUpdate(r));
+      map.set(r.id, computeNeedsUpdate(r, now, lang));
     }
     return map;
-  }, [requests]);
+  }, [requests, lang]);
 
   const counts = useMemo(() => {
     const byStatus: Record<string, number> = {};
@@ -575,33 +576,59 @@ export function RequestsTab({
   };
 
   const exportCsv = () => {
-    const headers = [
-      'ID',
-      'Title',
-      'Team',
-      'Priority',
-      'Problem',
-      'Impacted Units',
-      'Requester',
-      'Status',
-      'Timing',
-      'Next Review',
-      'AI Score',
-      'Latest Update',
-    ];
+    const isFr = lang === 'fr';
+    const headers = isFr
+      ? [
+          'ID',
+          'Titre',
+          'Équipe',
+          'Priorité',
+          'Problème',
+          'Unités concernées',
+          'Demandeur',
+          'Statut',
+          'Délai prévu',
+          'Prochaine revue',
+          'Score IA',
+          'Dernière mise à jour',
+        ]
+      : [
+          'ID',
+          'Title',
+          'Team',
+          'Priority',
+          'Problem',
+          'Impacted Units',
+          'Requester',
+          'Status',
+          'Timing',
+          'Next Review',
+          'AI Score',
+          'Latest Update',
+        ];
     const rows = filtered.map((r) =>
       [
         r.displayId,
         r.title,
-        r.team,
-        r.priority,
+        translateTeam(r.team, lang),
+        translatePriority(r.priority, lang),
         r.problem,
-        r.impactedUnitNames.join('; '),
+        r.impactedUnitNames.map((u) => translateTeam(u, lang)).join('; '),
         r.requesterName,
-        r.status,
+        translateStatus(r.status, lang),
         r.timingType === 'not_estimated'
-          ? 'Not estimated'
-          : `${r.timingType}: ${r.timingLabel ?? ''}`,
+          ? isFr
+            ? 'Non estimée'
+            : 'Not estimated'
+          : `${
+              r.timingType === 'committed'
+                ? isFr
+                  ? 'Confirmée'
+                  : 'Committed'
+                : isFr
+                  ? 'Estimation'
+                  : 'Estimate'
+            }: ${r.timingLabel ?? ''}`,
         r.nextReview ?? '',
         String(r.aiAssessment?.alignmentScore ?? ''),
         r.latestUpdate,
@@ -614,9 +641,12 @@ export function RequestsTab({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vitara-requests-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = isFr
+      ? `vitara-demandes-${new Date().toISOString().slice(0, 10)}.csv`
+      : `vitara-requests-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    // Defer revocation for Safari download reliability
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const detailHistory = selectedRequest
@@ -998,7 +1028,8 @@ export function RequestsTab({
                       void exportPortalWorkbook(
                         filtered,
                         roadmap,
-                        vision
+                        vision,
+                        lang
                       ).catch(onError)
                     }
                     className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"
@@ -1143,7 +1174,7 @@ export function RequestsTab({
                 return (
                   <article
                     key={req.id}
-                    className="flex flex-col justify-between rounded-3xl surface-card p-1.5 shadow-sm card-interactive"
+                    className="flex h-full flex-col justify-between rounded-3xl surface-card p-1.5 shadow-sm card-interactive"
                   >
                     {/* Tinted Green-Family Pastel Upper Body */}
                     <div
@@ -1395,10 +1426,10 @@ export function RequestsTab({
                           }}
                           className="cursor-pointer transition-colors hover:bg-[var(--bg-elevated)] focus:bg-[var(--bg-elevated)] focus:outline-none"
                         >
-                          <td className="px-4 py-3.5 align-top font-mono-tabular text-xs font-semibold text-[var(--accent)]">
+                          <td className="px-4 py-3.5 align-middle font-mono-tabular text-xs font-semibold text-[var(--accent)]">
                             {req.displayId}
                           </td>
-                          <td className="px-4 py-3.5 align-top">
+                          <td className="px-4 py-3.5 align-middle">
                             <div className="font-semibold text-[var(--text-primary)] leading-snug">
                               {req.title}
                             </div>
@@ -1418,7 +1449,7 @@ export function RequestsTab({
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3.5 align-top">
+                          <td className="px-4 py-3.5 align-middle">
                             <div className="flex flex-col items-start gap-1.5">
                               <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-primary)]">
                                 <span
@@ -1438,7 +1469,7 @@ export function RequestsTab({
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3.5 align-top">
+                          <td className="px-4 py-3.5 align-middle">
                             {req.timingType === 'committed' ? (
                               <span className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold badge-success">
                                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
@@ -1461,7 +1492,7 @@ export function RequestsTab({
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 align-top">
+                          <td className="px-4 py-3.5 align-middle">
                             {req.aiAssessment && (
                               <span
                                 className={`inline-block rounded-full px-2.5 py-0.5 font-mono-tabular text-xs font-semibold ${scoreBadgeClass(
@@ -1472,7 +1503,7 @@ export function RequestsTab({
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 align-top text-right">
+                          <td className="px-4 py-3.5 align-middle text-right">
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1616,7 +1647,9 @@ export function RequestsTab({
                     </button>
                   )}
 
-                  {isAdmin && (
+                  {isAdmin &&
+                    req.status !== 'Withdrawn' &&
+                    req.status !== 'Declined' && (
                     <button
                       type="button"
                       disabled={busyAction === `prd-${req.id}`}
@@ -1827,7 +1860,9 @@ export function RequestsTab({
                             {req.aiAssessment.alignmentScore}/100 ·{' '}
                             {translateTier(req.aiAssessment.alignmentTier, lang)}
                           </span>
-                          {isAdmin && (
+                          {isAdmin &&
+                            req.status !== 'Withdrawn' &&
+                            req.status !== 'Declined' && (
                             <button
                               type="button"
                               disabled={busyAction === `ai-${req.id}`}

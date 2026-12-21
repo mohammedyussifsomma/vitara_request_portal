@@ -11,6 +11,7 @@ import {
   type TimingType,
 } from '@/domain/types';
 import {
+  formatValidationError,
   PRODUCT_EDITABLE_STATUSES,
   updateRequestSchema,
 } from '@/domain/validation';
@@ -161,7 +162,7 @@ export function UpdateRequestModal({
     });
 
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Invalid update fields.');
+      setError(formatValidationError(parsed.error.issues[0]?.message, lang));
       return;
     }
 
@@ -193,7 +194,7 @@ export function UpdateRequestModal({
           <div className="flex items-start justify-between gap-3">
             <div>
               <span className="font-mono-tabular text-xs font-semibold text-[var(--accent)]">
-                {request.displayId} · {request.team}
+                {request.displayId} · {translateTeam(request.team, lang)}
               </span>
               <h2
                 id="update-request-title"

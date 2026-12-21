@@ -366,6 +366,51 @@ export const PORTAL_PERMISSION_META: Record<
   },
 };
 
+export const PORTAL_PERMISSION_META_FR: Record<
+  PortalPermission,
+  { label: string; description: string }
+> = {
+  view_vision: {
+    label: 'Vision & Priorités',
+    description:
+      'Consulter la vision de l’entreprise et les poids des priorités trimestrielles.',
+  },
+  view_product_hub: {
+    label: 'Espace Produit',
+    description:
+      'Consulter les spécifications produit, la feuille de route et les priorités de cycle.',
+  },
+  view_field_issues: {
+    label: 'Incidents Terrain',
+    description:
+      'Consulter les signalements mobiles TreeSyt, erreurs de connexion et captures jointes.',
+  },
+  view_ai_tools: {
+    label: 'IA & Outils',
+    description:
+      'Gérer les paramètres IA, outils connectés, imports Excel/Docs, formulaires et journaux.',
+  },
+  promote_field_issues: {
+    label: 'Transformer en demandes',
+    description:
+      'Convertir des groupes d’incidents mobiles TreeSyt en demandes produit suivies.',
+  },
+  export_data: {
+    label: 'Exporter CSV / Excel',
+    description:
+      'Télécharger les exports CSV et classeurs Excel à 4 feuilles depuis Demandes.',
+  },
+};
+
+export function getPermissionMeta(
+  perm: PortalPermission,
+  lang: 'en' | 'fr' = 'en'
+): { label: string; description: string } {
+  return lang === 'fr'
+    ? PORTAL_PERMISSION_META_FR[perm]
+    : PORTAL_PERMISSION_META[perm];
+}
+
 export function hasPortalPermission(
   role: UserRole,
   permissions: readonly PortalPermission[] | undefined,
@@ -388,6 +433,19 @@ export const AI_MODEL_LABELS: Record<AiModel, string> = {
   'gemini-2.5-flash-lite': 'Lightweight',
 };
 
+export const AI_MODEL_LABELS_FR: Record<AiModel, string> = {
+  'gemini-2.5-flash': 'Équilibré (Rapide)',
+  'gemini-2.5-pro': 'Analyse approfondie',
+  'gemini-2.5-flash-lite': 'Léger',
+};
+
+export function getAiModelLabel(
+  model: AiModel,
+  lang: 'en' | 'fr' = 'en'
+): string {
+  return lang === 'fr' ? AI_MODEL_LABELS_FR[model] : AI_MODEL_LABELS[model];
+}
+
 export const AI_BACKENDS = ['firebase_google_ai', 'firebase_vertex_ai'] as const;
 export type AiBackend = (typeof AI_BACKENDS)[number];
 
@@ -395,6 +453,20 @@ export const AI_BACKEND_LABELS: Record<AiBackend, string> = {
   firebase_google_ai: 'Standard Cloud',
   firebase_vertex_ai: 'Enterprise Cloud',
 };
+
+export const AI_BACKEND_LABELS_FR: Record<AiBackend, string> = {
+  firebase_google_ai: 'Cloud standard',
+  firebase_vertex_ai: 'Cloud entreprise',
+};
+
+export function getAiBackendLabel(
+  backend: AiBackend,
+  lang: 'en' | 'fr' = 'en'
+): string {
+  return lang === 'fr'
+    ? AI_BACKEND_LABELS_FR[backend]
+    : AI_BACKEND_LABELS[backend];
+}
 
 export interface AiSettings {
   model: AiModel;
@@ -423,6 +495,23 @@ export const CONNECTOR_PROVIDER_LABELS: Record<ConnectorProvider, string> = {
   microsoft_teams: 'Microsoft Teams',
   generic_webhook: 'Other Tools (Zapier / Make / ClickUp)',
 };
+
+export const CONNECTOR_PROVIDER_LABELS_FR: Record<ConnectorProvider, string> = {
+  google_chat: 'Google Chat',
+  google_sheets: 'Google Sheets',
+  slack: 'Slack',
+  microsoft_teams: 'Microsoft Teams',
+  generic_webhook: 'Autres outils (Zapier / Make / ClickUp)',
+};
+
+export function getConnectorProviderLabel(
+  provider: ConnectorProvider,
+  lang: 'en' | 'fr' = 'en'
+): string {
+  return lang === 'fr'
+    ? CONNECTOR_PROVIDER_LABELS_FR[provider]
+    : CONNECTOR_PROVIDER_LABELS[provider];
+}
 
 export const AUTOMATION_EVENTS = [
   'request.created',

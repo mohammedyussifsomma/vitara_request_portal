@@ -46,6 +46,7 @@ import {
 } from '@/domain/onboarding';
 import {
   AI_MODEL_LABELS,
+  getAiModelLabel,
   REQUEST_STATUSES,
   ROLE_LABELS,
   TEAMS,
@@ -166,23 +167,40 @@ export function PortalShell() {
   }, []);
 
   // Deep-linking: auto-open /?req=REQ-104 (by displayId or Firestore id) when requests load
+  // N8: If ?req= is unmatched or restricted, show a non-leaky toast and clear ?req= from URL
   useEffect(() => {
     if (deepLinkAppliedRef.current || typeof window === 'undefined') return;
+    if (!state.authReady) return;
     const reqParam = new URLSearchParams(window.location.search)
       .get('req')
       ?.trim();
-    if (!reqParam || state.requests.length === 0) return;
+    if (!reqParam) return;
+    if (state.requests.length === 0) return;
     const lower = reqParam.toLowerCase();
     const matched = state.requests.find(
       (r) =>
         r.displayId.toLowerCase() === lower || r.id.toLowerCase() === lower
     );
+    deepLinkAppliedRef.current = true;
     if (matched) {
-      deepLinkAppliedRef.current = true;
       setActiveTab('requests');
       setSelectedRequestId(matched.id);
+    } else {
+      state.showToast(
+        lang === 'fr'
+          ? 'Demande introuvable ou accès restreint.'
+          : 'Request not found or access is restricted.',
+        'error'
+      );
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('req');
+        window.history.replaceState(null, '', url.pathname + url.search);
+      } catch {
+        // Ignore history errors
+      }
     }
-  }, [state.requests]);
+  }, [lang, state.authReady, state.requests, state.showToast]);
 
   // Keep URL query ?req=<displayId> cleanly synced when opening/closing Request Details
   const handleSelectRequest = useCallback(
@@ -434,7 +452,7 @@ export function PortalShell() {
                 { label: 'Mode', value: 'Lecture seule' },
                 {
                   label: 'Mode IA',
-                  value: AI_MODEL_LABELS[state.aiSettings.model],
+                  value: getAiModelLabel(state.aiSettings.model, 'fr'),
                 },
               ],
             },
@@ -445,7 +463,7 @@ export function PortalShell() {
               kpis: [
                 {
                   label: 'Mode IA',
-                  value: AI_MODEL_LABELS[state.aiSettings.model],
+                  value: getAiModelLabel(state.aiSettings.model, 'fr'),
                 },
                 {
                   label: 'Outils actifs',
@@ -708,7 +726,7 @@ export function PortalShell() {
             {/* Desktop Centered Tab Nav */}
             <nav
               aria-label="Primary portal sections"
-              className="hidden min-w-0 items-center gap-0.5 xl:flex"
+              className="hidden min-w-0 flex-1 items-center justify-center gap-0.5 xl:flex"
             >
               {tabs.map((tab) => {
                 const active = activeTab === tab.key;
@@ -876,7 +894,7 @@ export function PortalShell() {
                   onClick={() => setMenuOpen((v) => !v)}
                   aria-expanded={menuOpen}
                   aria-haspopup="menu"
-                  className="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-2 rounded-full border px-3 text-xs font-medium transition-opacity hover:opacity-90 cursor-pointer"
                   style={{
                     backgroundColor: 'var(--header-surface)',
                     borderColor: 'var(--header-border)',
@@ -923,11 +941,19 @@ export function PortalShell() {
                           : ''}
                         {state.isStaging
                           ? state.isLive
-                            ? ' · Live Staging'
+                            ? lang === 'fr'
+                              ? ' · Staging en direct'
+                              : ' · Live Staging'
                             : state.stagingDummyAccount
-                              ? ' · Staging Test Login'
-                              : ' · Staging Preview'
-                          : ' · Live Production'}
+                              ? lang === 'fr'
+                                ? ' · Compte test Staging'
+                                : ' · Staging Test Login'
+                              : lang === 'fr'
+                                ? ' · Aperçu Staging'
+                                : ' · Staging Preview'
+                          : lang === 'fr'
+                            ? ' · Production en direct'
+                            : ' · Live Production'}
                       </p>
                     </div>
 
@@ -972,29 +998,42 @@ export function PortalShell() {
                     </div>
 
                     {/* Staging Role Preview Switcher */}
-                    {state.isStaging && !state.isLive && (
-                      <div className="space-y-1.5">
-                        <label
-                          htmlFor="staging-persona-select"
-                          className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
-                        >
-                          Preview Role
-                        </label>
-                        <select
-                          id="staging-persona-select"
-                          value={state.sandboxRole}
-                          onChange={(e) =>
-                            state.setSandboxRole(e.target.value as UserRole)
-                          }
-                          className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] outline-none"
-                        >
-                          <option value="employee">Employee (Ops)</option>
-                          <option value="unit_lead">Unit Lead (Finance)</option>
-                          <option value="admin">Product Admin</option>
-                          <option value="super_admin">Super Admin</option>
-                        </select>
-                      </div>
-                    )}
+                    {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' &&
+                      !state.isLive && (
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="staging-persona-select"
+                            className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                          >
+                            {t('previewRole')}
+                          </label>
+                          <select
+                            id="staging-persona-select"
+                            value={state.sandboxRole}
+                            onChange={(e) =>
+                              state.setSandboxRole(e.target.value as UserRole)
+                            }
+                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] outline-none"
+                          >
+                            <option value="employee">
+                              {lang === 'fr'
+                                ? 'Employé (Opérations)'
+                                : 'Employee (Ops)'}
+                            </option>
+                            <option value="unit_lead">
+                              {lang === 'fr'
+                                ? 'Chef d’unité (Finance)'
+                                : 'Unit Lead (Finance)'}
+                            </option>
+                            <option value="admin">
+                              {translateRole('admin', lang)}
+                            </option>
+                            <option value="super_admin">
+                              {translateRole('super_admin', lang)}
+                            </option>
+                          </select>
+                        </div>
+                      )}
 
                     {/* Quick Guide & Checklist */}
                     <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
@@ -1145,16 +1184,16 @@ export function PortalShell() {
         >
           {activeTab === 'requests' ? (
             <div className="mx-auto max-w-[1440px] px-4 py-2.5 sm:px-6 space-y-2.5">
-              <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:gap-0 lg:divide-x lg:divide-[#234f3b]">
+              <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-0 lg:divide-x lg:divide-[#234f3b]">
                 {/* Search */}
-                <div className="flex min-w-0 flex-1 items-center gap-2 lg:pr-4">
+                <div className="flex h-9 min-w-0 flex-1 items-center gap-2 lg:pr-4">
                   <Search
                     className="h-3.5 w-3.5 shrink-0"
                     style={{ color: 'var(--header-muted)' }}
                   />
                   <input
                     type="text"
-                    aria-label="Search requests"
+                    aria-label={t('searchPlaceholder')}
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder={t('searchPlaceholder')}
@@ -1164,9 +1203,9 @@ export function PortalShell() {
                   {search && (
                     <button
                       type="button"
-                      aria-label="Clear search"
+                      aria-label={lang === 'fr' ? 'Effacer la recherche' : 'Clear search'}
                       onClick={() => setSearch('')}
-                      className="opacity-70 hover:opacity-100 cursor-pointer"
+                      className="flex h-6 w-6 items-center justify-center rounded-full opacity-75 hover:opacity-100 cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -1174,13 +1213,13 @@ export function PortalShell() {
                 </div>
 
                 {/* Team Selector */}
-                <div className="flex items-center gap-2 lg:w-52 lg:px-4">
+                <div className="flex h-9 items-center gap-2 lg:w-52 lg:px-4">
                   <Users
                     className="h-3.5 w-3.5 shrink-0"
                     style={{ color: 'var(--header-muted)' }}
                   />
                   <select
-                    aria-label="Filter by team or impacted unit"
+                    aria-label={t('allTeams')}
                     value={teamFilter}
                     onChange={(e) => setTeamFilter(e.target.value)}
                     className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
@@ -1202,13 +1241,13 @@ export function PortalShell() {
                 </div>
 
                 {/* Status Selector */}
-                <div className="flex items-center gap-2 lg:w-52 lg:px-4">
+                <div className="flex h-9 items-center gap-2 lg:w-52 lg:px-4">
                   <Layers
                     className="h-3.5 w-3.5 shrink-0"
                     style={{ color: 'var(--header-muted)' }}
                   />
                   <select
-                    aria-label="Filter by status"
+                    aria-label={t('allStatuses')}
                     value={statusFilter}
                     onChange={(e) =>
                       setStatusFilter(e.target.value as 'ALL' | RequestStatus)
@@ -1228,11 +1267,11 @@ export function PortalShell() {
                 </div>
 
                 {/* More Filters Toggle (Timing & AI Score) */}
-                <div className="flex items-center justify-end lg:pl-4">
+                <div className="flex h-9 items-center justify-end lg:pl-4">
                   <button
                     type="button"
                     onClick={() => setMoreFiltersOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors hover:opacity-90 cursor-pointer"
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-colors hover:opacity-90 cursor-pointer"
                     style={{
                       backgroundColor:
                         moreFiltersOpen ||

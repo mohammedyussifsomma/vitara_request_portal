@@ -126,10 +126,16 @@ export function DonutChart({
   segments,
   activeKey,
   onSelectSegment,
-  emptyText = 'No data available yet.',
+  emptyText,
 }: DonutChartProps) {
+  const { lang } = useLanguage();
   const uid = cleanSvgId(useId());
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const resolvedEmptyText =
+    emptyText ??
+    (lang === 'fr'
+      ? 'Aucune donnée disponible pour le moment.'
+      : 'No data available yet.');
 
   const nonZero = useMemo(
     () => segments.filter((s) => s.value > 0),
@@ -196,12 +202,12 @@ export function DonutChart({
       </div>
 
       {total === 0 ? (
-        <div className="flex h-48 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] text-xs text-[var(--text-muted)]">
-          {emptyText}
+        <div className="flex h-48 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] px-4 text-center text-xs text-[var(--text-muted)]">
+          {resolvedEmptyText}
         </div>
       ) : (
         <>
-          <div className="relative mx-auto flex w-full max-w-[240px] items-center justify-center">
+          <div className="relative mx-auto flex h-52 w-52 items-center justify-center">
             <svg
               viewBox="0 0 220 220"
               className="h-52 w-52 overflow-visible select-none"
@@ -322,7 +328,9 @@ export function DonutChart({
                 </div>
                 <p className="mt-0.5 text-[10px] leading-snug opacity-90">
                   {focusedSlice.hint ??
-                    `${focusedSlice.value} item(s) in this group.`}
+                    (lang === 'fr'
+                      ? `${focusedSlice.value} élément(s) dans ce groupe.`
+                      : `${focusedSlice.value} item(s) in this group.`)}
                 </p>
               </div>
             )}
@@ -409,10 +417,16 @@ export function StackedCapsuleChart({
   columns,
   activeColumnKey,
   onSelectColumn,
-  emptyText = 'No column data yet.',
+  emptyText,
 }: StackedCapsuleChartProps) {
+  const { lang } = useLanguage();
   const uid = cleanSvgId(useId());
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const resolvedEmptyText =
+    emptyText ??
+    (lang === 'fr'
+      ? 'Aucune donnée à afficher pour le moment.'
+      : 'No column data yet.');
 
   const colTotals = useMemo(
     () =>
@@ -499,8 +513,8 @@ export function StackedCapsuleChart({
       </div>
 
       {columns.length === 0 ? (
-        <div className="flex h-48 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] text-xs text-[var(--text-muted)]">
-          {emptyText}
+        <div className="flex h-48 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] px-4 text-center text-xs text-[var(--text-muted)]">
+          {resolvedEmptyText}
         </div>
       ) : (
         <div className="relative">
@@ -734,7 +748,9 @@ export function StackedCapsuleChart({
                   className="font-mono-tabular"
                   style={{ color: 'var(--header-accent)' }}
                 >
-                  {colTotals[focusedColIdx]} total
+                  {lang === 'fr'
+                    ? `Total : ${colTotals[focusedColIdx]}`
+                    : `${colTotals[focusedColIdx]} total`}
                 </span>
               </div>
               <div className="mt-1.5 space-y-1">
@@ -853,7 +869,7 @@ export function SegmentedPillSummaryGrid({
               <button
                 type="button"
                 onClick={() => onSelectCard?.(item.key)}
-                className={`w-full rounded-2xl border p-3.5 text-left transition-all card-interactive ${
+                className={`flex h-full w-full flex-col justify-between rounded-2xl border p-3.5 text-left transition-all card-interactive ${
                   onSelectCard ? 'cursor-pointer' : 'cursor-default'
                 } ${
                   item.active
@@ -958,8 +974,12 @@ export function HorizontalBarChart({
   items,
   valueSuffix = '',
   onSelectItem,
-  emptyText = 'No items to display.',
+  emptyText,
 }: HorizontalBarChartProps) {
+  const { lang } = useLanguage();
+  const resolvedEmptyText =
+    emptyText ??
+    (lang === 'fr' ? 'Aucun élément à afficher.' : 'No items to display.');
   const maxVal = useMemo(
     () => Math.max(1, ...items.map((i) => i.max ?? i.value)),
     [items]
@@ -989,8 +1009,8 @@ export function HorizontalBarChart({
       </div>
 
       {items.length === 0 ? (
-        <div className="flex h-36 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] text-xs text-[var(--text-muted)]">
-          {emptyText}
+        <div className="flex h-36 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] px-4 text-center text-xs text-[var(--text-muted)]">
+          {resolvedEmptyText}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -1098,6 +1118,7 @@ export function RequestLifecycleDiagram({
   const chartsHelp = getConceptExplanation('charts_insights', lang);
   const backlogExp = getStatusExplanation('Backlog', lang);
   const declinedExp = getStatusExplanation('Declined', lang);
+  const withdrawnExp = getStatusExplanation('Withdrawn', lang);
 
   return (
     <div className="rounded-3xl surface-card p-5 space-y-4">
@@ -1182,13 +1203,32 @@ export function RequestLifecycleDiagram({
             <button
               type="button"
               onClick={() => onSelectStatus('Declined')}
-              className={`rounded-full border px-2.5 py-1 font-medium btn-tactile cursor-pointer ${
+              className={`inline-flex items-center justify-center rounded-full border px-2.5 py-1 font-medium btn-tactile cursor-pointer ${
                 activeStatus === 'Declined'
                   ? 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] border-transparent'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               {translateStatus('Declined', lang)} ({byStatus.Declined ?? 0})
+            </button>
+          </HelpTooltip>
+
+          <HelpTooltip
+            title={withdrawnExp.title}
+            content={withdrawnExp.body}
+            placement="top"
+            align="end"
+          >
+            <button
+              type="button"
+              onClick={() => onSelectStatus('Withdrawn')}
+              className={`inline-flex items-center justify-center rounded-full border px-2.5 py-1 font-medium btn-tactile cursor-pointer ${
+                activeStatus === 'Withdrawn'
+                  ? 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] border-transparent'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {translateStatus('Withdrawn', lang)} ({byStatus.Withdrawn ?? 0})
             </button>
           </HelpTooltip>
         </div>

@@ -26,6 +26,12 @@ import {
   type StoredConnectorSecret,
 } from './automations';
 import { runReportedIssuesAnalysis } from './issuesAnalytics';
+import {
+  hasExplicitPortalClaim,
+  isWatcherAuthorizedForRestricted,
+  PRIMARY_SUPER_ADMIN_EMAIL,
+  shouldBootstrapPromoteSuperAdmin,
+} from './rbacHelpers';
 import { parseRoadmapText } from './roadmapParser';
 import {
   analyzeReportedIssuesSchema,
@@ -142,7 +148,6 @@ function onVrpRequest(handler: HttpRequestHandler) {
 }
 const auth = getAuth(adminApp);
 
-const PRIMARY_SUPER_ADMIN_EMAIL = 'mohammedyussif@vitara.ag';
 const DEFAULT_BOOTSTRAP_SUPER_ADMINS = [
   'mohammedyussif@vitara.ag',
   'francisca@vitara.ag',
@@ -207,14 +212,6 @@ function getPermissionsFromClaims(
           (PORTAL_PERMISSIONS as readonly string[]).includes(p)
       )
     )
-  );
-}
-
-function hasExplicitPortalClaim(claims: Record<string, unknown> | undefined): boolean {
-  const raw = claims?.rtRole;
-  return (
-    typeof raw === 'string' &&
-    (raw === 'unit_lead' || raw === 'admin' || raw === 'super_admin')
   );
 }
 
@@ -498,6 +495,34 @@ async function notifyUnitLeads(
   });
 }
 
+async function filterAuthorizedWatchersForRestricted(
+  watchers: string[],
+  requesterUid: string,
+  impactedUnitNames: readonly string[]
+): Promise<string[]> {
+  const unique = Array.from(new Set(watchers)).filter(Boolean);
+  if (unique.length === 0) return [];
+  const toCheck = unique.filter((uid) => uid !== requesterUid);
+  const profileByUid = new Map<string, { role?: unknown; unit?: unknown }>();
+  if (toCheck.length > 0) {
+    const refs = toCheck.slice(0, 100).map((uid) => db.collection('user_profiles').doc(uid));
+    const snaps = await db.getAll(...refs);
+    for (const snap of snaps) {
+      if (snap.exists) {
+        profileByUid.set(snap.id, snap.data() as { role?: unknown; unit?: unknown });
+      }
+    }
+  }
+  return unique.filter((uid) =>
+    isWatcherAuthorizedForRestricted(
+      uid,
+      requesterUid,
+      impactedUnitNames,
+      profileByUid.get(uid)
+    )
+  );
+}
+
 async function notifyWatchers(
   recipients: string[],
   actorUid: string,
@@ -510,12 +535,26 @@ async function notifyWatchers(
   requestId: string,
   displayId: string,
   title: string,
-  message: string
+  message: string,
+  restrictedAuth?: {
+    visibility: 'team' | 'restricted';
+    requesterUid: string;
+    impactedUnitNames: readonly string[];
+  }
 ) {
-  const unique = Array.from(new Set(recipients)).filter(
+  let unique = Array.from(new Set(recipients)).filter(
     (uid) => uid && uid !== actorUid && !isSyntheticUid(uid)
   );
   if (unique.length === 0) return;
+
+  if (restrictedAuth?.visibility === 'restricted') {
+    unique = await filterAuthorizedWatchersForRestricted(
+      unique,
+      restrictedAuth.requesterUid,
+      restrictedAuth.impactedUnitNames
+    );
+    if (unique.length === 0) return;
+  }
 
   const batch = db.batch();
   for (const uid of unique.slice(0, 100)) {
@@ -589,13 +628,14 @@ export const vrpSyncUserProfile = onVrpCall(async (request) => {
   let claimUpdated =
     effectiveRole !== tokenRole ||
     effectiveUnit !== tokenUnit ||
+    (authClaims.rtInvited === true) !== (token.rtInvited === true) ||
     authPerms.length !== tokenPerms.length ||
     authPerms.some((p) => !tokenPerms.includes(p));
 
-  const isBootstrapSuper = Boolean(email && bootstrapEmails.has(email));
+  const isPrimarySuper = email === PRIMARY_SUPER_ADMIN_EMAIL;
 
   if (pendingInvite) {
-    const invitedRole: UserRole = isBootstrapSuper
+    const invitedRole: UserRole = isPrimarySuper
       ? 'super_admin'
       : pendingInvite.role && (USER_ROLES as readonly string[]).includes(pendingInvite.role)
         ? pendingInvite.role
@@ -615,13 +655,21 @@ export const vrpSyncUserProfile = onVrpCall(async (request) => {
       rtRole: invitedRole,
       rtUnit: invitedUnit,
       rtPerms: invitedPerms,
+      rtInvited: true,
     });
     effectiveRole = invitedRole;
     effectiveUnit = invitedUnit;
     authPerms = invitedPerms;
     claimUpdated = true;
     await inviteRef?.delete();
-  } else if (isBootstrapSuper && effectiveRole !== 'super_admin') {
+  } else if (
+    shouldBootstrapPromoteSuperAdmin(
+      email,
+      bootstrapEmails,
+      authClaims,
+      effectiveRole
+    )
+  ) {
     await auth.setCustomUserClaims(userRecord.uid, {
       ...authClaims,
       rtRole: 'super_admin',
@@ -773,16 +821,19 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       createdAt: nowTs,
     });
 
-    tx.set(intakeRef, {
-      source: 'Portal',
-      displayId,
-      title: input.title,
-      team: input.team,
-      requesterName: caller.displayName,
-      aiScore: aiAssessment.alignmentScore,
-      status: 'accepted',
-      createdAt: nowTs,
-    });
+    // F1 Confidentiality: never log restricted requests in shared intake_logs
+    if (input.visibility !== 'restricted') {
+      tx.set(intakeRef, {
+        source: 'Portal',
+        displayId,
+        title: input.title,
+        team: input.team,
+        requesterName: caller.displayName,
+        aiScore: aiAssessment.alignmentScore,
+        status: 'accepted',
+        createdAt: nowTs,
+      });
+    }
 
     return { id: reqRef.id, displayId };
   });
@@ -1016,6 +1067,48 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       );
     }
 
+    // F2 Confidentiality: prune unauthorized watchers when switching to restricted or removing an impacted unit on a restricted request
+    const existingWatchers: string[] = Array.isArray(existing.watchers)
+      ? (existing.watchers as string[])
+      : [];
+    const requesterUid = String(existing.requesterUid ?? '');
+    const removedUnits = prevImpactedNames.filter(
+      (u) => !nextImpactedNames.includes(u)
+    );
+    const shouldPruneWatchers =
+      input.visibility === 'restricted' &&
+      (existing.visibility !== 'restricted' || removedUnits.length > 0) &&
+      existingWatchers.length > 0;
+
+    let nextWatchers = existingWatchers;
+    if (shouldPruneWatchers) {
+      const toCheck = Array.from(new Set(existingWatchers))
+        .filter((uid) => uid && uid !== requesterUid)
+        .slice(0, 100);
+      const profileByUid = new Map<string, { role?: unknown; unit?: unknown }>();
+      if (toCheck.length > 0) {
+        const snaps = await Promise.all(
+          toCheck.map((uid) => tx.get(db.collection('user_profiles').doc(uid)))
+        );
+        for (const pSnap of snaps) {
+          if (pSnap.exists) {
+            profileByUid.set(
+              pSnap.id,
+              pSnap.data() as { role?: unknown; unit?: unknown }
+            );
+          }
+        }
+      }
+      nextWatchers = existingWatchers.filter((uid) =>
+        isWatcherAuthorizedForRestricted(
+          uid,
+          requesterUid,
+          nextImpactedNames,
+          profileByUid.get(uid)
+        )
+      );
+    }
+
     const nowTs = FieldValue.serverTimestamp();
     const eventType = input.status === 'Declined' ? 'declined' : 'updated';
 
@@ -1032,6 +1125,7 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       visibility: input.visibility,
       impactedUnits: nextImpactedUnits,
       impactedUnitNames: nextImpactedNames,
+      watchers: nextWatchers,
       linkedPrdIds: nextLinkedPrds,
       linkedRoadmapId: nextLinkedRoadmap,
       latestUpdate: input.reason,
@@ -1065,10 +1159,9 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
           : null,
       impactedUnits: nextImpactedNames,
       complianceCheck: input.complianceCheck,
+      requesterUid,
       requesterName: String(existing.requesterName ?? ''),
-      watchers: Array.isArray(existing.watchers)
-        ? (existing.watchers as string[])
-        : [],
+      watchers: nextWatchers,
       newlyAddedUnits,
       notifType:
         input.status === 'Declined'
@@ -1087,7 +1180,12 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       input.requestId,
       result.displayId,
       result.title,
-      `${result.displayId} updated (${input.status}): ${input.reason}`
+      `${result.displayId} updated (${input.status}): ${input.reason}`,
+      {
+        visibility: input.visibility,
+        requesterUid: result.requesterUid,
+        impactedUnitNames: result.impactedUnits,
+      }
     ),
     result.newlyAddedUnits.length > 0
       ? notifyUnitLeads(
@@ -1186,6 +1284,7 @@ export const vrpDeclineRequest = onVrpCall(async (request) => {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
       team: String(existing.team ?? 'Ops'),
+      requesterUid: String(existing.requesterUid ?? ''),
       requesterName: String(existing.requesterName ?? ''),
       impactedUnits: Array.isArray(existing.impactedUnitNames)
         ? (existing.impactedUnitNames as string[])
@@ -1208,7 +1307,12 @@ export const vrpDeclineRequest = onVrpCall(async (request) => {
       input.requestId,
       info.displayId,
       info.title,
-      `${info.displayId} was declined: ${input.reason}`
+      `${info.displayId} was declined: ${input.reason}`,
+      {
+        visibility: info.visibility,
+        requesterUid: info.requesterUid,
+        impactedUnitNames: info.impactedUnits,
+      }
     ),
     dispatchAutomationEvent(db, 'request.declined', {
       displayId: info.displayId,
@@ -1303,7 +1407,11 @@ export const vrpWithdrawRequest = onVrpCall(async (request) => {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
       team: String(existing.team ?? 'Ops'),
+      requesterUid: String(existing.requesterUid ?? ''),
       requesterName: String(existing.requesterName ?? ''),
+      impactedUnits: Array.isArray(existing.impactedUnitNames)
+        ? (existing.impactedUnitNames as string[])
+        : [],
       watchers: Array.isArray(existing.watchers)
         ? (existing.watchers as string[])
         : [],
@@ -1323,7 +1431,12 @@ export const vrpWithdrawRequest = onVrpCall(async (request) => {
       input.requestId,
       info.displayId,
       info.title,
-      `${info.displayId} was withdrawn: ${info.reasonText}`
+      `${info.displayId} was withdrawn: ${info.reasonText}`,
+      {
+        visibility: info.visibility,
+        requesterUid: info.requesterUid,
+        impactedUnitNames: info.impactedUnits,
+      }
     ),
     dispatchAutomationEvent(db, 'request.withdrawn', {
       displayId: info.displayId,
@@ -1502,6 +1615,8 @@ export const vrpRespondUnitImpact = onVrpCall(async (request) => {
       title: String(existing.title ?? ''),
       team: String(existing.team ?? 'Ops'),
       status: String(existing.status ?? 'Under review'),
+      requesterUid: String(existing.requesterUid ?? ''),
+      impactedUnits: unitNames,
       watchers: Array.isArray(existing.watchers)
         ? (existing.watchers as string[])
         : [],
@@ -1521,7 +1636,12 @@ export const vrpRespondUnitImpact = onVrpCall(async (request) => {
       input.requestId,
       info.displayId,
       info.title,
-      `${input.unit} Unit Lead ${input.decision} ${info.displayId}: ${info.reasonText}`
+      `${input.unit} Unit Lead ${input.decision} ${info.displayId}: ${info.reasonText}`,
+      {
+        visibility: info.visibility,
+        requesterUid: info.requesterUid,
+        impactedUnitNames: info.impactedUnits,
+      }
     ),
     dispatchAutomationEvent(db, 'unit.impact_responded', {
       displayId: info.displayId,
@@ -1548,6 +1668,13 @@ export const vrpRescoreRequest = onVrpCall(async (request) => {
   const snap = await reqRef.get();
   if (!snap.exists) throw new HttpsError('not-found', 'Request not found.');
   const existing = snap.data()!;
+
+  if (existing.status === 'Withdrawn' || existing.status === 'Declined') {
+    throw new HttpsError(
+      'failed-precondition',
+      `Closed (${existing.status}) requests cannot be re-scored.`
+    );
+  }
 
   const { vision, roadmap, framework, model, backend } = await loadAiContext();
   const aiAssessment = await scoreRequestWithAi(
@@ -1806,6 +1933,7 @@ export const vrpSetUserRole = onVrpCall(async (request) => {
     rtRole: input.role,
     rtUnit: unit,
     rtPerms: claimPerms,
+    rtInvited: true,
   });
 
   // Immediately revoke refresh tokens on role demotion, Unit Lead unit reassignment, or permission revocation
@@ -2646,16 +2774,19 @@ export const vrpBulkImportRequests = onVrpCall(async (request) => {
         createdAt: nowTs,
       });
 
-      tx.set(intakeRef, {
-        source: 'Portal',
-        displayId,
-        title: row.title,
-        team: row.team,
-        requesterName: row.requesterName,
-        aiScore: aiAssessment.alignmentScore,
-        status: 'accepted',
-        createdAt: nowTs,
-      });
+      // F1 Confidentiality: never log restricted requests in shared intake_logs
+      if (row.visibility !== 'restricted') {
+        tx.set(intakeRef, {
+          source: 'Portal',
+          displayId,
+          title: row.title,
+          team: row.team,
+          requesterName: row.requesterName,
+          aiScore: aiAssessment.alignmentScore,
+          status: 'accepted',
+          createdAt: nowTs,
+        });
+      }
 
       return { id: reqRef.id, displayId };
     });
@@ -2678,33 +2809,32 @@ export const vrpBulkImportRequests = onVrpCall(async (request) => {
     );
   }
 
-  await Promise.all([
-    db.collection('automation_logs').doc().set({
-      connectorId: 'excel_import',
-      connectorName: input.sourceLabel,
-      provider: 'excel_import',
-      event: 'bulk.import',
-      status: 'sent',
-      detail: `Imported & AI-scored ${createdIds.length} request(s): ${createdIds.slice(0, 5).join(', ')}`,
-      requestDisplayId: createdIds[0] ?? null,
-      createdAt: FieldValue.serverTimestamp(),
-    }),
-    ...(publicCreatedIds.length > 0
-      ? [
-          dispatchAutomationEvent(db, 'request.created', {
-            displayId: publicCreatedIds[0],
-            title: `${publicCreatedIds.length} imported request(s) (${input.sourceLabel})`,
-            team: input.rows.find((r) => r.visibility !== 'restricted')?.team ?? 'Ops',
-            status: 'Submitted',
-            timing: 'Not estimated',
-            summary: `Bulk imported & AI-scored by ${caller.displayName}: ${publicCreatedIds.slice(0, 5).join(', ')}`,
-            requesterName: caller.displayName,
-            visibility: 'team',
-            portalUrl: getActivePortalUrl(),
-          }),
-        ]
-      : []),
-  ]);
+  // F1 Confidentiality: only log non-restricted requests to shared automation_logs
+  if (publicCreatedIds.length > 0) {
+    await Promise.all([
+      db.collection('automation_logs').doc().set({
+        connectorId: 'excel_import',
+        connectorName: input.sourceLabel,
+        provider: 'excel_import',
+        event: 'bulk.import',
+        status: 'sent',
+        detail: `Imported & AI-scored ${publicCreatedIds.length} team request(s): ${publicCreatedIds.slice(0, 5).join(', ')}`,
+        requestDisplayId: publicCreatedIds[0] ?? null,
+        createdAt: FieldValue.serverTimestamp(),
+      }),
+      dispatchAutomationEvent(db, 'request.created', {
+        displayId: publicCreatedIds[0],
+        title: `${publicCreatedIds.length} imported request(s) (${input.sourceLabel})`,
+        team: input.rows.find((r) => r.visibility !== 'restricted')?.team ?? 'Ops',
+        status: 'Submitted',
+        timing: 'Not estimated',
+        summary: `Bulk imported & AI-scored by ${caller.displayName}: ${publicCreatedIds.slice(0, 5).join(', ')}`,
+        requesterName: caller.displayName,
+        visibility: 'team',
+        portalUrl: getActivePortalUrl(),
+      }),
+    ]);
+  }
 
   return { count: createdIds.length, displayIds: createdIds };
 });
@@ -2791,7 +2921,7 @@ export const vrpImportGoogleDoc = onVrpCall(async (request) => {
   } else if (input.target === 'prd') {
     const code =
       input.prdCode?.trim() ||
-      `PRD-${docId.slice(0, 5).toUpperCase()}`;
+      `SPEC-${docId.slice(0, 5).toUpperCase()}`;
     const rawSummary = lines.slice(1, 3).join(' ').trim();
     const safeSummary =
       rawSummary.length >= 10
@@ -2879,7 +3009,7 @@ async function executeStalenessSweep(actorName: string) {
     const missingTiming =
       timingType === 'not_estimated' &&
       !nextReview?.trim() &&
-      ['Backlog', 'Planned', 'In progress'].includes(status);
+      ['Under review', 'Backlog', 'Planned', 'In progress'].includes(status);
 
     if (datePassed || missingTiming) {
       staleList.push({

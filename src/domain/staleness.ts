@@ -1,7 +1,9 @@
+import type { PortalLang } from './i18n';
 import type { NeedsUpdateInfo, RequestRecord, RequestStatus } from './types';
 
 const TERMINAL_SET = new Set<RequestStatus>(['Done', 'Declined', 'Withdrawn']);
 const NEEDS_TIMING_OR_REVIEW_SET = new Set<RequestStatus>([
+  'Under review',
   'Backlog',
   'Planned',
   'In progress',
@@ -19,14 +21,15 @@ export function toUtcDateString(date: Date): string {
  * Determines whether an open request requires a Product-team timing or status update:
  * - Terminal requests (Done, Declined, Withdrawn) never require updates.
  * - Provisional or committed timing whose end date has strictly passed triggers an update flag.
- * - Backlog / Planned / In progress items marked "Not estimated" with no next review date trigger an update flag.
+ * - Under review / Backlog / Planned / In progress items marked "Not estimated" with no next review date trigger an update flag.
  */
 export function computeNeedsUpdate(
   req: Pick<
     RequestRecord,
     'status' | 'timingType' | 'timingEndDate' | 'nextReview'
   >,
-  now: Date = new Date()
+  now: Date = new Date(),
+  lang: PortalLang = 'en'
 ): NeedsUpdateInfo {
   if (TERMINAL_SET.has(req.status)) {
     return { needed: false, reason: null };
@@ -40,6 +43,15 @@ export function computeNeedsUpdate(
     /^\d{4}-\d{2}-\d{2}$/.test(req.timingEndDate) &&
     req.timingEndDate < todayUtc
   ) {
+    if (lang === 'fr') {
+      return {
+        needed: true,
+        reason:
+          req.timingType === 'committed'
+            ? 'La date de livraison confirmée est dépassée. L’équipe produit doit en confirmer une nouvelle.'
+            : 'L’estimation est dépassée. L’équipe produit doit confirmer un nouveau délai.',
+      };
+    }
     return {
       needed: true,
       reason:
@@ -56,7 +68,10 @@ export function computeNeedsUpdate(
   ) {
     return {
       needed: true,
-      reason: 'No estimate or next review date yet.',
+      reason:
+        lang === 'fr'
+          ? 'Aucune estimation ni prochaine date de revue définie.'
+          : 'No estimate or next review date yet.',
     };
   }
 

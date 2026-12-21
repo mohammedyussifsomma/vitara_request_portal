@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { parseRoadmapText } from '@/domain/roadmapParser';
 import { getConceptExplanation } from '@/domain/explanations';
-import { translateTeam } from '@/domain/i18n';
+import { translatePriority, translateStatus, translateTeam } from '@/domain/i18n';
 import {
   ROADMAP_QUARTERS,
   TEAMS,
@@ -31,6 +31,7 @@ import {
   type TeamName,
 } from '@/domain/types';
 import {
+  formatValidationError,
   isValidHttpsUrl,
   updateDecisionFrameworkSchema,
   upsertPrdSchema,
@@ -112,7 +113,7 @@ export function ProductHubTab({
   const [editingPrdId, setEditingPrdId] = useState<string | undefined>(
     undefined
   );
-  const [prdCode, setPrdCode] = useState('PRD-005');
+  const [prdCode, setPrdCode] = useState('SPEC-005');
   const [prdTitle, setPrdTitle] = useState('');
   const [prdTeam, setPrdTeam] = useState<TeamName>('Ops');
   const [prdStatus, setPrdStatus] = useState<PrdStatus>('Draft');
@@ -169,7 +170,7 @@ export function ProductHubTab({
 
   const openNewPrdForm = () => {
     setEditingPrdId(undefined);
-    setPrdCode(`PRD-${String(prds.length + 1).padStart(3, '0')}`);
+    setPrdCode(`SPEC-${String(prds.length + 1).padStart(3, '0')}`);
     setPrdTitle('');
     setPrdTeam('Ops');
     setPrdStatus('Draft');
@@ -232,7 +233,7 @@ export function ProductHubTab({
       linkedRequestIds: prdLinkedRequestIds,
     });
     if (!parsed.success) {
-      setPrdError(parsed.error.issues[0]?.message ?? 'Invalid Product Spec fields.');
+      setPrdError(formatValidationError(parsed.error.issues[0]?.message, lang));
       return;
     }
     setPrdSaving(true);
@@ -273,7 +274,7 @@ export function ProductHubTab({
       criteria: fwCriteria,
     });
     if (!parsed.success) {
-      setFwError(parsed.error.issues[0]?.message ?? 'Invalid framework.');
+      setFwError(formatValidationError(parsed.error.issues[0]?.message, lang));
       return;
     }
     setFwSaving(true);
@@ -369,12 +370,16 @@ export function ProductHubTab({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                   {editingPrdId
-                    ? `Edit Product Spec (${prdCode})`
-                    : 'New Product Spec'}
+                    ? lang === 'fr'
+                      ? `Modifier la spécification (${prdCode})`
+                      : `Edit Product Spec (${prdCode})`
+                    : lang === 'fr'
+                      ? 'Nouvelle spécification produit'
+                      : 'New Product Spec'}
                 </h3>
                 <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-xs text-[var(--text-secondary)] cursor-pointer">
                   <Upload className="h-3 w-3" />
-                  Import .md / .txt
+                  {lang === 'fr' ? 'Importer .md / .txt' : 'Import .md / .txt'}
                   <input
                     type="file"
                     accept=".md,.txt"
@@ -390,7 +395,7 @@ export function ProductHubTab({
                   required
                   value={prdCode}
                   onChange={(e) => setPrdCode(e.target.value)}
-                  placeholder="PRD-005"
+                  placeholder="SPEC-005"
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
                 <input
@@ -398,7 +403,11 @@ export function ProductHubTab({
                   required
                   value={prdTitle}
                   onChange={(e) => setPrdTitle(e.target.value)}
-                  placeholder="Product Spec Title"
+                  placeholder={
+                    lang === 'fr'
+                      ? 'Titre de la spécification produit'
+                      : 'Product Spec Title'
+                  }
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] sm:col-span-2"
                 />
                 <select
@@ -408,7 +417,7 @@ export function ProductHubTab({
                 >
                   {TEAMS.map((t) => (
                     <option key={t} value={t}>
-                      {t}
+                      {translateTeam(t, lang)}
                     </option>
                   ))}
                 </select>
@@ -420,24 +429,36 @@ export function ProductHubTab({
                   onChange={(e) => setPrdStatus(e.target.value as PrdStatus)}
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 >
-                  <option value="Draft">Draft</option>
-                  <option value="In Review">In Review</option>
-                  <option value="Approved">Approved</option>
-                  <option value="Archived">Archived</option>
+                  <option value="Draft">
+                    {lang === 'fr' ? 'Brouillon' : 'Draft'}
+                  </option>
+                  <option value="In Review">
+                    {lang === 'fr' ? 'En revue' : 'In Review'}
+                  </option>
+                  <option value="Approved">
+                    {lang === 'fr' ? 'Approuvée' : 'Approved'}
+                  </option>
+                  <option value="Archived">
+                    {lang === 'fr' ? 'Archivée' : 'Archived'}
+                  </option>
                 </select>
                 <input
                   type="text"
                   required
                   value={prdSummary}
                   onChange={(e) => setPrdSummary(e.target.value)}
-                  placeholder="One-line summary..."
+                  placeholder={
+                    lang === 'fr' ? 'Résumé en une ligne...' : 'One-line summary...'
+                  }
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] sm:col-span-3"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                  External Product Spec URL (https:// only, optional)
+                  {lang === 'fr'
+                    ? 'Lien externe de la spécification (https:// uniquement, optionnel)'
+                    : 'External Product Spec URL (https:// only, optional)'}
                 </label>
                 <input
                   type="url"
@@ -452,13 +473,19 @@ export function ProductHubTab({
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-[11px] font-medium text-[var(--text-secondary)]">
-                      Linked Requests ({prdLinkedRequestIds.length} selected)
+                      {lang === 'fr'
+                        ? `Demandes liées (${prdLinkedRequestIds.length} sélectionnée(s))`
+                        : `Linked Requests (${prdLinkedRequestIds.length} selected)`}
                     </label>
                     <input
                       type="text"
                       value={prdRequestFilter}
                       onChange={(e) => setPrdRequestFilter(e.target.value)}
-                      placeholder="Filter requests by ID or title..."
+                      placeholder={
+                        lang === 'fr'
+                          ? 'Filtrer par ID ou titre...'
+                          : 'Filter requests by ID or title...'
+                      }
                       className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
                     />
                   </div>
@@ -497,7 +524,11 @@ export function ProductHubTab({
                 required
                 value={prdContent}
                 onChange={(e) => setPrdContent(e.target.value)}
-                placeholder="Write product requirements, goals, and notes..."
+                placeholder={
+                  lang === 'fr'
+                    ? 'Rédigez les besoins produit, objectifs et notes...'
+                    : 'Write product requirements, goals, and notes...'
+                }
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 font-mono-tabular text-xs text-[var(--text-primary)]"
               />
 
@@ -513,7 +544,7 @@ export function ProductHubTab({
                   onClick={() => setShowPrdForm(false)}
                   className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
                 >
-                  Cancel
+                  {lang === 'fr' ? 'Annuler' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
@@ -521,10 +552,16 @@ export function ProductHubTab({
                   className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
                 >
                   {prdSaving
-                    ? 'Saving...'
+                    ? lang === 'fr'
+                      ? 'Enregistrement...'
+                      : 'Saving...'
                     : editingPrdId
-                      ? 'Update Spec'
-                      : 'Save Product Spec'}
+                      ? lang === 'fr'
+                        ? 'Mettre à jour'
+                        : 'Update Spec'
+                      : lang === 'fr'
+                        ? 'Enregistrer la spécification'
+                        : 'Save Product Spec'}
                 </button>
               </div>
             </form>
@@ -534,7 +571,9 @@ export function ProductHubTab({
             <div className="min-w-0 space-y-2.5 lg:col-span-2">
               {prds.length === 0 ? (
                 <div className="rounded-3xl surface-card p-8 text-center text-xs text-[var(--text-muted)]">
-                  No product specs added yet.
+                  {lang === 'fr'
+                    ? 'Aucune spécification produit ajoutée pour le moment.'
+                    : 'No product specs added yet.'}
                 </div>
               ) : (
                 prds.map((p) => (
@@ -553,7 +592,16 @@ export function ProductHubTab({
                         {p.code}
                       </span>
                       <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                        {p.status} · {p.ownerTeam}
+                        {lang === 'fr'
+                          ? p.status === 'Draft'
+                            ? 'Brouillon'
+                            : p.status === 'In Review'
+                              ? 'En revue'
+                              : p.status === 'Approved'
+                                ? 'Approuvée'
+                                : 'Archivée'
+                          : p.status}{' '}
+                        · {translateTeam(p.ownerTeam, lang)}
                       </span>
                     </div>
                     <div className="mt-1.5 text-sm font-semibold text-[var(--text-primary)]">
@@ -572,12 +620,22 @@ export function ProductHubTab({
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono-tabular text-xs font-semibold text-[var(--accent)]">
-                      {selectedPrd.code} · {selectedPrd.ownerTeam} ·{' '}
-                      {selectedPrd.status}
+                      {selectedPrd.code} ·{' '}
+                      {translateTeam(selectedPrd.ownerTeam, lang)} ·{' '}
+                      {lang === 'fr'
+                        ? selectedPrd.status === 'Draft'
+                          ? 'Brouillon'
+                          : selectedPrd.status === 'In Review'
+                            ? 'En revue'
+                            : selectedPrd.status === 'Approved'
+                              ? 'Approuvée'
+                              : 'Archivée'
+                        : selectedPrd.status}
                     </span>
                     <div className="flex items-center gap-2">
                       <span className="text-[11px] text-[var(--text-muted)]">
-                        Updated by {selectedPrd.updatedBy}
+                        {lang === 'fr' ? 'Mis à jour par' : 'Updated by'}{' '}
+                        {selectedPrd.updatedBy}
                       </span>
                       {isAdmin && (
                         <button
@@ -586,7 +644,7 @@ export function ProductHubTab({
                           className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                         >
                           <Edit3 className="h-3 w-3" />
-                          Edit Spec
+                          {lang === 'fr' ? 'Modifier' : 'Edit Spec'}
                         </button>
                       )}
                     </div>
@@ -605,7 +663,9 @@ export function ProductHubTab({
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
                       >
-                        Open external spec document
+                        {lang === 'fr'
+                          ? 'Ouvrir le document externe'
+                          : 'Open external spec document'}
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     )}
@@ -622,7 +682,9 @@ export function ProductHubTab({
                     return (
                       <div className="flex flex-wrap items-center gap-2 pt-2">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                          Linked Requests:
+                          {lang === 'fr'
+                            ? 'Demandes liées :'
+                            : 'Linked Requests:'}
                         </span>
                         {prdLinkedReqs.map((found) => (
                           <button
@@ -640,7 +702,9 @@ export function ProductHubTab({
                 </div>
               ) : (
                 <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-                  Select a product spec to read its details.
+                  {lang === 'fr'
+                    ? 'Sélectionnez une spécification produit pour consulter ses détails.'
+                    : 'Select a product spec to read its details.'}
                 </div>
               )}
             </div>
@@ -652,26 +716,42 @@ export function ProductHubTab({
       {subTab === 'roadmap' && (
         <div className="space-y-5">
           <StackedCapsuleChart
-            title="Roadmap Distribution by Quarter"
-            subtitle="Active roadmap items grouped by status across each planning quarter"
-            helpTitle="Quarterly Roadmap View"
-            helpText="Helps teams spot crowded quarters and balance work across Planned, In progress, and Shipped items."
+            title={
+              lang === 'fr'
+                ? 'Répartition de la feuille de route par trimestre'
+                : 'Roadmap Distribution by Quarter'
+            }
+            subtitle={
+              lang === 'fr'
+                ? 'Éléments actifs regroupés par statut sur chaque trimestre de planification'
+                : 'Active roadmap items grouped by status across each planning quarter'
+            }
+            helpTitle={
+              lang === 'fr'
+                ? 'Vue trimestrielle de la feuille de route'
+                : 'Quarterly Roadmap View'
+            }
+            helpText={
+              lang === 'fr'
+                ? 'Aide les équipes à équilibrer la charge entre les éléments Planifiés, En cours et Livrés.'
+                : 'Helps teams spot crowded quarters and balance work across Planned, In progress, and Shipped items.'
+            }
             series={[
               {
                 key: 'planned',
-                label: 'Planned',
+                label: lang === 'fr' ? 'Planifié' : 'Planned',
                 colorFrom: VITARA_CHART_GRADIENTS[1].from,
                 colorTo: VITARA_CHART_GRADIENTS[1].to,
               },
               {
                 key: 'active',
-                label: 'In Progress',
+                label: lang === 'fr' ? 'En cours' : 'In Progress',
                 colorFrom: VITARA_CHART_GRADIENTS[2].from,
                 colorTo: VITARA_CHART_GRADIENTS[2].to,
               },
               {
                 key: 'shipped',
-                label: 'Shipped',
+                label: lang === 'fr' ? 'Livré' : 'Shipped',
                 colorFrom: VITARA_CHART_GRADIENTS[0].from,
                 colorTo: VITARA_CHART_GRADIENTS[0].to,
               },
@@ -691,7 +771,10 @@ export function ProductHubTab({
                   ).length,
                   shipped: items.filter((i) => i.status === 'Shipped').length,
                 },
-                hint: `${items.length} roadmap item(s) scheduled in ${q}.`,
+                hint:
+                  lang === 'fr'
+                    ? `${items.length} élément(s) prévu(s) pour ${q}.`
+                    : `${items.length} roadmap item(s) scheduled in ${q}.`,
               };
             })}
           />
@@ -704,16 +787,21 @@ export function ProductHubTab({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                    Import Existing Roadmap Document (.md, .csv, or outline)
+                    {lang === 'fr'
+                      ? 'Importer un document de feuille de route (.md, .csv ou plan)'
+                      : 'Import Existing Roadmap Document (.md, .csv, or outline)'}
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Turns notes or spreadsheet rows into quarterly roadmap lanes
-                    and checks overlap for AI alignment scoring.
+                    {lang === 'fr'
+                      ? 'Convertit des notes ou lignes de tableur en colonnes trimestrielles et alimente la notation d’alignement IA.'
+                      : 'Turns notes or spreadsheet rows into quarterly roadmap lanes and checks overlap for AI alignment scoring.'}
                   </p>
                 </div>
                 <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)]">
                   <Upload className="h-3.5 w-3.5" />
-                  Upload .md / .csv / .txt
+                  {lang === 'fr'
+                    ? 'Importer .md / .csv / .txt'
+                    : 'Upload .md / .csv / .txt'}
                   <input
                     type="file"
                     accept=".md,.csv,.txt"
@@ -1237,19 +1325,23 @@ export function ProductHubTab({
           <div className="min-w-0 space-y-3 rounded-3xl surface-card p-5">
             <div>
               <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                Sprint Planning Candidate Ranking
+                {lang === 'fr'
+                  ? 'Classement des candidats du prochain cycle'
+                  : 'Sprint Planning Candidate Ranking'}
               </h3>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                Submitted, Under review, Backlog &amp; Planned requests ranked
-                automatically by AI alignment score (excludes In progress, Done,
-                Declined &amp; Withdrawn).
+                {lang === 'fr'
+                  ? 'Demandes Soumises, En examen, En réserve et Planifiées classées automatiquement par score d’alignement IA.'
+                  : 'Submitted, Under review, Backlog & Planned requests ranked automatically by AI alignment score (excludes In progress, Done, Declined & Withdrawn).'}
               </p>
             </div>
 
             <div className="space-y-2">
               {sprintRanking.length === 0 ? (
                 <p className="py-8 text-center text-xs text-[var(--text-muted)]">
-                  No candidate requests waiting for sprint selection.
+                  {lang === 'fr'
+                    ? 'Aucune demande candidate en attente de planification.'
+                    : 'No candidate requests waiting for sprint selection.'}
                 </p>
               ) : (
                 sprintRanking.slice(0, 10).map((r, idx) => (
@@ -1268,7 +1360,8 @@ export function ProductHubTab({
                           {r.displayId}
                         </span>
                         <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                          {r.team} · {r.status}
+                          {translateTeam(r.team, lang)} ·{' '}
+                          {translateStatus(r.status, lang)}
                         </span>
                       </div>
                       <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
@@ -1280,7 +1373,14 @@ export function ProductHubTab({
                         {r.aiAssessment?.alignmentScore ?? 0}/100
                       </div>
                       <div className="text-[10px] text-[var(--text-muted)]">
-                        {r.aiAssessment?.suggestedPriority ?? 'Unscored'}
+                        {r.aiAssessment?.suggestedPriority
+                          ? translatePriority(
+                              r.aiAssessment.suggestedPriority,
+                              lang
+                            )
+                          : lang === 'fr'
+                            ? 'Non évaluée'
+                            : 'Unscored'}
                       </div>
                     </div>
                   </button>

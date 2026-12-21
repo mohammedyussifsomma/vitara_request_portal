@@ -189,7 +189,8 @@ export const updateRequestSchema = z
       });
     }
     if (
-      (data.status === 'Backlog' ||
+      (data.status === 'Under review' ||
+        data.status === 'Backlog' ||
         data.status === 'Planned' ||
         data.status === 'In progress') &&
       data.timingType === 'not_estimated' &&
@@ -199,7 +200,7 @@ export const updateRequestSchema = z
         code: z.ZodIssueCode.custom,
         path: ['nextReview'],
         message:
-          'Provide either a timing estimate or a next review date for Backlog, Planned, or In progress requests.',
+          'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.',
       });
     }
     if (data.status === 'Declined' && data.reason.length < 10) {

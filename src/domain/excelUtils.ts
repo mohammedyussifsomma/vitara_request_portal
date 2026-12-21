@@ -1,5 +1,12 @@
 import type ExcelJS from 'exceljs';
 import {
+  translatePriority,
+  translateStatus,
+  translateTeam,
+  translateTier,
+  type PortalLang,
+} from './i18n';
+import {
   TEAMS,
   type RequestRecord,
   type RoadmapItem,
@@ -124,38 +131,82 @@ function cellText(val: ExcelJS.CellValue): string {
   return '';
 }
 
+function translateRoadmapStatus(status: string, lang: PortalLang): string {
+  if (lang !== 'fr') return status;
+  const map: Record<string, string> = {
+    Committed: 'Confirmé',
+    Planned: 'Planifié',
+    'In Progress': 'En cours',
+    Shipped: 'Livré',
+    Exploring: 'En exploration',
+  };
+  return map[status] ?? status;
+}
+
+function translateTimingType(timingType: string, lang: PortalLang): string {
+  if (lang !== 'fr') {
+    if (timingType === 'committed') return 'Committed';
+    if (timingType === 'provisional') return 'Estimate (provisional)';
+    return 'Not estimated';
+  }
+  if (timingType === 'committed') return 'Confirmée';
+  if (timingType === 'provisional') return 'Estimation (provisoire)';
+  return 'Non estimée';
+}
+
 /**
  * Exports a styled 4-sheet Excel (.xlsx) workbook containing Requests, Roadmap,
  * Vision & Priorities, and Executive KPI Summary with formula-injection protection.
+ * Localized to French when lang === 'fr'.
  */
 export async function exportPortalWorkbook(
   requests: RequestRecord[],
   roadmap: RoadmapItem[],
-  vision: VisionConfig
+  vision: VisionConfig,
+  lang: PortalLang = 'en'
 ): Promise<void> {
+  const isFr = lang === 'fr';
   const ExcelJS = (await import('exceljs')).default;
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'VitaraRequestPortal';
   workbook.created = new Date();
 
-  const reqSheet = workbook.addWorksheet('Requests');
-  reqSheet.columns = [
-    { header: 'ID', key: 'displayId', width: 12 },
-    { header: 'Title', key: 'title', width: 44 },
-    { header: 'Team', key: 'team', width: 16 },
-    { header: 'Requester', key: 'requester', width: 22 },
-    { header: 'Status', key: 'status', width: 15 },
-    { header: 'Priority', key: 'priority', width: 20 },
-    { header: 'Timing Type', key: 'timingType', width: 16 },
-    { header: 'When to Expect It', key: 'timing', width: 30 },
-    { header: 'Next Review', key: 'nextReview', width: 24 },
-    { header: 'AI Score', key: 'aiScore', width: 12 },
-    { header: 'AI Tier', key: 'aiTier', width: 14 },
-    { header: 'Impacted Units', key: 'units', width: 28 },
-    { header: 'Compliance Check', key: 'compliance', width: 16 },
-    { header: 'Latest Update', key: 'latestUpdate', width: 48 },
-    { header: 'Problem', key: 'problem', width: 54 },
-  ];
+  const reqSheet = workbook.addWorksheet(isFr ? 'Demandes' : 'Requests');
+  reqSheet.columns = isFr
+    ? [
+        { header: 'ID', key: 'displayId', width: 12 },
+        { header: 'Titre', key: 'title', width: 44 },
+        { header: 'Équipe', key: 'team', width: 18 },
+        { header: 'Demandeur', key: 'requester', width: 22 },
+        { header: 'Statut', key: 'status', width: 16 },
+        { header: 'Priorité', key: 'priority', width: 22 },
+        { header: 'Type de délai', key: 'timingType', width: 22 },
+        { header: 'Quand l’attendre', key: 'timing', width: 30 },
+        { header: 'Prochaine revue', key: 'nextReview', width: 24 },
+        { header: 'Score IA', key: 'aiScore', width: 12 },
+        { header: 'Niveau IA', key: 'aiTier', width: 14 },
+        { header: 'Unités concernées', key: 'units', width: 30 },
+        { header: 'Conformité', key: 'compliance', width: 16 },
+        { header: 'Dernière mise à jour', key: 'latestUpdate', width: 48 },
+        { header: 'Problème', key: 'problem', width: 54 },
+      ]
+    : [
+        { header: 'ID', key: 'displayId', width: 12 },
+        { header: 'Title', key: 'title', width: 44 },
+        { header: 'Team', key: 'team', width: 16 },
+        { header: 'Requester', key: 'requester', width: 22 },
+        { header: 'Status', key: 'status', width: 15 },
+        { header: 'Priority', key: 'priority', width: 20 },
+        { header: 'Timing Type', key: 'timingType', width: 18 },
+        { header: 'When to Expect It', key: 'timing', width: 30 },
+        { header: 'Next Review', key: 'nextReview', width: 24 },
+        { header: 'AI Score', key: 'aiScore', width: 12 },
+        { header: 'AI Tier', key: 'aiTier', width: 14 },
+        { header: 'Impacted Units', key: 'units', width: 28 },
+        { header: 'Compliance Check', key: 'compliance', width: 16 },
+        { header: 'Latest Update', key: 'latestUpdate', width: 48 },
+        { header: 'Problem', key: 'problem', width: 54 },
+      ];
 
   const headerRow = reqSheet.getRow(1);
   headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -169,36 +220,58 @@ export async function exportPortalWorkbook(
     reqSheet.addRow({
       displayId: sanitizeSpreadsheetValue(r.displayId),
       title: sanitizeSpreadsheetValue(r.title),
-      team: sanitizeSpreadsheetValue(r.team),
+      team: sanitizeSpreadsheetValue(translateTeam(r.team, lang)),
       requester: sanitizeSpreadsheetValue(r.requesterName),
-      status: sanitizeSpreadsheetValue(r.status),
-      priority: sanitizeSpreadsheetValue(r.priority),
-      timingType: sanitizeSpreadsheetValue(r.timingType),
+      status: sanitizeSpreadsheetValue(translateStatus(r.status, lang)),
+      priority: sanitizeSpreadsheetValue(translatePriority(r.priority, lang)),
+      timingType: sanitizeSpreadsheetValue(translateTimingType(r.timingType, lang)),
       timing: sanitizeSpreadsheetValue(
         r.timingType === 'not_estimated'
-          ? 'Not estimated'
+          ? isFr
+            ? 'Non estimée'
+            : 'Not estimated'
           : r.timingLabel ?? ''
       ),
       nextReview: sanitizeSpreadsheetValue(r.nextReview ?? ''),
       aiScore: r.aiAssessment?.alignmentScore ?? '',
-      aiTier: sanitizeSpreadsheetValue(r.aiAssessment?.alignmentTier ?? ''),
-      units: sanitizeSpreadsheetValue(r.impactedUnitNames.join(', ')),
-      compliance: r.complianceCheck ? 'Flagged' : 'Clear',
+      aiTier: sanitizeSpreadsheetValue(
+        r.aiAssessment ? translateTier(r.aiAssessment.alignmentTier, lang) : ''
+      ),
+      units: sanitizeSpreadsheetValue(
+        r.impactedUnitNames.map((u) => translateTeam(u, lang)).join(', ')
+      ),
+      compliance: r.complianceCheck
+        ? isFr
+          ? 'À vérifier'
+          : 'Flagged'
+        : isFr
+          ? 'Conforme'
+          : 'Clear',
       latestUpdate: sanitizeSpreadsheetValue(r.latestUpdate),
       problem: sanitizeSpreadsheetValue(r.problem),
     });
   }
 
-  const rmSheet = workbook.addWorksheet('Roadmap');
-  rmSheet.columns = [
-    { header: 'Code', key: 'code', width: 12 },
-    { header: 'Title', key: 'title', width: 42 },
-    { header: 'Quarter', key: 'quarter', width: 14 },
-    { header: 'Team', key: 'team', width: 16 },
-    { header: 'Status', key: 'status', width: 14 },
-    { header: 'Pillar', key: 'pillar', width: 30 },
-    { header: 'Description', key: 'description', width: 50 },
-  ];
+  const rmSheet = workbook.addWorksheet(isFr ? 'Feuille de route' : 'Roadmap');
+  rmSheet.columns = isFr
+    ? [
+        { header: 'Code', key: 'code', width: 12 },
+        { header: 'Titre', key: 'title', width: 42 },
+        { header: 'Trimestre', key: 'quarter', width: 14 },
+        { header: 'Équipe', key: 'team', width: 18 },
+        { header: 'Statut', key: 'status', width: 16 },
+        { header: 'Pilier', key: 'pillar', width: 30 },
+        { header: 'Description', key: 'description', width: 50 },
+      ]
+    : [
+        { header: 'Code', key: 'code', width: 12 },
+        { header: 'Title', key: 'title', width: 42 },
+        { header: 'Quarter', key: 'quarter', width: 14 },
+        { header: 'Team', key: 'team', width: 16 },
+        { header: 'Status', key: 'status', width: 14 },
+        { header: 'Pillar', key: 'pillar', width: 30 },
+        { header: 'Description', key: 'description', width: 50 },
+      ];
   rmSheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   rmSheet.getRow(1).fill = {
     type: 'pattern',
@@ -210,20 +283,29 @@ export async function exportPortalWorkbook(
       code: sanitizeSpreadsheetValue(item.code),
       title: sanitizeSpreadsheetValue(item.title),
       quarter: sanitizeSpreadsheetValue(item.quarter),
-      team: sanitizeSpreadsheetValue(item.ownerTeam),
-      status: sanitizeSpreadsheetValue(item.status),
+      team: sanitizeSpreadsheetValue(translateTeam(item.ownerTeam, lang)),
+      status: sanitizeSpreadsheetValue(translateRoadmapStatus(item.status, lang)),
       pillar: sanitizeSpreadsheetValue(item.pillar),
       description: sanitizeSpreadsheetValue(item.description),
     });
   }
 
-  const visSheet = workbook.addWorksheet('Vision & Priorities');
-  visSheet.columns = [
-    { header: 'Priority', key: 'title', width: 38 },
-    { header: 'Owner Team', key: 'ownerTeam', width: 18 },
-    { header: 'Weight %', key: 'weight', width: 12 },
-    { header: 'Description', key: 'description', width: 56 },
-  ];
+  const visSheet = workbook.addWorksheet(
+    isFr ? 'Vision & Priorités' : 'Vision & Priorities'
+  );
+  visSheet.columns = isFr
+    ? [
+        { header: 'Priorité', key: 'title', width: 38 },
+        { header: 'Équipe responsable', key: 'ownerTeam', width: 20 },
+        { header: 'Poids %', key: 'weight', width: 12 },
+        { header: 'Description', key: 'description', width: 56 },
+      ]
+    : [
+        { header: 'Priority', key: 'title', width: 38 },
+        { header: 'Owner Team', key: 'ownerTeam', width: 18 },
+        { header: 'Weight %', key: 'weight', width: 12 },
+        { header: 'Description', key: 'description', width: 56 },
+      ];
   visSheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   visSheet.getRow(1).fill = {
     type: 'pattern',
@@ -233,36 +315,46 @@ export async function exportPortalWorkbook(
   for (const p of vision.topPriorities) {
     visSheet.addRow({
       title: sanitizeSpreadsheetValue(p.title),
-      ownerTeam: sanitizeSpreadsheetValue(p.ownerTeam),
+      ownerTeam: sanitizeSpreadsheetValue(translateTeam(p.ownerTeam, lang)),
       weight: p.weight,
       description: sanitizeSpreadsheetValue(p.description),
     });
   }
 
-  const kpiSheet = workbook.addWorksheet('Summary KPIs');
-  kpiSheet.columns = [
-    { header: 'Metric', key: 'metric', width: 32 },
-    { header: 'Value', key: 'value', width: 20 },
-  ];
+  const kpiSheet = workbook.addWorksheet(
+    isFr ? 'Indicateurs Clés' : 'Summary KPIs'
+  );
+  kpiSheet.columns = isFr
+    ? [
+        { header: 'Indicateur', key: 'metric', width: 34 },
+        { header: 'Valeur', key: 'value', width: 20 },
+      ]
+    : [
+        { header: 'Metric', key: 'metric', width: 32 },
+        { header: 'Value', key: 'value', width: 20 },
+      ];
   kpiSheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   kpiSheet.getRow(1).fill = {
     type: 'pattern',
     pattern: 'solid',
     fgColor: { argb: 'FF0F3D28' },
   };
-  kpiSheet.addRow({ metric: 'Total Requests', value: requests.length });
   kpiSheet.addRow({
-    metric: 'Open Requests',
+    metric: isFr ? 'Total des demandes' : 'Total Requests',
+    value: requests.length,
+  });
+  kpiSheet.addRow({
+    metric: isFr ? 'Demandes ouvertes' : 'Open Requests',
     value: requests.filter(
       (r) => !['Done', 'Declined', 'Withdrawn'].includes(r.status)
     ).length,
   });
   kpiSheet.addRow({
-    metric: 'Committed Delivery Items',
+    metric: isFr ? 'Livraisons confirmées' : 'Committed Delivery Items',
     value: requests.filter((r) => r.timingType === 'committed').length,
   });
   kpiSheet.addRow({
-    metric: 'Compliance Flagged',
+    metric: isFr ? 'Alertes conformité' : 'Compliance Flagged',
     value: requests.filter((r) => r.complianceCheck).length,
   });
 
@@ -273,9 +365,12 @@ export async function exportPortalWorkbook(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `vitara-request-portal-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  a.download = isFr
+    ? `vitara-portail-demandes-${new Date().toISOString().slice(0, 10)}.xlsx`
+    : `vitara-request-portal-${new Date().toISOString().slice(0, 10)}.xlsx`;
   a.click();
-  URL.revokeObjectURL(url);
+  // Defer revocation for Safari download reliability
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**

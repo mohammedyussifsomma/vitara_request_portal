@@ -33,6 +33,7 @@ import { ModalFrame } from './ModalFrame';
 const SLIDES_FR: Record<
   string,
   {
+    badge: string;
     title: string;
     subtitle: string;
     description: string;
@@ -42,6 +43,7 @@ const SLIDES_FR: Record<
   }
 > = {
   welcome: {
+    badge: 'Vue d’ensemble',
     title: 'Bienvenue sur le Portail des Demandes Vitara',
     subtitle: 'Un seul endroit pour soumettre, suivre et prioriser chaque demande Vitara',
     description:
@@ -59,7 +61,8 @@ const SLIDES_FR: Record<
       super_admin: 'Gérez les rôles, invitations pré-connexion, paramètres IA et outils connectés.',
     },
   },
-  submit_ai: {
+  submit: {
+    badge: 'Soumission & IA',
     title: 'Soumission intelligente et notation IA automatique',
     subtitle: 'Décrivez votre besoin — l’IA structure, évalue et détecte les unités impactées',
     description:
@@ -78,6 +81,7 @@ const SLIDES_FR: Record<
     },
   },
   tracking: {
+    badge: 'Délais honnêtes',
     title: 'Délais honnêtes, historique complet et suivi',
     subtitle: 'Chaque changement de statut ou de délai enregistre le qui, le quand et le pourquoi',
     description:
@@ -95,7 +99,8 @@ const SLIDES_FR: Record<
       super_admin: 'Lancez la vérification hebdomadaire pour détecter les éléments à actualiser.',
     },
   },
-  units: {
+  unit_leads: {
+    badge: 'Validation inter-unités',
     title: 'Validations inter-unités et alertes',
     subtitle: 'Zéro surprise pour la Finance, la Logistique, les Opérations ou le Développement commercial',
     description:
@@ -113,7 +118,8 @@ const SLIDES_FR: Record<
       super_admin: 'Assignez les chefs d’unité dans Admin & Accès pour automatiser le routage.',
     },
   },
-  vision_product: {
+  product_hub: {
+    badge: 'Stratégie & Specs',
     title: 'Vision, Spécifications produit et Feuille de route',
     subtitle: 'Reliez chaque demande aux priorités trimestrielles et aux livrables concrets',
     description:
@@ -123,7 +129,7 @@ const SLIDES_FR: Record<
       'Création de Spécifications produit assistée par l’IA en un clic',
       'Import Excel/CSV de la Feuille de route et matrice de priorisation transparente',
     ],
-    actionLabel: 'Ouvrir Vision et priorités',
+    actionLabel: 'Ouvrir Espace Produit',
     roleTips: {
       employee: 'Consultez la Vision pour comprendre pourquoi certaines demandes obtiennent un score élevé.',
       unit_lead: 'Vérifiez comment les besoins de votre unité soutiennent les priorités trimestrielles.',
@@ -131,7 +137,8 @@ const SLIDES_FR: Record<
       super_admin: 'Contrôlez quelles sections sont visibles pour chaque membre dans Admin & Accès.',
     },
   },
-  tools_ai: {
+  ai_tools: {
+    badge: 'Automatisations',
     title: 'Assistant IA, Formulaires, Excel et Outils connectés',
     subtitle: 'Automatisez la collecte, les rapports Excel et les alertes d’équipe',
     description:
@@ -168,27 +175,44 @@ interface OnboardingModalProps {
 function TutorialVisualPreview({
   kind,
   isLive,
+  lang,
 }: {
   kind: OnboardingVisualKind;
   isLive: boolean;
+  lang: 'en' | 'fr';
 }) {
+  const isFr = lang === 'fr';
   switch (kind) {
     case 'welcome':
       return (
         <div className="space-y-3 rounded-2xl border border-white/15 bg-black/25 p-4 text-xs backdrop-blur-sm">
           <div className="flex items-center justify-between gap-2">
             <span className="rounded-full bg-[#52e58f]/20 px-2.5 py-0.5 font-semibold text-[#52e58f]">
-              {isLive ? 'Live Workspace' : 'Preview Mode'}
+              {isLive
+                ? isFr
+                  ? 'Espace en direct'
+                  : 'Live Workspace'
+                : isFr
+                  ? 'Mode Aperçu'
+                  : 'Preview Mode'}
             </span>
             <div className="flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-white/80">
               <span className="h-2 w-2 rounded-full bg-[#52e58f]" />
-              Light · Forest · Moss
+              {isFr ? 'Clair · Forêt · Mousse' : 'Light · Forest · Moss'}
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2">
             {[
-              { id: 'L1', title: 'Inventory QR', tint: 'bg-[#52e58f]/15' },
-              { id: 'REQ-015', title: 'PRE Commission', tint: 'bg-emerald-300/15' },
+              {
+                id: 'L1',
+                title: isFr ? 'Inventaire QR' : 'Inventory QR',
+                tint: 'bg-[#52e58f]/15',
+              },
+              {
+                id: 'REQ-015',
+                title: isFr ? 'Commissions PRE' : 'PRE Commission',
+                tint: 'bg-emerald-300/15',
+              },
             ].map((card) => (
               <div
                 key={card.id}
@@ -202,7 +226,9 @@ function TutorialVisualPreview({
             ))}
           </div>
           <p className="text-[11px] text-white/75">
-            Synced across Requests, Vision, Product Hub, and AI &amp; Tools.
+            {isFr
+              ? 'Synchronisé entre Demandes, Vision, Espace Produit et IA & Outils.'
+              : 'Synced across Requests, Vision, Product Hub, and AI & Tools.'}
           </p>
         </div>
       );
@@ -212,18 +238,24 @@ function TutorialVisualPreview({
         <div className="space-y-2.5 rounded-2xl border border-white/15 bg-black/25 p-4 text-xs backdrop-blur-sm">
           <div className="flex items-center gap-2 text-[#52e58f]">
             <Sparkles className="h-4 w-4 shrink-0" />
-            <span className="font-semibold">AI Auto-Draft</span>
+            <span className="font-semibold">
+              {isFr ? 'Rédaction assistée IA' : 'AI Auto-Draft'}
+            </span>
           </div>
           <div className="rounded-xl border border-white/10 bg-white/5 p-2.5 text-[11px] text-white/85">
-            &ldquo;Warehouse needs offline QR scan sync when mobile drops during peak buying...&rdquo;
+            {isFr
+              ? '« L’entrepôt a besoin d’une synchronisation hors ligne des scans QR lors des achats... »'
+              : '“Warehouse needs offline QR scan sync when mobile drops during peak buying...”'}
           </div>
           <div className="flex items-center justify-between gap-2 rounded-xl border border-[#52e58f]/35 bg-[#52e58f]/15 px-3 py-2">
             <div>
               <p className="text-[10px] uppercase tracking-wide text-[#a4e8c0]">
-                Auto-Alignment Score
+                {isFr ? 'Score d’alignement IA' : 'Auto-Alignment Score'}
               </p>
               <p className="font-semibold text-white">
-                Strong · Logistics + Ops
+                {isFr
+                  ? 'Fort · Logistique + Opérations'
+                  : 'Strong · Logistics + Ops'}
               </p>
             </div>
             <span className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#52e58f] font-mono-tabular text-xs font-bold text-[#52e58f]">
@@ -232,7 +264,11 @@ function TutorialVisualPreview({
           </div>
           <div className="flex items-center gap-1.5 text-[11px] text-emerald-200">
             <ShieldCheck className="h-3.5 w-3.5 text-[#52e58f]" />
-            <span>Compliance clear · 2 impacted units auto-detected</span>
+            <span>
+              {isFr
+                ? 'Conformité conforme · 2 unités détectées'
+                : 'Compliance clear · 2 impacted units auto-detected'}
+            </span>
           </div>
         </div>
       );
@@ -243,30 +279,36 @@ function TutorialVisualPreview({
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 font-semibold text-white">
               <CalendarClock className="h-4 w-4 text-[#52e58f]" />
-              Honest Delivery Signals
+              {isFr ? 'Signaux de délai honnêtes' : 'Honest Delivery Signals'}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-[#52e58f]">
               <Bookmark className="h-3 w-3 fill-current" />
-              Watching
+              {isFr ? 'Suivie' : 'Watching'}
             </span>
           </div>
           <div className="space-y-1.5 text-[11px]">
             <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5">
-              <span className="text-white/90">Estimate: Sprint S1 Jan</span>
+              <span className="text-white/90">
+                {isFr ? 'Estimation : Cycle S1 Jan' : 'Estimate: Sprint S1 Jan'}
+              </span>
               <span className="rounded-full bg-sky-400/20 px-2 py-0.5 text-[10px] font-medium text-sky-200">
-                Provisional
+                {isFr ? 'Provisoire' : 'Provisional'}
               </span>
             </div>
             <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5">
-              <span className="text-white/90">Committed: 28 Jan 2027</span>
+              <span className="text-white/90">
+                {isFr ? 'Confirmée : 28 janv. 2027' : 'Committed: 28 Jan 2027'}
+              </span>
               <span className="rounded-full bg-[#52e58f]/20 px-2 py-0.5 text-[10px] font-medium text-[#52e58f]">
-                Locked
+                {isFr ? 'Confirmée' : 'Locked'}
               </span>
             </div>
             <div className="flex items-center justify-between rounded-xl border border-amber-400/35 bg-amber-400/15 px-2.5 py-1.5">
-              <span className="text-amber-100">Estimate passed 13 Nov</span>
+              <span className="text-amber-100">
+                {isFr ? 'Estimation dépassée (13 nov.)' : 'Estimate passed 13 Nov'}
+              </span>
               <span className="rounded-full bg-amber-300/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                Update needed
+                {isFr ? 'Mise à jour requise' : 'Update needed'}
               </span>
             </div>
           </div>
@@ -279,24 +321,25 @@ function TutorialVisualPreview({
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 font-semibold text-white">
               <BellRing className="h-4 w-4 text-[#52e58f]" />
-              Cross-Unit Impact Ping
+              {isFr ? 'Alerte d’impact d’unité' : 'Cross-Unit Impact Ping'}
             </span>
             <span className="rounded-full bg-amber-300/20 px-2 py-0.5 text-[10px] text-amber-200">
-              Pending Finance
+              {isFr ? 'En attente Finance' : 'Pending Finance'}
             </span>
           </div>
           <div className="rounded-xl border border-white/10 bg-white/5 p-2.5 text-[11px] text-white/90">
-            PRE Export for Commission &amp; Reconciliation impacts Finance Ops
-            sign-off flow.
+            {isFr
+              ? 'L’export PRE pour les commissions impacte le circuit de validation Finance.'
+              : 'PRE Export for Commission & Reconciliation impacts Finance Ops sign-off flow.'}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div className="flex items-center justify-center gap-1.5 rounded-xl border border-[#52e58f]/40 bg-[#52e58f]/20 py-2 font-semibold text-[#52e58f]">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Confirm Impact
+              {isFr ? 'Confirmer' : 'Confirm Impact'}
             </div>
             <div className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-300/35 bg-rose-400/15 py-2 font-semibold text-rose-200">
               <Flag className="h-3.5 w-3.5" />
-              Flag Concern
+              {isFr ? 'Signaler' : 'Flag Concern'}
             </div>
           </div>
         </div>
@@ -307,25 +350,39 @@ function TutorialVisualPreview({
         <div className="space-y-2.5 rounded-2xl border border-white/15 bg-black/25 p-4 text-xs backdrop-blur-sm">
           <div className="flex items-center gap-2 font-semibold text-white">
             <Compass className="h-4 w-4 text-[#52e58f]" />
-            <span>Vision &rarr; Product Specs &rarr; Sprint Rank</span>
+            <span>
+              {isFr
+                ? 'Vision → Spécifications → Classement'
+                : 'Vision → Product Specs → Sprint Rank'}
+            </span>
           </div>
           <div className="space-y-1.5 text-[11px]">
             <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-2.5 py-2">
               <span className="inline-flex items-center gap-1.5 text-white/90">
                 <Layers className="h-3.5 w-3.5 text-[#52e58f]" />
-                Draft Product Spec with AI
+                {isFr
+                  ? 'Rédiger une Spécification avec l’IA'
+                  : 'Draft Product Spec with AI'}
               </span>
-              <span className="font-mono-tabular text-[#52e58f]">1 click</span>
+              <span className="font-mono-tabular text-[#52e58f]">
+                {isFr ? '1 clic' : '1 click'}
+              </span>
             </div>
             <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-2.5 py-2">
-              <span className="text-white/90">Decision Matrix Capacity</span>
+              <span className="text-white/90">
+                {isFr ? 'Capacité du cycle' : 'Decision Matrix Capacity'}
+              </span>
               <span className="font-mono-tabular text-white/80">
-                40 pts / sprint
+                {isFr ? '40 pts / cycle' : '40 pts / sprint'}
               </span>
             </div>
             <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-2.5 py-2">
-              <span className="text-white/90">Roadmap Import</span>
-              <span className="text-[#a4e8c0]">Notes · Excel · Google Doc</span>
+              <span className="text-white/90">
+                {isFr ? 'Import feuille de route' : 'Roadmap Import'}
+              </span>
+              <span className="text-[#a4e8c0]">
+                {isFr ? 'Notes · Excel · Google Doc' : 'Notes · Excel · Google Doc'}
+              </span>
             </div>
           </div>
         </div>
@@ -337,10 +394,10 @@ function TutorialVisualPreview({
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 font-semibold text-white">
               <Bot className="h-4 w-4 text-[#52e58f]" />
-              Connected Stack
+              {isFr ? 'Outils connectés' : 'Connected Stack'}
             </span>
             <span className="font-mono-tabular text-[10px] text-[#52e58f]">
-              Vitara AI · Fast
+              {isFr ? 'IA Vitara · Rapide' : 'Vitara AI · Fast'}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-1.5 text-[11px]">
@@ -356,11 +413,13 @@ function TutorialVisualPreview({
               Google Docs &amp; Sheets
             </div>
             <div className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-white/90">
-              Slack · Teams · Forms
+              {isFr ? 'Slack · Teams · Forms' : 'Slack · Teams · Forms'}
             </div>
           </div>
           <p className="text-[11px] text-[#a4e8c0]">
-            Sends automatic Monday 9:00 AM reminders to connected tools.
+            {isFr
+              ? 'Envoie automatiquement les rappels du lundi à 9h00 aux outils connectés.'
+              : 'Sends automatic Monday 9:00 AM reminders to connected tools.'}
           </p>
         </div>
       );
@@ -414,6 +473,7 @@ export function OnboardingModal({
 
   const slide = TUTORIAL_SLIDES[slideIndex] ?? TUTORIAL_SLIDES[0];
   const frSlide = lang === 'fr' ? SLIDES_FR[slide.id] : undefined;
+  const slideBadge = frSlide?.badge ?? slide.badge;
   const slideTitle = frSlide?.title ?? slide.title;
   const slideSubtitle = frSlide?.subtitle ?? slide.subtitle;
   const slideDescription = frSlide?.description ?? slide.description;
@@ -503,12 +563,16 @@ export function OnboardingModal({
                   color: 'var(--cta-btn-bg)',
                 }}
               >
-                {slide.badge}
+                {slideBadge}
               </span>
             </div>
 
             <div className="relative z-10 my-5">
-              <TutorialVisualPreview kind={slide.visualKind} isLive={isLive} />
+              <TutorialVisualPreview
+                kind={slide.visualKind}
+                isLive={isLive}
+                lang={lang}
+              />
             </div>
 
             <div className="relative z-10 space-y-2">

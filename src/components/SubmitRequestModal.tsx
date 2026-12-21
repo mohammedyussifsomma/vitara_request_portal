@@ -12,7 +12,7 @@ import {
   type TeamName,
   type VisionConfig,
 } from '@/domain/types';
-import { createRequestSchema } from '@/domain/validation';
+import { createRequestSchema, formatValidationError } from '@/domain/validation';
 import {
   translatePriority,
   translateTeam,
@@ -140,7 +140,7 @@ export function SubmitRequestModal({
       source: prefill?.source || 'VitaraRequestPortal',
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Please check your input.');
+      setError(formatValidationError(parsed.error.issues[0]?.message, lang));
       return;
     }
 
@@ -191,7 +191,9 @@ export function SubmitRequestModal({
           <label className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
             <span className="inline-flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5" />
-              Auto-draft from a rough idea or chat message (AI)
+              {lang === 'fr'
+                ? 'Rédiger automatiquement depuis une idée ou un message (IA)'
+                : 'Auto-draft from a rough idea or chat message (AI)'}
             </span>
             {aiDraftEngine && (
               <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
@@ -199,12 +201,16 @@ export function SubmitRequestModal({
               </span>
             )}
           </label>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               value={roughIdea}
               onChange={(e) => setRoughIdea(e.target.value)}
-              placeholder="Paste a message or idea, e.g., Finance & Logistics need automated bag weight mismatch alerts..."
+              placeholder={
+                lang === 'fr'
+                  ? 'Collez un message ou une idée, ex. Finance & Logistique ont besoin d’alertes d’écart de poids...'
+                  : 'Paste a message or idea, e.g., Finance & Logistics need automated bag weight mismatch alerts...'
+              }
               className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             />
             <button
@@ -253,7 +259,11 @@ export function SubmitRequestModal({
             required
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g., Improve inventory reconciliation across TreeSyt and Finance"
+            placeholder={
+              lang === 'fr'
+                ? 'ex. Améliorer le rapprochement d’inventaire entre TreeSyt et Finance'
+                : 'e.g., Improve inventory reconciliation across TreeSyt and Finance'
+            }
             className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           />
         </div>
