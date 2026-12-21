@@ -399,6 +399,31 @@ function normalizeWebhookTeam(raw: unknown): unknown {
   return matched ?? trimmed;
 }
 
+function normalizeOptionalWebhookTeam(raw: unknown): unknown {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'operations') return 'Ops';
+  if (lower === 'business development') return 'BD';
+  return TEAMS.find((t) => t.toLowerCase() === lower);
+}
+
+function normalizeImpactedUnitsArray(raw: unknown): unknown {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const normalized = normalizeOptionalWebhookTeam(item);
+    if (typeof normalized === 'string' && !seen.has(normalized)) {
+      seen.add(normalized);
+      out.push(normalized);
+      if (out.length >= 6) break;
+    }
+  }
+  return out;
+}
+
 function normalizeWebhookPriority(raw: unknown): unknown {
   if (raw === undefined || raw === null) return 'Not yet assigned';
   if (typeof raw === 'string' && raw.trim() === '') return 'Not yet assigned';
@@ -642,21 +667,47 @@ export const googleChatInboundSchema = z
 export const googleFormWebhookSchema = z
   .object({
     formResponseId: z.string().trim().min(2).max(120).optional(),
-    title: z.string().trim().min(5).max(160),
-    problem: z.string().trim().min(10).max(3000),
-    team: z.preprocess(normalizeWebhookTeam, z.enum(TEAMS)),
-    requesterName: z.string().trim().min(2).max(80),
+    title: z.string().trim().min(3).max(160).optional(),
+    problem: z.string().trim().min(3).max(4000).optional(),
+    expectedOutcome: z.string().trim().max(2000).optional(),
+    referenceModel: z.string().trim().max(1500).optional(),
+    consequences: z.string().trim().max(1500).optional(),
+    team: z.preprocess(normalizeOptionalWebhookTeam, z.enum(TEAMS).optional()),
+    requesterName: z.string().trim().min(1).max(80).optional(),
+    requesterEmail: z.preprocess(
+      (v) =>
+        typeof v === 'string' && v.trim() === ''
+          ? undefined
+          : typeof v === 'string'
+            ? v.trim()
+            : v,
+      z.string().email().max(200).optional()
+    ),
     priority: z.preprocess(
       normalizeWebhookPriority,
       z.enum(REQUESTER_PRIORITIES).default('Not yet assigned')
     ),
-    impactedUnits: z
-      .array(z.preprocess(normalizeWebhookTeam, z.enum(TEAMS)))
-      .max(6)
-      .optional()
-      .default([]),
+    impactedUnits: z.preprocess(
+      normalizeImpactedUnitsArray,
+      z.array(z.enum(TEAMS)).max(6).default([])
+    ),
   })
-  .strict();
+  .strict()
+  .superRefine((d, ctx) => {
+    const hasTitle = Boolean(d.title && d.title.length >= 3);
+    const hasProblem = Boolean(d.problem && d.problem.length >= 3);
+    const hasOutcome = Boolean(
+      d.expectedOutcome && d.expectedOutcome.length >= 3
+    );
+    if (!hasTitle && !hasProblem && !hasOutcome) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['title'],
+        message:
+          'Provide at least one of title, problem, or expectedOutcome (3+ characters).',
+      });
+    }
+  });
 
 export const analyzeReportedIssuesSchema = z
   .object({

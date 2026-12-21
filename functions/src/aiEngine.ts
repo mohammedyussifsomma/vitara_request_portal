@@ -98,6 +98,34 @@ const UNIT_KEYWORDS: Array<{ unit: TeamName; pattern: RegExp }> = [
   },
 ];
 
+const TEAM_INFERENCE_ORDER: TeamName[] = [
+  'Logistics',
+  'Finance',
+  'Ops',
+  'BD',
+  'Conservation',
+  'Engineering',
+];
+
+export function inferTeamFromText(text: string): TeamName {
+  const counts = new Map<TeamName, number>();
+  for (const { unit, pattern } of UNIT_KEYWORDS) {
+    if (pattern.test(text)) {
+      counts.set(unit, (counts.get(unit) ?? 0) + 1);
+    }
+  }
+  let bestTeam: TeamName = 'Ops';
+  let bestScore = 0;
+  for (const team of TEAM_INFERENCE_ORDER) {
+    const score = counts.get(team) ?? 0;
+    if (score > bestScore) {
+      bestScore = score;
+      bestTeam = team;
+    }
+  }
+  return bestTeam;
+}
+
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { computeDeterministicAlignment } from '@/domain/aiScoring';
+import { DEFAULT_VITARA_GOOGLE_FORM_URL } from '@/domain/googleForm';
 import { parseRoadmapText } from '@/domain/roadmapParser';
 import {
   SEED_AI_SETTINGS,
@@ -187,8 +188,7 @@ export function usePortalState() {
   const [sandboxUsers, setSandboxUsers] = useState<UserProfile[]>(SEED_USERS);
   const [sandboxIntakeSettings, setSandboxIntakeSettings] =
     useState<IntakeSettings>({
-      googleFormUrl:
-        'https://docs.google.com/forms/d/e/vitara-intake-demo/viewform',
+      googleFormUrl: DEFAULT_VITARA_GOOGLE_FORM_URL,
       hasSecret: true,
       updatedAt: '2026-12-20T09:00:00Z',
     });
@@ -493,10 +493,11 @@ export function usePortalState() {
   const intakeLogs = isLive ? liveIntakeLogs : sandboxIntakeLogs;
   const users = isLive ? liveUsers : sandboxUsers;
   const intakeSettings = isLive
-    ? liveIntakeSettings ?? {
-        googleFormUrl: '',
-        hasSecret: false,
-        updatedAt: null,
+    ? {
+        googleFormUrl:
+          liveIntakeSettings?.googleFormUrl || DEFAULT_VITARA_GOOGLE_FORM_URL,
+        hasSecret: liveIntakeSettings?.hasSecret ?? false,
+        updatedAt: liveIntakeSettings?.updatedAt ?? null,
       }
     : sandboxIntakeSettings;
   const aiSettings = isLive
