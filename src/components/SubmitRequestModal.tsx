@@ -13,7 +13,11 @@ import {
   type VisionConfig,
 } from '@/domain/types';
 import { createRequestSchema } from '@/domain/validation';
-import { translateTeam, translateTier } from '@/domain/i18n';
+import {
+  translatePriority,
+  translateTeam,
+  translateTier,
+} from '@/domain/i18n';
 import { extractErrorMessage } from '@/lib/api';
 import { draftRequestWithFirebaseAi } from '@/lib/firebaseAi';
 import { useLanguage } from './LanguageProvider';
@@ -23,6 +27,7 @@ interface SubmitRequestModalProps {
   open: boolean;
   onClose: () => void;
   vision: VisionConfig;
+  hasLiveVision?: boolean;
   roadmap: RoadmapItem[];
   framework: DecisionFramework;
   aiSettings: AiSettings;
@@ -51,6 +56,7 @@ export function SubmitRequestModal({
   open,
   onClose,
   vision,
+  hasLiveVision = true,
   roadmap,
   framework,
   aiSettings,
@@ -78,7 +84,9 @@ export function SubmitRequestModal({
       setTeam(prefill.team);
       setPriority(prefill.priority || 'Requester scored P1');
       setImpactedUnits([prefill.team]);
-      setAiDraftEngine('From Field Issue');
+      setAiDraftEngine(
+        prefill.source ? `From ${prefill.source}` : 'Prefilled Draft'
+      );
       return;
     }
     if (!open) {
@@ -253,7 +261,7 @@ export function SubmitRequestModal({
         <div className="grid gap-3 sm:grid-cols-3">
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              Requesting team *
+              {lang === 'fr' ? 'Équipe demandeuse *' : 'Requesting team *'}
             </label>
             <select
               value={team}
@@ -262,7 +270,7 @@ export function SubmitRequestModal({
             >
               {TEAMS.map((t) => (
                 <option key={t} value={t}>
-                  {t}
+                  {translateTeam(t, lang)}
                 </option>
               ))}
             </select>
@@ -270,7 +278,7 @@ export function SubmitRequestModal({
 
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              Requester priority
+              {lang === 'fr' ? 'Priorité demandeur' : 'Requester priority'}
             </label>
             <select
               value={priority}
@@ -279,7 +287,7 @@ export function SubmitRequestModal({
             >
               {REQUESTER_PRIORITIES.map((p) => (
                 <option key={p} value={p}>
-                  {p}
+                  {translatePriority(p, lang)}
                 </option>
               ))}
             </select>
@@ -287,7 +295,7 @@ export function SubmitRequestModal({
 
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              Visibility
+              {lang === 'fr' ? 'Visibilité' : 'Visibility'}
             </label>
             <select
               value={visibility}
@@ -296,9 +304,13 @@ export function SubmitRequestModal({
               }
               className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             >
-              <option value="team">Team-wide (Default)</option>
+              <option value="team">
+                {lang === 'fr' ? 'Toute l’équipe (Par défaut)' : 'Team-wide (Default)'}
+              </option>
               <option value="restricted">
-                Restricted (Owner + Product + Unit Leads)
+                {lang === 'fr'
+                  ? 'Restreinte (Demandeur + Produit + Chefs d’unité)'
+                  : 'Restricted (Owner + Product + Unit Leads)'}
               </option>
             </select>
           </div>
@@ -306,14 +318,20 @@ export function SubmitRequestModal({
 
         <div>
           <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            Problem or operational need *
+            {lang === 'fr'
+              ? 'Problème ou besoin opérationnel *'
+              : 'Problem or operational need *'}
           </label>
           <textarea
             required
             rows={4}
             value={problem}
             onChange={(e) => setProblem(e.target.value)}
-            placeholder="Explain what is broken or missing today, which workflow is affected, and the business impact..."
+            placeholder={
+              lang === 'fr'
+                ? 'Expliquez ce qui pose problème ou manque aujourd’hui, le processus touché et l’impact...'
+                : 'Explain what is broken or missing today, which workflow is affected, and the business impact...'
+            }
             className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           />
         </div>
@@ -321,7 +339,9 @@ export function SubmitRequestModal({
         <div>
           <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
             <span>
-              Other impacted units to notify (AI also auto-detects)
+              {lang === 'fr'
+                ? 'Autres unités concernées à notifier (détection IA incluse)'
+                : 'Other impacted units to notify (AI also auto-detects)'}
             </span>
             <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
               {impactedUnits.length}/{MAX_UNITS} max
@@ -343,7 +363,7 @@ export function SubmitRequestModal({
                       : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  {u}
+                  {translateTeam(u, lang)}
                 </button>
               );
             })}
@@ -351,26 +371,49 @@ export function SubmitRequestModal({
         </div>
 
         {livePreview && (
-          <div className="rounded-2xl p-4 text-xs badge-accent">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold">
+          isLive && !hasLiveVision ? (
+            <div className="rounded-2xl p-4 text-xs badge-accent">
+              <div className="flex items-center gap-1.5 font-semibold">
                 <Sparkles className="h-3.5 w-3.5" />
-                Live AI Alignment Preview
-              </span>
-              <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                {livePreview.alignmentScore}/100 ·{' '}
-                {translateTier(livePreview.alignmentTier, lang)}
-              </span>
-            </div>
-            <p className="mt-1.5 text-[var(--text-secondary)]">
-              {livePreview.rationale}
-            </p>
-            {livePreview.impactedUnits.length > 0 && (
-              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                Auto-detected unit checks: {livePreview.impactedUnits.join(', ')}
+                {lang === 'fr'
+                  ? 'Évaluation IA à la soumission'
+                  : 'Automatic AI Alignment on Submit'}
+              </div>
+              <p className="mt-1 text-[var(--text-secondary)]">
+                {lang === 'fr'
+                  ? 'Votre demande sera évaluée automatiquement côté serveur par rapport à la Vision d’entreprise et la Feuille de route en direct dès sa soumission.'
+                  : 'Your request will be scored automatically against Vitara’s live Company Vision and Roadmap as soon as you submit.'}
               </p>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl p-4 text-xs badge-accent">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {lang === 'fr'
+                    ? 'Aperçu en direct de l’alignement IA'
+                    : 'Live AI Alignment Preview'}
+                </span>
+                <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                  {livePreview.alignmentScore}/100 ·{' '}
+                  {translateTier(livePreview.alignmentTier, lang)}
+                </span>
+              </div>
+              <p className="mt-1.5 text-[var(--text-secondary)]">
+                {livePreview.rationale}
+              </p>
+              {livePreview.impactedUnits.length > 0 && (
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  {lang === 'fr'
+                    ? 'Unités détectées automatiquement :'
+                    : 'Auto-detected unit checks:'}{' '}
+                  {livePreview.impactedUnits
+                    .map((u) => translateTeam(u, lang))
+                    .join(', ')}
+                </p>
+              )}
+            </div>
+          )
         )}
 
         {error && (

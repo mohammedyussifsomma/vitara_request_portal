@@ -50,7 +50,7 @@ export const SEED_VISION_DOC = {
       id: 'vp-3',
       title: 'Donor & Compliance-Grade Field Traceability',
       description:
-        'Deliver auditable farmer card tracking and conservation reporting while protecting PII under Vitara data-handling rules.',
+        'Deliver auditable farmer card tracking and conservation reporting while protecting personal details under Vitara data-handling rules.',
       ownerTeam: 'BD' as TeamName,
       weight: 20,
       keywords: [
@@ -92,7 +92,7 @@ One single source of truth in TreeSyt from farm-gate purchase request to warehou
 ## Ranked Priority Pillars
 1. **Inventory Integrity (35%)** — Bag-level QR traceability, Inventory Officer PRE ownership, and live warehouse stock balances.
 2. **Finance Reconciliation (30%)** — Complete PRE exports, sequential Logistics → Finance → Head of Finance Ops approvals, and farmer payout SMS confirmation.
-3. **Donor & Compliance Traceability (20%)** — FAA NFC farmer card tracking ahead of 31 Jan deadline, Green Tracker metrics, zero unmasked PII exports.
+3. **Donor & Compliance Traceability (20%)** — FAA NFC farmer card tracking ahead of 31 Jan deadline, Green Tracker metrics, zero unmasked personal-detail exports.
 4. **Offline Field Reliability (15%)** — Durable offline photo sync queues and purchase-request handover gates.`,
   externalDocUrl: null,
   updatedAt: '2026-12-10T09:00:00Z',
@@ -134,7 +134,7 @@ export const SEED_FRAMEWORK_DOC = {
       id: 'crit-compliance',
       name: 'Compliance & Data-Handling Safety',
       weight: 15,
-      description: 'Adherence to Vitara PII, stock audit, and approval controls.',
+      description: 'Adherence to Vitara personal-details, stock audit, and approval controls.',
       scaleGuide: '90 Clean · 50 Needs compliance gate · <20 Violates policy',
     },
     {
@@ -982,19 +982,165 @@ export function buildSeedRequestsWithScores() {
       linkedPrdIds: ['prd-001'],
       linkedRoadmapId: 'rm-l02',
     },
+    {
+      id: 'seed-req-106',
+      displayId: 'REQ-106',
+      title: 'Restricted dual-approval threshold for inter-warehouse stock write-offs',
+      problem:
+        'Finance leadership requested a confidential approval threshold and audit alert whenever inter-warehouse write-offs exceed seasonal variance limits.',
+      team: 'Finance',
+      requesterUid: 'seed-senyo',
+      requesterName: 'Senyo Dordzi',
+      source: 'VitaraRequestPortal',
+      status: 'Under review',
+      priority: 'Requester scored P1',
+      roadmapLink: 'L1 · Complete inventory management system in TreeSyt',
+      timingType: 'provisional',
+      timingLabel: 'Proposed: Mid-January 2027',
+      timingEndDate: '2027-01-22',
+      nextReview: null,
+      complianceCheck: true,
+      complianceNote:
+        'Restricted financial control change — requires Finance & Ops Unit Lead confirmation before build.',
+      visibility: 'restricted',
+      latestUpdate:
+        'Restricted to Finance, Ops Unit Leads, and Product Admins while control thresholds are finalized.',
+      latestUpdateAt: '2026-12-19T15:00:00Z',
+      latestUpdateBy: 'Product Team',
+      createdAt: '2026-12-17T10:20:00Z',
+      updatedAt: '2026-12-19T15:00:00Z',
+      impactedUnitNames: ['Finance', 'Ops', 'Logistics'],
+      linkedPrdIds: ['prd-001', 'prd-003'],
+      linkedRoadmapId: 'rm-l1',
+    },
+    {
+      id: 'seed-req-107',
+      displayId: 'REQ-107',
+      title: 'Offline French receipts & XOF currency summaries for West Africa hubs',
+      problem:
+        'Field hubs in Côte d’Ivoire, Burkina Faso, Benin, and Togo need offline mobile purchase receipts formatted in French with XOF totals.\n\nExpected outcome: Instant bilingual receipt preview and print/SMS summary without connectivity.',
+      team: 'Ops',
+      requesterUid: 'google-form-intake',
+      requesterName: 'Kouadio Yao',
+      source: 'Google Form',
+      status: 'Submitted',
+      priority: 'Requester scored P2',
+      roadmapLink: null,
+      timingType: 'not_estimated',
+      timingLabel: null,
+      timingEndDate: null,
+      nextReview: 'Next weekly triage',
+      complianceCheck: false,
+      complianceNote: null,
+      visibility: 'team',
+      latestUpdate:
+        'Submitted via TREESYT Feature Request Google Form and queued for triage.',
+      latestUpdateAt: '2026-12-21T08:40:00Z',
+      latestUpdateBy: 'Kouadio Yao',
+      createdAt: '2026-12-21T08:40:00Z',
+      updatedAt: '2026-12-21T08:40:00Z',
+      impactedUnitNames: ['Ops', 'Finance'],
+      linkedPrdIds: [],
+      linkedRoadmapId: null,
+    },
   ];
+
+  const customImpacts: Record<
+    string,
+    Array<{
+      unit: TeamName;
+      status: 'pending' | 'confirmed' | 'flagged';
+      leadName: string | null;
+      leadUid: string | null;
+      note: string | null;
+      updatedAt: string | null;
+    }>
+  > = {
+    'seed-l1': [
+      {
+        unit: 'Logistics',
+        status: 'confirmed',
+        leadName: 'Michael Kyei',
+        leadUid: 'seed-michael',
+        note: 'Warehouse SOP aligned for bag QR inbound.',
+        updatedAt: '2026-10-03T09:00:00Z',
+      },
+      {
+        unit: 'Finance',
+        status: 'flagged',
+        leadName: 'Senyo Dordzi',
+        leadUid: 'seed-senyo',
+        note: 'Need dual sign-off rules defined for inter-warehouse stock adjustments.',
+        updatedAt: '2026-10-04T11:20:00Z',
+      },
+      {
+        unit: 'Ops',
+        status: 'pending',
+        leadName: null,
+        leadUid: null,
+        note: null,
+        updatedAt: null,
+      },
+    ],
+    'seed-o5': [
+      {
+        unit: 'Ops',
+        status: 'confirmed',
+        leadName: 'Rashida',
+        leadUid: 'seed-rashida',
+        note: 'Field supervisor override flow agreed.',
+        updatedAt: '2026-10-03T14:00:00Z',
+      },
+      {
+        unit: 'Logistics',
+        status: 'pending',
+        leadName: null,
+        leadUid: null,
+        note: null,
+        updatedAt: null,
+      },
+    ],
+    'seed-req-106': [
+      {
+        unit: 'Finance',
+        status: 'confirmed',
+        leadName: 'Senyo Dordzi',
+        leadUid: 'seed-senyo',
+        note: 'Thresholds approved by Finance Ops.',
+        updatedAt: '2026-12-19T16:10:00Z',
+      },
+      {
+        unit: 'Ops',
+        status: 'pending',
+        leadName: null,
+        leadUid: null,
+        note: null,
+        updatedAt: null,
+      },
+      {
+        unit: 'Logistics',
+        status: 'pending',
+        leadName: null,
+        leadUid: null,
+        note: null,
+        updatedAt: null,
+      },
+    ],
+  };
 
   return base.map((item) => ({
     ...item,
     watchers: [] as string[],
-    impactedUnits: item.impactedUnitNames.map((unit) => ({
-      unit,
-      status: 'pending' as const,
-      leadName: null,
-      leadUid: null,
-      note: null,
-      updatedAt: null,
-    })),
+    impactedUnits:
+      customImpacts[item.id] ??
+      item.impactedUnitNames.map((unit) => ({
+        unit,
+        status: 'pending' as const,
+        leadName: null,
+        leadUid: null,
+        note: null,
+        updatedAt: null,
+      })),
     aiAssessment: computeDeterministicAlignment(
       {
         title: item.title,
@@ -1009,3 +1155,129 @@ export function buildSeedRequestsWithScores() {
     ),
   }));
 }
+
+export const SEED_AI_SETTINGS_DOC = {
+  model: 'gemini-2.5-flash',
+  backend: 'firebase_google_ai',
+  autoScoreOnSubmit: true,
+  autoDetectImpactedUnits: true,
+  autoFlagCompliance: true,
+  autoWeeklyDigest: true,
+  updatedAt: '2026-12-21T09:30:00Z',
+  updatedBy: 'Mohammed Yussif',
+};
+
+export const SEED_CONNECTORS_PUBLIC_DOC = {
+  items: [
+    {
+      id: 'conn-gchat-product',
+      name: 'Vitara Product & Ops Space',
+      provider: 'google_chat',
+      enabled: true,
+      maskedUrl: 'https://chat.googleapis.com/v1/spaces/AAQ.../messages?***',
+      events: [
+        'request.created',
+        'request.updated',
+        'request.declined',
+        'unit.impact_requested',
+        'digest.stale_requests',
+      ],
+      teamFilter: 'ALL',
+      hasSigningSecret: false,
+      lastStatus: 'ok',
+      lastDispatchedAt: '2026-12-21T09:15:00Z',
+      updatedAt: '2026-12-21T09:15:00Z',
+    },
+    {
+      id: 'conn-gsheets-mirror',
+      name: 'Master Request Register Sheet',
+      provider: 'google_sheets',
+      enabled: true,
+      maskedUrl: 'https://script.google.com/macros/s/AKfycb***.../exec',
+      events: [
+        'request.created',
+        'request.updated',
+        'request.declined',
+        'request.withdrawn',
+      ],
+      teamFilter: 'ALL',
+      hasSigningSecret: true,
+      lastStatus: 'ok',
+      lastDispatchedAt: '2026-12-20T14:10:00Z',
+      updatedAt: '2026-12-20T14:10:00Z',
+    },
+  ],
+  updatedAt: '2026-12-21T09:30:00Z',
+};
+
+export const SEED_INTAKE_LOGS_LIST = [
+  {
+    id: 'seed-intake-1',
+    source: 'Google Form',
+    displayId: 'REQ-107',
+    title: 'Offline French receipts & XOF currency summaries for West Africa hubs',
+    team: 'Ops',
+    requesterName: 'Kouadio Yao',
+    aiScore: 78,
+    status: 'accepted',
+    createdAt: '2026-12-21T08:40:00Z',
+  },
+  {
+    id: 'seed-intake-2',
+    source: 'Portal',
+    displayId: 'REQ-011',
+    title: 'Mobile offline photo sync retry queue',
+    team: 'Ops',
+    requesterName: 'Ama Boateng',
+    aiScore: 72,
+    status: 'accepted',
+    createdAt: '2026-12-20T14:10:00Z',
+  },
+  {
+    id: 'seed-intake-3',
+    source: 'Google Form',
+    displayId: 'REQ-104',
+    title: 'Improve inventory reconciliation across TreeSyt and Finance sheets',
+    team: 'Ops',
+    requesterName: 'Ama Boateng',
+    aiScore: 81,
+    status: 'accepted',
+    createdAt: '2026-11-18T09:15:00Z',
+  },
+];
+
+export const SEED_AUTOMATION_LOGS_LIST = [
+  {
+    id: 'seed-alog-1',
+    connectorId: 'conn-gchat-product',
+    connectorName: 'Vitara Product & Ops Space',
+    provider: 'google_chat',
+    event: 'request.created',
+    status: 'sent',
+    detail: 'Delivered Google Chat notification for REQ-107.',
+    requestDisplayId: 'REQ-107',
+    createdAt: '2026-12-21T08:40:08Z',
+  },
+  {
+    id: 'seed-alog-2',
+    connectorId: 'conn-gsheets-mirror',
+    connectorName: 'Master Request Register Sheet',
+    provider: 'google_sheets',
+    event: 'request.updated',
+    status: 'sent',
+    detail: 'Updated row REQ-012 (Status: Planned · Committed 15 Jan 2027).',
+    requestDisplayId: 'REQ-012',
+    createdAt: '2026-12-16T16:45:10Z',
+  },
+  {
+    id: 'seed-alog-3',
+    connectorId: 'scheduled_sweep',
+    connectorName: 'Weekly Monday Check',
+    provider: 'scheduled_sweep',
+    event: 'digest.stale_requests',
+    status: 'sent',
+    detail: 'Flagged 4 open requests needing a timing update & alerted Unit Leads.',
+    requestDisplayId: null,
+    createdAt: '2026-12-21T09:00:00Z',
+  },
+];

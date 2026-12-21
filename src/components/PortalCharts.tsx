@@ -91,6 +91,31 @@ interface DonutChartProps {
   emptyText?: string;
 }
 
+export function normalizeDonutSweeps(
+  values: number[],
+  gapDeg: number,
+  minSweepDeg = 4,
+  maxTotalDeg = 359.2
+): Array<{ startDeg: number; endDeg: number; midDeg: number }> {
+  const total = values.reduce((acc, v) => acc + v, 0);
+  if (total <= 0 || values.length === 0) return [];
+  const totalGap = gapDeg * values.length;
+  const usableDeg = Math.max(10, Math.min(maxTotalDeg, 360 - totalGap));
+  const rawSweeps = values.map((v) => Math.max(minSweepDeg, (v / total) * usableDeg));
+  const sweepSum = rawSweeps.reduce((acc, s) => acc + s, 0);
+  const scale = sweepSum > usableDeg ? usableDeg / sweepSum : 1;
+
+  let cursor = 0;
+  return rawSweeps.map((s) => {
+    const sweep = s * scale;
+    const startDeg = cursor;
+    const endDeg = Math.min(maxTotalDeg, cursor + sweep);
+    const midDeg = (startDeg + endDeg) / 2;
+    cursor = endDeg + gapDeg;
+    return { startDeg, endDeg, midDeg };
+  });
+}
+
 export function DonutChart({
   title,
   subtitle,
@@ -118,27 +143,24 @@ export function DonutChart({
   const computedSlices = useMemo(() => {
     if (total === 0) return [];
     const gapDeg = nonZero.length > 1 ? 3.5 : 0.8;
-    const usableDeg = 360 - gapDeg * nonZero.length;
-    let cursor = 0;
+    const arcs = normalizeDonutSweeps(
+      nonZero.map((s) => s.value),
+      gapDeg
+    );
 
     return nonZero.map((seg, idx) => {
       const palette =
         VITARA_CHART_GRADIENTS[idx % VITARA_CHART_GRADIENTS.length];
-      const rawSweep = (seg.value / total) * usableDeg;
-      const sweep = Math.max(4, rawSweep);
-      const startDeg = cursor;
-      const endDeg = Math.min(359.2, cursor + sweep);
-      const midDeg = (startDeg + endDeg) / 2;
-      cursor = endDeg + gapDeg;
+      const arc = arcs[idx];
 
       return {
         ...seg,
         idx,
         colorFrom: seg.colorFrom ?? palette.from,
         colorTo: seg.colorTo ?? palette.to,
-        startDeg,
-        endDeg,
-        midDeg,
+        startDeg: arc.startDeg,
+        endDeg: arc.endDeg,
+        midDeg: arc.midDeg,
         pct: Math.round((seg.value / total) * 100),
       };
     });

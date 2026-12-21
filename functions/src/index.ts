@@ -35,6 +35,7 @@ import {
   createRequestSchema,
   declineRequestSchema,
   deleteConnectorSchema,
+  deleteRoleInviteSchema,
   googleChatInboundSchema,
   googleDocUrlRegex,
   googleFormWebhookSchema,
@@ -62,8 +63,12 @@ import {
 } from './schemas';
 import {
   buildSeedRequestsWithScores,
+  SEED_AI_SETTINGS_DOC,
+  SEED_AUTOMATION_LOGS_LIST,
+  SEED_CONNECTORS_PUBLIC_DOC,
   SEED_FRAMEWORK_DOC,
   SEED_HISTORY_MAP,
+  SEED_INTAKE_LOGS_LIST,
   SEED_PRDS,
   SEED_ROADMAP_ITEMS,
   SEED_VISION_DOC,
@@ -137,11 +142,26 @@ function onVrpRequest(handler: HttpRequestHandler) {
 }
 const auth = getAuth(adminApp);
 
-const DEFAULT_BOOTSTRAP_SUPER_ADMINS = ['mohammedyussif@vitara.ag'];
+const PRIMARY_SUPER_ADMIN_EMAIL = 'mohammedyussif@vitara.ag';
+const DEFAULT_BOOTSTRAP_SUPER_ADMINS = [
+  'mohammedyussif@vitara.ag',
+  'francisca@vitara.ag',
+  'benjamin@vitara.ag',
+  'douglas@vitara.ag',
+];
 const ALLOWED_ORG_DOMAINS = ['@vitara.ag', '@sommalife.com'];
 const TERMINAL_STATUSES = new Set(['Done', 'Declined', 'Withdrawn']);
-const MIN_REQUEST_SEQ = 105;
+const MIN_REQUEST_SEQ = 108;
 const MAX_IMPACTED_UNITS = 6;
+
+function inviteDocIdForEmail(email: string): string {
+  const hash = crypto
+    .createHash('sha256')
+    .update(email.trim().toLowerCase())
+    .digest('hex')
+    .slice(0, 24);
+  return `inv_${hash}`;
+}
 
 const ROLE_RANK: Record<UserRole, number> = {
   employee: 0,
@@ -319,9 +339,11 @@ async function loadAiContext(): Promise<{
   roadmap: RoadmapContextItem[];
   framework: FrameworkContext;
   model: string;
+  backend: 'firebase_google_ai' | 'firebase_vertex_ai';
   autoScoreOnSubmit: boolean;
   autoDetectImpactedUnits: boolean;
   autoFlagCompliance: boolean;
+  autoWeeklyDigest: boolean;
 }> {
   const [visionSnap, roadmapSnap, frameworkSnap, aiSnap] = await Promise.all([
     db.collection('vision_config').doc('active').get(),
@@ -342,23 +364,88 @@ async function loadAiContext(): Promise<{
   const aiData = aiSnap.exists ? aiSnap.data() : undefined;
   const model =
     typeof aiData?.model === 'string' ? String(aiData.model) : 'gemini-2.5-flash';
+  const backend: 'firebase_google_ai' | 'firebase_vertex_ai' =
+    aiData?.backend === 'firebase_vertex_ai'
+      ? 'firebase_vertex_ai'
+      : 'firebase_google_ai';
 
   return {
     vision,
     roadmap,
     framework,
     model,
+    backend,
     autoScoreOnSubmit: aiData?.autoScoreOnSubmit !== false,
     autoDetectImpactedUnits: aiData?.autoDetectImpactedUnits !== false,
     autoFlagCompliance: aiData?.autoFlagCompliance !== false,
+    autoWeeklyDigest: aiData?.autoWeeklyDigest !== false,
   };
+}
+
+function applyAiPolicy<
+  T extends {
+    alignmentScore: number;
+    alignmentTier: 'Strong' | 'Moderate' | 'Low' | 'Misaligned';
+    matchedPriorities: string[];
+    suggestedPriority: string;
+    impactedUnits: TeamName[];
+    complianceRisk: boolean;
+    complianceHint: string | null;
+    rationale: string;
+    engine: string;
+  },
+>(
+  rawAssessment: T,
+  policy: {
+    autoScoreOnSubmit: boolean;
+    autoDetectImpactedUnits: boolean;
+    autoFlagCompliance: boolean;
+  }
+) {
+  const detectedUnits = policy.autoDetectImpactedUnits
+    ? rawAssessment.impactedUnits
+    : [];
+  const complianceRisk = policy.autoFlagCompliance
+    ? rawAssessment.complianceRisk
+    : false;
+  const complianceHint = policy.autoFlagCompliance
+    ? rawAssessment.complianceHint
+    : null;
+
+  const aiAssessment = policy.autoScoreOnSubmit
+    ? {
+        ...rawAssessment,
+        impactedUnits: detectedUnits,
+        complianceRisk,
+        complianceHint,
+      }
+    : {
+        ...rawAssessment,
+        alignmentScore: 50,
+        alignmentTier: 'Moderate' as const,
+        matchedPriorities: [],
+        suggestedPriority: 'Not yet assigned',
+        impactedUnits: detectedUnits,
+        complianceRisk,
+        complianceHint,
+        rationale: 'Auto-scoring paused in AI Assistant settings.',
+        engine: 'Manual Intake',
+      };
+
+  return { aiAssessment, detectedUnits };
 }
 
 async function notifyUnitLeads(
   impactedUnits: TeamName[],
   requestId: string,
   displayId: string,
-  title: string
+  title: string,
+  opts?: {
+    status?: string;
+    timing?: string;
+    visibility?: 'team' | 'restricted';
+    actorUid?: string;
+  }
 ) {
   if (impactedUnits.length === 0) return;
 
@@ -376,6 +463,7 @@ async function notifyUnitLeads(
       data.unit &&
       impactedUnits.includes(data.unit) &&
       data.uid &&
+      data.uid !== opts?.actorUid &&
       !isSyntheticUid(data.uid)
     ) {
       const ref = db.collection('notifications').doc();
@@ -401,10 +489,11 @@ async function notifyUnitLeads(
     displayId,
     title,
     team: impactedUnits[0] ?? 'Ops',
-    status: 'Submitted',
-    timing: 'Not estimated',
+    status: opts?.status ?? 'Submitted',
+    timing: opts?.timing ?? 'Not estimated',
     summary: `Unit Lead impact confirmation requested from: ${impactedUnits.join(', ')}.`,
     impactedUnits,
+    visibility: opts?.visibility ?? 'team',
     portalUrl: getActivePortalUrl(),
   });
 }
@@ -468,12 +557,27 @@ export const vrpSyncUserProfile = onVrpCall(async (request) => {
   }
 
   let effectiveRole = getRoleFromClaims(authClaims);
-  const effectiveUnit = getUnitFromClaims(authClaims);
+  let effectiveUnit = getUnitFromClaims(authClaims);
+  let authPerms = getPermissionsFromClaims(authClaims);
   const bootstrapEmails = getBootstrapEmails();
+
+  // Check for a pre-assigned role invite (created by Super Admin before first sign-in)
+  const inviteRef = email
+    ? db.collection('role_invites').doc(inviteDocIdForEmail(email))
+    : null;
+  const inviteSnap = inviteRef ? await inviteRef.get() : null;
+  const pendingInvite = inviteSnap?.exists
+    ? (inviteSnap.data() as {
+        role?: UserRole;
+        unit?: TeamName | null;
+        permissions?: PortalPermission[];
+      })
+    : null;
 
   if (
     !isAllowedOrgEmail(email) &&
     !hasExplicitPortalClaim(authClaims) &&
+    !pendingInvite &&
     !(email && bootstrapEmails.has(email))
   ) {
     throw new HttpsError(
@@ -482,14 +586,42 @@ export const vrpSyncUserProfile = onVrpCall(async (request) => {
     );
   }
 
-  const authPerms = getPermissionsFromClaims(authClaims);
   let claimUpdated =
     effectiveRole !== tokenRole ||
     effectiveUnit !== tokenUnit ||
     authPerms.length !== tokenPerms.length ||
     authPerms.some((p) => !tokenPerms.includes(p));
 
-  if (email && bootstrapEmails.has(email) && effectiveRole !== 'super_admin') {
+  const isBootstrapSuper = Boolean(email && bootstrapEmails.has(email));
+
+  if (pendingInvite) {
+    const invitedRole: UserRole = isBootstrapSuper
+      ? 'super_admin'
+      : pendingInvite.role && (USER_ROLES as readonly string[]).includes(pendingInvite.role)
+        ? pendingInvite.role
+        : 'employee';
+    const invitedUnit: TeamName | null =
+      invitedRole === 'unit_lead' ? pendingInvite.unit ?? null : null;
+    const invitedPerms: PortalPermission[] = isAdminRole(invitedRole)
+      ? []
+      : Array.isArray(pendingInvite.permissions)
+        ? pendingInvite.permissions.filter((p): p is PortalPermission =>
+            (PORTAL_PERMISSIONS as readonly string[]).includes(p)
+          )
+        : [];
+
+    await auth.setCustomUserClaims(userRecord.uid, {
+      ...authClaims,
+      rtRole: invitedRole,
+      rtUnit: invitedUnit,
+      rtPerms: invitedPerms,
+    });
+    effectiveRole = invitedRole;
+    effectiveUnit = invitedUnit;
+    authPerms = invitedPerms;
+    claimUpdated = true;
+    await inviteRef?.delete();
+  } else if (isBootstrapSuper && effectiveRole !== 'super_admin') {
     await auth.setCustomUserClaims(userRecord.uid, {
       ...authClaims,
       rtRole: 'super_admin',
@@ -535,15 +667,7 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
   const caller = requireAuth(request);
   const input = parseOrThrow(createRequestSchema, request.data);
 
-  const {
-    vision,
-    roadmap,
-    framework,
-    model,
-    autoScoreOnSubmit,
-    autoDetectImpactedUnits,
-    autoFlagCompliance,
-  } = await loadAiContext();
+  const aiCtx = await loadAiContext();
   const rawAssessment = await scoreRequestWithAi(
     {
       title: input.title,
@@ -552,41 +676,13 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       priority: input.priority,
       requestedImpactedUnits: input.impactedUnits,
     },
-    vision,
-    roadmap,
-    framework,
-    { model }
+    aiCtx.vision,
+    aiCtx.roadmap,
+    aiCtx.framework,
+    { model: aiCtx.model, backend: aiCtx.backend }
   );
 
-  const detectedUnits = autoDetectImpactedUnits
-    ? rawAssessment.impactedUnits
-    : [];
-  const complianceRisk = autoFlagCompliance
-    ? rawAssessment.complianceRisk
-    : false;
-  const complianceHint = autoFlagCompliance
-    ? rawAssessment.complianceHint
-    : null;
-
-  const aiAssessment = autoScoreOnSubmit
-    ? {
-        ...rawAssessment,
-        impactedUnits: detectedUnits,
-        complianceRisk,
-        complianceHint,
-      }
-    : {
-        ...rawAssessment,
-        alignmentScore: 50,
-        alignmentTier: 'Moderate' as const,
-        matchedPriorities: [],
-        suggestedPriority: 'Not yet assigned',
-        impactedUnits: detectedUnits,
-        complianceRisk,
-        complianceHint,
-        rationale: 'Auto-scoring paused by AI Assistant policy.',
-        engine: 'Manual Intake',
-      };
+  const { aiAssessment, detectedUnits } = applyAiPolicy(rawAssessment, aiCtx);
 
   const impactedUnitNames = Array.from(
     new Set<TeamName>([
@@ -627,7 +723,9 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
     const ALLOWED_UI_SOURCES = new Set([
       'VitaraRequestPortal',
       'Vitara AI Assistant',
+      'Portal Assistant',
       'Field Issues',
+      'TreeSyt Field Issue',
     ]);
     const canonicalSource = ALLOWED_UI_SOURCES.has(input.source)
       ? input.source
@@ -694,7 +792,13 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       impactedUnitNames,
       created.id,
       created.displayId,
-      input.title
+      input.title,
+      {
+        status: 'Submitted',
+        timing: 'Not estimated',
+        visibility: input.visibility,
+        actorUid: caller.uid,
+      }
     ),
     dispatchAutomationEvent(db, 'request.created', {
       displayId: created.displayId,
@@ -708,6 +812,7 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       requesterName: caller.displayName,
       impactedUnits: impactedUnitNames,
       complianceCheck: aiAssessment.complianceRisk,
+      visibility: input.visibility,
       portalUrl: getActivePortalUrl(),
     }),
   ]);
@@ -740,7 +845,9 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       );
     }
 
-    // Normalize timing & nextReview consistently for Declined or dated items
+    // Normalize timing & nextReview consistently for Declined, Done, or dated items
+    const isTerminalStatus =
+      input.status === 'Declined' || input.status === 'Done';
     const effectiveTimingType =
       input.status === 'Declined' ? 'not_estimated' : input.timingType;
     const effectiveTimingLabel =
@@ -748,7 +855,7 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
     const effectiveTimingEndDate =
       effectiveTimingType === 'not_estimated' ? null : input.timingEndDate;
     const effectiveNextReview =
-      input.status === 'Declined' || effectiveTimingType !== 'not_estimated'
+      isTerminalStatus || effectiveTimingType !== 'not_estimated'
         ? null
         : input.nextReview;
 
@@ -772,6 +879,14 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
         : `${effectiveTimingType === 'committed' ? 'Committed' : 'Estimate'}: ${effectiveTimingLabel ?? ''}`;
     if (oldTiming !== newTiming) {
       changes.push({ field: 'timing', from: oldTiming, to: newTiming });
+    }
+
+    if ((existing.timingEndDate ?? null) !== (effectiveTimingEndDate ?? null)) {
+      changes.push({
+        field: 'timingEndDate',
+        from: existing.timingEndDate ?? '—',
+        to: effectiveTimingEndDate ?? '—',
+      });
     }
 
     if ((existing.nextReview ?? null) !== (effectiveNextReview ?? null)) {
@@ -979,7 +1094,13 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
           result.newlyAddedUnits,
           input.requestId,
           result.displayId,
-          result.title
+          result.title,
+          {
+            status: input.status,
+            timing: result.timingLabel,
+            visibility: input.visibility,
+            actorUid: caller.uid,
+          }
         )
       : Promise.resolve(),
     dispatchAutomationEvent(
@@ -998,6 +1119,8 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
         requesterName: result.requesterName,
         impactedUnits: result.impactedUnits,
         complianceCheck: result.complianceCheck,
+        visibility: input.visibility,
+        portalUrl: getActivePortalUrl(),
       }
     ),
   ]);
@@ -1070,6 +1193,10 @@ export const vrpDeclineRequest = onVrpCall(async (request) => {
       watchers: Array.isArray(existing.watchers)
         ? (existing.watchers as string[])
         : [],
+      visibility:
+        existing.visibility === 'restricted'
+          ? ('restricted' as const)
+          : ('team' as const),
     };
   });
 
@@ -1093,6 +1220,8 @@ export const vrpDeclineRequest = onVrpCall(async (request) => {
       actorName: caller.displayName,
       requesterName: info.requesterName,
       impactedUnits: info.impactedUnits,
+      visibility: info.visibility,
+      portalUrl: getActivePortalUrl(),
     }),
   ]);
 
@@ -1115,7 +1244,9 @@ export const vrpWithdrawRequest = onVrpCall(async (request) => {
     const isAdminWithdrawingExternalIntake =
       isAdminRole(caller.role) &&
       (existing.requesterUid === 'google-form-intake' ||
-        existing.requesterUid === 'google-chat-intake');
+        existing.requesterUid === 'google-chat-intake' ||
+        existing.source === 'Google Form' ||
+        existing.source === 'Google Chat');
 
     if (!isOwner && !isAdminWithdrawingExternalIntake) {
       throw new HttpsError(
@@ -1176,6 +1307,10 @@ export const vrpWithdrawRequest = onVrpCall(async (request) => {
       watchers: Array.isArray(existing.watchers)
         ? (existing.watchers as string[])
         : [],
+      visibility:
+        existing.visibility === 'restricted'
+          ? ('restricted' as const)
+          : ('team' as const),
       reasonText,
     };
   });
@@ -1199,6 +1334,8 @@ export const vrpWithdrawRequest = onVrpCall(async (request) => {
       summary: `Withdrawn: ${info.reasonText}`,
       actorName: caller.displayName,
       requesterName: info.requesterName,
+      visibility: info.visibility,
+      portalUrl: getActivePortalUrl(),
     }),
   ]);
 
@@ -1368,6 +1505,10 @@ export const vrpRespondUnitImpact = onVrpCall(async (request) => {
       watchers: Array.isArray(existing.watchers)
         ? (existing.watchers as string[])
         : [],
+      visibility:
+        existing.visibility === 'restricted'
+          ? ('restricted' as const)
+          : ('team' as const),
       reasonText,
     };
   });
@@ -1391,6 +1532,8 @@ export const vrpRespondUnitImpact = onVrpCall(async (request) => {
       summary: `${input.unit} Unit Lead (${caller.displayName}) ${input.decision}: ${info.reasonText}`,
       actorName: caller.displayName,
       impactedUnits: [input.unit],
+      visibility: info.visibility,
+      portalUrl: getActivePortalUrl(),
     }),
   ]);
 
@@ -1406,7 +1549,7 @@ export const vrpRescoreRequest = onVrpCall(async (request) => {
   if (!snap.exists) throw new HttpsError('not-found', 'Request not found.');
   const existing = snap.data()!;
 
-  const { vision, roadmap, framework, model } = await loadAiContext();
+  const { vision, roadmap, framework, model, backend } = await loadAiContext();
   const aiAssessment = await scoreRequestWithAi(
     {
       title: String(existing.title),
@@ -1420,7 +1563,7 @@ export const vrpRescoreRequest = onVrpCall(async (request) => {
     vision,
     roadmap,
     framework,
-    { model }
+    { model, backend }
   );
 
   const nowTs = FieldValue.serverTimestamp();
@@ -1581,21 +1724,15 @@ export const vrpMarkNotificationsRead = onVrpCall(async (request) => {
 export const vrpSetUserRole = onVrpCall(async (request) => {
   const caller = requireSuperAdmin(request);
   const input = parseOrThrow(setUserRoleSchema, request.data);
+  const normalizedEmail = input.email.trim().toLowerCase();
 
-  let targetUser;
-  try {
-    targetUser = await auth.getUserByEmail(input.email);
-  } catch {
-    throw new HttpsError(
-      'not-found',
-      `No Firebase Auth user found for ${input.email}. Ask them to sign in once first.`
-    );
-  }
-
-  if (targetUser.uid === caller.uid && input.role !== 'super_admin') {
+  if (
+    normalizedEmail === PRIMARY_SUPER_ADMIN_EMAIL &&
+    input.role !== 'super_admin'
+  ) {
     throw new HttpsError(
       'failed-precondition',
-      'You cannot remove your own super_admin role.'
+      `Primary Super Admin (${PRIMARY_SUPER_ADMIN_EMAIL}) cannot be demoted.`
     );
   }
 
@@ -1607,17 +1744,62 @@ export const vrpSetUserRole = onVrpCall(async (request) => {
     );
   }
 
-  const existingClaims = (targetUser.customClaims ?? {}) as Record<string, unknown>;
-  const prevRole = getRoleFromClaims(existingClaims);
-  const prevUnit = getUnitFromClaims(existingClaims);
-  const prevPermissions = getPermissionsFromClaims(existingClaims);
-
   const effectivePermissions: PortalPermission[] = isAdminRole(input.role)
     ? [...PORTAL_PERMISSIONS]
     : Array.from(new Set(input.permissions ?? []));
   const claimPerms: PortalPermission[] = isAdminRole(input.role)
     ? []
     : effectivePermissions;
+
+  let targetUser = null;
+  try {
+    targetUser = await auth.getUserByEmail(normalizedEmail);
+  } catch {
+    targetUser = null;
+  }
+
+  const inviteId = inviteDocIdForEmail(normalizedEmail);
+
+  // User has NOT signed in yet -> persist a pre-assigned role invite that auto-applies on first sign-in
+  if (!targetUser) {
+    const nowIso = new Date().toISOString();
+    await db
+      .collection('role_invites')
+      .doc(inviteId)
+      .set({
+        id: inviteId,
+        email: normalizedEmail,
+        displayName:
+          input.displayName || normalizedEmail.split('@')[0] || 'Invited User',
+        role: input.role,
+        unit,
+        permissions: effectivePermissions,
+        invitedBy: caller.displayName,
+        updatedAt: nowIso,
+      });
+
+    return {
+      uid: null,
+      inviteId,
+      pending: true,
+      email: normalizedEmail,
+      role: input.role,
+      unit,
+      permissions: effectivePermissions,
+    };
+  }
+
+  if (targetUser.uid === caller.uid && input.role !== 'super_admin') {
+    throw new HttpsError(
+      'failed-precondition',
+      'You cannot remove your own super_admin role.'
+    );
+  }
+
+  const existingClaims = (targetUser.customClaims ?? {}) as Record<string, unknown>;
+  const prevRole = getRoleFromClaims(existingClaims);
+  const prevUnit = getUnitFromClaims(existingClaims);
+  const prevPermissions = getPermissionsFromClaims(existingClaims);
 
   await auth.setCustomUserClaims(targetUser.uid, {
     ...existingClaims,
@@ -1638,29 +1820,89 @@ export const vrpSetUserRole = onVrpCall(async (request) => {
     await auth.revokeRefreshTokens(targetUser.uid);
   }
 
-  await db
-    .collection('user_profiles')
-    .doc(targetUser.uid)
-    .set(
-      {
-        uid: targetUser.uid,
-        displayName:
-          targetUser.displayName ||
-          (targetUser.email ? targetUser.email.split('@')[0] : 'Vitara User'),
-        role: input.role,
-        unit,
-        permissions: effectivePermissions,
-        updatedAt: FieldValue.serverTimestamp(),
-      },
-      { merge: true }
-    );
+  await Promise.all([
+    db
+      .collection('user_profiles')
+      .doc(targetUser.uid)
+      .set(
+        {
+          uid: targetUser.uid,
+          displayName:
+            input.displayName ||
+            targetUser.displayName ||
+            (targetUser.email ? targetUser.email.split('@')[0] : 'Vitara User'),
+          role: input.role,
+          unit,
+          permissions: effectivePermissions,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      ),
+    db.collection('role_invites').doc(inviteId).delete().catch(() => {}),
+  ]);
 
   return {
     uid: targetUser.uid,
+    inviteId: null,
+    pending: false,
+    email: normalizedEmail,
     role: input.role,
     unit,
     permissions: effectivePermissions,
   };
+});
+
+export const vrpListRoleInvites = onVrpCall(async (request) => {
+  requireSuperAdmin(request);
+
+  const [invitesSnap, profilesSnap] = await Promise.all([
+    db.collection('role_invites').limit(100).get(),
+    db.collection('user_profiles').limit(200).get(),
+  ]);
+
+  const invites = invitesSnap.docs
+    .map((d) => {
+      const x = d.data();
+      return {
+        id: d.id,
+        email: String(x.email ?? ''),
+        displayName: String(x.displayName ?? ''),
+        role: (x.role as UserRole) ?? 'employee',
+        unit: (x.unit as TeamName | null) ?? null,
+        permissions: Array.isArray(x.permissions)
+          ? (x.permissions as PortalPermission[])
+          : [],
+        invitedBy: String(x.invitedBy ?? 'Super Admin'),
+        updatedAt: String(x.updatedAt ?? new Date().toISOString()),
+      };
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  // Resolve Auth emails for active users (Super Admin only, never stored in public Firestore)
+  const uids = profilesSnap.docs
+    .map((d) => d.id)
+    .filter((uid) => !isSyntheticUid(uid));
+  const userEmails: Record<string, string> = {};
+  for (let i = 0; i < uids.length; i += 100) {
+    const chunk = uids.slice(i, i + 100).map((uid) => ({ uid }));
+    try {
+      const res = await auth.getUsers(chunk);
+      for (const u of res.users) {
+        if (u.email) userEmails[u.uid] = u.email.toLowerCase();
+      }
+    } catch {
+      // Non-fatal if a stale profile UID no longer exists in Auth
+    }
+  }
+
+  return { invites, userEmails };
+});
+
+export const vrpDeleteRoleInvite = onVrpCall(async (request) => {
+  requireSuperAdmin(request);
+  const input = parseOrThrow(deleteRoleInviteSchema, request.data);
+  await db.collection('role_invites').doc(input.inviteId).delete();
+  return { ok: true };
 });
 
 export const vrpConfigureIntakeSettings = onVrpCall(async (request) => {
@@ -1803,6 +2045,41 @@ export const vrpSeedPortalData = onVrpCall(async (request) => {
     }
   }
 
+  const aiSettingsRef = db.collection('integrations_public').doc('ai_settings');
+  const connectorsPubRef = db.collection('integrations_public').doc('connectors');
+  const [aiSettingsSnap, connectorsPubSnap] = await Promise.all([
+    aiSettingsRef.get(),
+    connectorsPubRef.get(),
+  ]);
+  if (isReset || !aiSettingsSnap.exists) {
+    batch.set(aiSettingsRef, SEED_AI_SETTINGS_DOC);
+  }
+  if (isReset || !connectorsPubSnap.exists) {
+    batch.set(connectorsPubRef, SEED_CONNECTORS_PUBLIC_DOC);
+  }
+
+  for (const logItem of SEED_INTAKE_LOGS_LIST) {
+    const { id, createdAt, ...rest } = logItem;
+    const ref = db.collection('intake_logs').doc(id);
+    if (isReset || !(await ref.get()).exists) {
+      batch.set(ref, {
+        ...rest,
+        createdAt: Timestamp.fromDate(new Date(createdAt)),
+      });
+    }
+  }
+
+  for (const aLog of SEED_AUTOMATION_LOGS_LIST) {
+    const { id, createdAt, ...rest } = aLog;
+    const ref = db.collection('automation_logs').doc(id);
+    if (isReset || !(await ref.get()).exists) {
+      batch.set(ref, {
+        ...rest,
+        createdAt: Timestamp.fromDate(new Date(createdAt)),
+      });
+    }
+  }
+
   const counterRef = db.collection('meta').doc('counters');
   const counterSnap = await counterRef.get();
   if (
@@ -1935,12 +2212,6 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       `Consequences if not implemented: ${input.consequences.trim()}`
     );
   }
-  if (
-    input.requesterEmail?.trim() &&
-    !baseProblem.includes(input.requesterEmail.trim())
-  ) {
-    problemSections.push(`Requester email: ${input.requesterEmail.trim()}`);
-  }
   const resolvedProblem = (
     problemSections.join('\n\n') || resolvedTitle
   ).slice(0, 3000);
@@ -1976,15 +2247,7 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
     profileUnit ??
     inferTeamFromText(`${resolvedTitle}\n${resolvedProblem}`);
 
-  const {
-    vision,
-    roadmap,
-    framework,
-    model,
-    autoScoreOnSubmit,
-    autoDetectImpactedUnits,
-    autoFlagCompliance,
-  } = await loadAiContext();
+  const aiCtx = await loadAiContext();
   const rawAssessment = await scoreRequestWithAi(
     {
       title: resolvedTitle,
@@ -1993,41 +2256,13 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       priority: input.priority,
       requestedImpactedUnits: input.impactedUnits,
     },
-    vision,
-    roadmap,
-    framework,
-    { model }
+    aiCtx.vision,
+    aiCtx.roadmap,
+    aiCtx.framework,
+    { model: aiCtx.model, backend: aiCtx.backend }
   );
 
-  const detectedUnits = autoDetectImpactedUnits
-    ? rawAssessment.impactedUnits
-    : [];
-  const complianceRisk = autoFlagCompliance
-    ? rawAssessment.complianceRisk
-    : false;
-  const complianceHint = autoFlagCompliance
-    ? rawAssessment.complianceHint
-    : null;
-
-  const aiAssessment = autoScoreOnSubmit
-    ? {
-        ...rawAssessment,
-        impactedUnits: detectedUnits,
-        complianceRisk,
-        complianceHint,
-      }
-    : {
-        ...rawAssessment,
-        alignmentScore: 50,
-        alignmentTier: 'Moderate' as const,
-        matchedPriorities: [],
-        suggestedPriority: 'Not yet assigned',
-        impactedUnits: detectedUnits,
-        complianceRisk,
-        complianceHint,
-        rationale: 'Auto-scoring paused by AI Assistant policy.',
-        engine: 'Manual Intake',
-      };
+  const { aiAssessment, detectedUnits } = applyAiPolicy(rawAssessment, aiCtx);
 
   const impactedUnitNames = Array.from(
     new Set<TeamName>([
@@ -2310,6 +2545,7 @@ export const vrpTestConnector = onVrpCall(async (request) => {
     actorName: caller.displayName,
     requesterName: caller.displayName,
     impactedUnits: ['Ops', 'Finance'],
+    portalUrl: getActivePortalUrl(),
   });
 });
 
@@ -2317,11 +2553,12 @@ export const vrpBulkImportRequests = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(bulkImportRequestsSchema, request.data);
 
-  const { vision, roadmap, framework, model } = await loadAiContext();
+  const aiCtx = await loadAiContext();
   const createdIds: string[] = [];
+  const publicCreatedIds: string[] = [];
 
   for (const row of input.rows) {
-    const aiAssessment = await scoreRequestWithAi(
+    const rawAssessment = await scoreRequestWithAi(
       {
         title: row.title,
         problem: row.problem,
@@ -2329,14 +2566,16 @@ export const vrpBulkImportRequests = onVrpCall(async (request) => {
         priority: row.priority,
         requestedImpactedUnits: [row.team],
       },
-      vision,
-      roadmap,
-      framework,
-      { model }
+      aiCtx.vision,
+      aiCtx.roadmap,
+      aiCtx.framework,
+      { model: aiCtx.model, backend: aiCtx.backend }
     );
 
+    const { aiAssessment, detectedUnits } = applyAiPolicy(rawAssessment, aiCtx);
+
     const impactedUnitNames = Array.from(
-      new Set<TeamName>([row.team, ...aiAssessment.impactedUnits])
+      new Set<TeamName>([row.team, ...detectedUnits])
     ).slice(0, MAX_IMPACTED_UNITS);
 
     const impactedUnits = impactedUnitNames.map((unit) => ({
@@ -2422,11 +2661,20 @@ export const vrpBulkImportRequests = onVrpCall(async (request) => {
     });
 
     createdIds.push(created.displayId);
+    if (row.visibility !== 'restricted') {
+      publicCreatedIds.push(created.displayId);
+    }
     await notifyUnitLeads(
       impactedUnitNames,
       created.id,
       created.displayId,
-      row.title
+      row.title,
+      {
+        status: 'Submitted',
+        timing: 'Not estimated',
+        visibility: row.visibility,
+        actorUid: caller.uid,
+      }
     );
   }
 
@@ -2441,16 +2689,17 @@ export const vrpBulkImportRequests = onVrpCall(async (request) => {
       requestDisplayId: createdIds[0] ?? null,
       createdAt: FieldValue.serverTimestamp(),
     }),
-    ...(createdIds.length > 0
+    ...(publicCreatedIds.length > 0
       ? [
           dispatchAutomationEvent(db, 'request.created', {
-            displayId: createdIds[0],
-            title: `${createdIds.length} imported request(s) (${input.sourceLabel})`,
-            team: input.rows[0]?.team ?? 'Ops',
+            displayId: publicCreatedIds[0],
+            title: `${publicCreatedIds.length} imported request(s) (${input.sourceLabel})`,
+            team: input.rows.find((r) => r.visibility !== 'restricted')?.team ?? 'Ops',
             status: 'Submitted',
             timing: 'Not estimated',
-            summary: `Bulk imported & AI-scored by ${caller.displayName}: ${createdIds.slice(0, 5).join(', ')}`,
+            summary: `Bulk imported & AI-scored by ${caller.displayName}: ${publicCreatedIds.slice(0, 5).join(', ')}`,
             requesterName: caller.displayName,
+            visibility: 'team',
             portalUrl: getActivePortalUrl(),
           }),
         ]
@@ -2543,12 +2792,19 @@ export const vrpImportGoogleDoc = onVrpCall(async (request) => {
     const code =
       input.prdCode?.trim() ||
       `PRD-${docId.slice(0, 5).toUpperCase()}`;
+    const rawSummary = lines.slice(1, 3).join(' ').trim();
+    const safeSummary =
+      rawSummary.length >= 10
+        ? rawSummary.slice(0, 500)
+        : inferredTitle.length >= 10
+          ? inferredTitle
+          : `${inferredTitle} — imported from Google Docs.`.slice(0, 500);
     await db.collection('product_prds').doc().set({
       code,
       title: inferredTitle,
       ownerTeam: input.ownerTeam,
       status: 'Draft',
-      summary: lines.slice(1, 3).join(' ').slice(0, 500) || inferredTitle,
+      summary: safeSummary,
       content: rawText,
       externalUrl: input.docUrl,
       linkedRequestIds: [],
@@ -2603,9 +2859,14 @@ async function executeStalenessSweep(actorName: string) {
   const todayUtc = new Date().toISOString().slice(0, 10);
   const staleList: Array<{ displayId: string; title: string; team: string }> = [];
   const pendingUnitSet = new Set<string>();
+  let publicOpenCount = 0;
 
   for (const doc of snap.docs) {
     const d = doc.data();
+    // C1 Confidentiality: never include restricted requests in external broadcast digests
+    if (d.visibility === 'restricted') continue;
+    publicOpenCount += 1;
+
     const timingType = String(d.timingType ?? 'not_estimated');
     const timingEndDate = (d.timingEndDate as string | null) ?? null;
     const nextReview = (d.nextReview as string | null) ?? null;
@@ -2640,7 +2901,7 @@ async function executeStalenessSweep(actorName: string) {
 
   const summary =
     staleList.length === 0
-      ? `All ${snap.size} open requests have current estimates or next review cycles. Pending Unit checks: ${Array.from(pendingUnitSet).join(', ') || 'None'}.`
+      ? `All ${publicOpenCount} open team requests have current estimates or next review cycles. Pending Unit checks: ${Array.from(pendingUnitSet).join(', ') || 'None'}.`
       : `${staleList.length} open request(s) need timing updates (${staleList
           .slice(0, 5)
           .map((s) => s.displayId)
@@ -2648,18 +2909,20 @@ async function executeStalenessSweep(actorName: string) {
 
   await dispatchAutomationEvent(db, 'digest.stale_requests', {
     displayId: null,
-    title: 'VitaraRequestPortal Automated Staleness & Alignment Digest',
+    title: 'VitaraRequestPortal Weekly Needs-Update & Alignment Summary',
     team: 'Product Committee',
-    status: `${snap.size} Open`,
+    status: `${publicOpenCount} Open`,
     timing: `${staleList.length} Need Update`,
     summary,
     actorName,
     impactedUnits: Array.from(pendingUnitSet),
+    visibility: 'team',
+    portalUrl: getActivePortalUrl(),
   });
 
   await db.collection('automation_logs').doc().set({
     connectorId: 'scheduled_sweep',
-    connectorName: 'Automated Staleness & Unit-Lead Sweep',
+    connectorName: 'Weekly Needs-Update & Unit-Lead Check',
     provider: 'scheduled_sweep',
     event: 'digest.stale_requests',
     status: 'sent',
@@ -2669,7 +2932,7 @@ async function executeStalenessSweep(actorName: string) {
   });
 
   return {
-    openCount: snap.size,
+    openCount: publicOpenCount,
     staleCount: staleList.length,
     pendingUnits: Array.from(pendingUnitSet),
     summary,
@@ -2688,7 +2951,11 @@ export const vrpScheduledStalenessSweep = onSchedule(
     region: 'us-central1',
   },
   async () => {
-    await executeStalenessSweep('Scheduled Monday Sweep');
+    const aiCtx = await loadAiContext();
+    if (!aiCtx.autoWeeklyDigest) {
+      return;
+    }
+    await executeStalenessSweep('Scheduled Monday Check');
   }
 );
 
@@ -2767,12 +3034,18 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
       return;
     }
     const d = snap.docs[0].data();
+    if (d.visibility === 'restricted') {
+      res.status(200).json({
+        text: `This request is restricted. Open the portal directly to view if authorized: ${portalUrl}/?req=${encodeURIComponent(queryId)}`,
+      });
+      return;
+    }
     const timing =
       d.timingType === 'not_estimated'
         ? `Not estimated (Next review: ${d.nextReview || 'TBD'})`
         : `${d.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${d.timingLabel}`;
     res.status(200).json({
-      text: `*${d.displayId}* — ${d.title}\n• Status: *${d.status}*\n• Timing: ${timing}\n• AI Score: ${d.aiAssessment?.alignmentScore ?? '—'}/100\n• Latest: ${d.latestUpdate}`,
+      text: `*${d.displayId}* — ${d.title}\n• Status: *${d.status}*\n• Timing: ${timing}\n• AI Score: ${d.aiAssessment?.alignmentScore ?? '—'}/100\n• Latest: ${d.latestUpdate}\n• View: ${portalUrl}/?req=${encodeURIComponent(String(d.displayId))}`,
     });
     return;
   }
@@ -2810,16 +3083,17 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
               'Other',
             ] as const).find((t) => t.toLowerCase() === teamLower) ?? 'Ops';
 
-    const { vision, roadmap, framework, model } = await loadAiContext();
-    const aiAssessment = await scoreRequestWithAi(
+    const aiCtx = await loadAiContext();
+    const rawAssessment = await scoreRequestWithAi(
       { title, problem, team },
-      vision,
-      roadmap,
-      framework,
-      { model }
+      aiCtx.vision,
+      aiCtx.roadmap,
+      aiCtx.framework,
+      { model: aiCtx.model, backend: aiCtx.backend }
     );
+    const { aiAssessment, detectedUnits } = applyAiPolicy(rawAssessment, aiCtx);
     const impactedUnitNames = Array.from(
-      new Set<TeamName>([team, ...aiAssessment.impactedUnits])
+      new Set<TeamName>([team, ...detectedUnits])
     ).slice(0, MAX_IMPACTED_UNITS);
 
     const reqRef = db.collection('requests').doc();

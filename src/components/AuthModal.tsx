@@ -4,20 +4,37 @@ import { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { MailCheck, ShieldCheck, X } from 'lucide-react';
+import { FlaskConical, MailCheck, ShieldCheck, UserCheck, X } from 'lucide-react';
+import { translateRole, translateTeam } from '@/domain/i18n';
+import {
+  STAGING_DUMMY_ACCOUNTS,
+  STAGING_DUMMY_PASSWORD,
+} from '@/domain/seedData';
 import { extractErrorMessage } from '@/lib/api';
-import { firebaseAuth, googleProvider, hasFirebaseConfig } from '@/lib/firebase';
+import {
+  firebaseAuth,
+  googleProvider,
+  hasFirebaseConfig,
+  IS_STAGING,
+} from '@/lib/firebase';
 import { LanguageSelect, useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
 
 interface AuthModalProps {
   open: boolean;
   onClose: () => void;
+  activeDummyAccountId?: string | null;
+  onStagingDummyLogin?: (accountId: string) => void;
+  onStagingDummyEmailLogin?: (
+    email: string,
+    password: string
+  ) => { ok: boolean; error?: string };
 }
 
 const ALLOWED_DOMAINS = ['@vitara.ag', '@sommalife.com'];
@@ -27,24 +44,40 @@ function isAllowedWorkEmail(email: string): boolean {
   return ALLOWED_DOMAINS.some((domain) => lower.endsWith(domain));
 }
 
-export function AuthModal({ open, onClose }: AuthModalProps) {
+export function AuthModal({
+  open,
+  onClose,
+  activeDummyAccountId,
+  onStagingDummyLogin,
+  onStagingDummyEmailLogin,
+}: AuthModalProps) {
   const { t, lang } = useLanguage();
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [authTab, setAuthTab] = useState<'dummy' | 'live'>(
+    IS_STAGING ? 'dummy' : 'live'
+  );
+  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signin');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [dummyEmail, setDummyEmail] = useState('tester@vitara.ag');
+  const [dummyPassword, setDummyPassword] = useState(STAGING_DUMMY_PASSWORD);
+  const [dummyError, setDummyError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [verificationSent, setVerificationSent] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
 
   useEffect(() => {
     if (!open) {
+      setAuthTab(IS_STAGING ? 'dummy' : 'live');
       setMode('signin');
       setName('');
       setEmail('');
       setPassword('');
+      setDummyError(null);
       setError(null);
       setVerificationSent(false);
+      setResetSent(false);
       setLoading(false);
     }
   }, [open]);
@@ -68,12 +101,36 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
     if (!firebaseAuth) return;
     setError(null);
     setVerificationSent(false);
+    setResetSent(false);
 
     const normalizedEmail = email.trim().toLowerCase();
 
+    if (mode === 'reset') {
+      if (!normalizedEmail) {
+        setError(
+          lang === 'fr'
+            ? 'Veuillez saisir votre adresse e-mail professionnelle.'
+            : 'Please enter your work email address.'
+        );
+        return;
+      }
+      setLoading(true);
+      try {
+        await sendPasswordResetEmail(firebaseAuth, normalizedEmail);
+        setResetSent(true);
+      } catch (err) {
+        setError(extractErrorMessage(err));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (mode === 'signup' && !isAllowedWorkEmail(normalizedEmail)) {
       setError(
-        'Self-registration requires a verified @vitara.ag or @sommalife.com work email.'
+        lang === 'fr'
+          ? 'L’inscription nécessite une adresse vérifiée @vitara.ag ou @sommalife.com.'
+          : 'Self-registration requires a verified @vitara.ag or @sommalife.com work email.'
       );
       return;
     }
@@ -91,7 +148,6 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
           await cred.user.reload();
         }
         await sendEmailVerification(cred.user);
-        // Sign out unverified session so portal stays cleanly in Sandbox until verified
         await signOut(firebaseAuth);
         setVerificationSent(true);
       } else {
@@ -104,7 +160,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
           try {
             await sendEmailVerification(cred.user);
           } catch {
-            // Verification email may have been sent recently (rate-limited)
+            // Rate-limited
           }
           await signOut(firebaseAuth);
           setVerificationSent(true);
@@ -119,18 +175,38 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
     }
   };
 
+  const handleDummyEmailSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!IS_STAGING || !onStagingDummyEmailLogin) return;
+    setDummyError(null);
+    const res = onStagingDummyEmailLogin(dummyEmail, dummyPassword);
+    if (!res.ok) {
+      setDummyError(res.error ?? 'Could not sign in to test account.');
+      return;
+    }
+    onClose();
+  };
+
   return (
     <ModalFrame
       open={open}
       onClose={onClose}
       labelledBy="auth-modal-title"
-      maxWidthClass="max-w-md"
+      maxWidthClass={IS_STAGING && authTab === 'dummy' ? 'max-w-xl' : 'max-w-md'}
     >
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-success">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Verified Vitara Auth
+            {IS_STAGING && authTab === 'dummy' ? (
+              <FlaskConical className="h-3.5 w-3.5" />
+            ) : (
+              <ShieldCheck className="h-3.5 w-3.5" />
+            )}
+            {IS_STAGING && authTab === 'dummy'
+              ? t('stagingTestLogin')
+              : lang === 'fr'
+                ? 'Accès Vitara vérifié'
+                : 'Verified Vitara Access'}
           </div>
           <div className="mt-3 flex items-center gap-2.5">
             <img
@@ -142,11 +218,17 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
               id="auth-modal-title"
               className="font-serif-editorial text-2xl font-medium text-[var(--text-primary)]"
             >
-              {lang === 'fr' ? 'Connexion à Vitara' : 'Sign in to Vitara'}
+              {IS_STAGING && authTab === 'dummy'
+                ? t('stagingTestLogin')
+                : lang === 'fr'
+                  ? 'Connexion à Vitara'
+                  : 'Sign in to Vitara'}
             </h2>
           </div>
           <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
-            {t('authSub')}
+            {IS_STAGING && authTab === 'dummy'
+              ? t('stagingTestLoginSub')
+              : t('authSub')}
           </p>
           <div className="mt-3 max-w-[230px]">
             <LanguageSelect />
@@ -155,35 +237,169 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close sign in dialog"
+          aria-label={
+            lang === 'fr'
+              ? 'Fermer la fenêtre de connexion'
+              : 'Close sign in dialog'
+          }
           className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {!hasFirebaseConfig ? (
+      {/* Staging-only switcher between Dummy Test Login & Live Work Account */}
+      {IS_STAGING && (
+        <div className="mt-4 flex rounded-xl bg-[var(--bg-elevated)] p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setAuthTab('dummy')}
+            className={`flex-1 rounded-lg py-1.5 font-semibold transition-colors cursor-pointer ${
+              authTab === 'dummy'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            {lang === 'fr' ? 'Comptes de test (Staging)' : 'Test Accounts (Staging)'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAuthTab('live')}
+            className={`flex-1 rounded-lg py-1.5 font-semibold transition-colors cursor-pointer ${
+              authTab === 'live'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            {lang === 'fr' ? 'Compte Vitara réel' : 'Real Vitara Account'}
+          </button>
+        </div>
+      )}
+
+      {/* STAGING-ONLY DUMMY LOGIN PANEL */}
+      {IS_STAGING && authTab === 'dummy' ? (
+        <div className="mt-4 space-y-4">
+          <div className="grid gap-2 sm:grid-cols-2">
+            {STAGING_DUMMY_ACCOUNTS.map((acct) => {
+              const isCurrent = activeDummyAccountId === acct.id;
+              return (
+                <button
+                  key={acct.id}
+                  type="button"
+                  onClick={() => {
+                    onStagingDummyLogin?.(acct.id);
+                    onClose();
+                  }}
+                  className={`flex flex-col justify-between rounded-2xl border p-3 text-left transition-all card-interactive cursor-pointer ${
+                    isCurrent
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-border)]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-xs font-semibold text-[var(--text-primary)]">
+                        {acct.displayName}
+                      </span>
+                      <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-accent">
+                        {translateRole(acct.role, lang)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                      {acct.email}
+                      {acct.unit ? ` · ${translateTeam(acct.unit, lang)}` : ''}
+                    </p>
+                    <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+                      {lang === 'fr' ? acct.taglineFr : acct.taglineEn}
+                    </p>
+                  </div>
+                  <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)]">
+                    <UserCheck className="h-3.5 w-3.5" />
+                    {isCurrent
+                      ? lang === 'fr'
+                        ? 'Compte actif'
+                        : 'Currently active'
+                      : lang === 'fr'
+                        ? 'Utiliser ce compte'
+                        : 'Sign in with 1 click'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <form
+            onSubmit={handleDummyEmailSubmit}
+            className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+              <span className="font-semibold text-[var(--text-primary)]">
+                {lang === 'fr'
+                  ? 'Ou tester le formulaire e-mail / mot de passe'
+                  : 'Or try the dummy email & password login'}
+              </span>
+              <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                {lang === 'fr' ? 'Mot de passe :' : 'Password:'}{' '}
+                <strong>{STAGING_DUMMY_PASSWORD}</strong>
+              </span>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                type="email"
+                required
+                value={dummyEmail}
+                onChange={(e) => setDummyEmail(e.target.value)}
+                placeholder="tester@vitara.ag"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              />
+              <input
+                type="password"
+                required
+                value={dummyPassword}
+                onChange={(e) => setDummyPassword(e.target.value)}
+                placeholder={STAGING_DUMMY_PASSWORD}
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+
+            {dummyError && (
+              <div className="rounded-xl px-3 py-2 text-xs badge-danger">
+                {dummyError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="w-full rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 btn-tactile cursor-pointer"
+            >
+              {lang === 'fr'
+                ? 'Se connecter en compte test'
+                : 'Sign in with Test Credentials'}
+            </button>
+          </form>
+        </div>
+      ) : !hasFirebaseConfig ? (
         <div className="mt-4 rounded-xl p-3 text-xs badge-warning">
-          Sign-in is unavailable here. Continue using Preview Mode.
+          {lang === 'fr'
+            ? 'La connexion n’est pas disponible ici. Continuez en mode Aperçu.'
+            : 'Sign-in is unavailable here. Continue using Preview Mode.'}
         </div>
       ) : verificationSent ? (
         <div className="mt-5 space-y-4">
           <div className="rounded-2xl p-4 text-xs badge-success space-y-2">
             <div className="flex items-center gap-2 font-semibold">
               <MailCheck className="h-4 w-4 shrink-0" />
-              Verification email sent to {email.trim()}
+              {t('verifySentTitle')}: {email.trim()}
             </div>
-            <p className="leading-relaxed">
-              Click the verification link in your inbox, then sign in again to
-              open your live team workspace.
-            </p>
+            <p className="leading-relaxed">{t('verifySentBody')}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="w-full rounded-full bg-[var(--pill-active-bg)] px-4 py-2.5 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
           >
-            Done
+            {lang === 'fr' ? 'Terminé' : 'Done'}
           </button>
         </div>
       ) : (
@@ -199,46 +415,69 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
 
           <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
             <div className="h-px flex-1 bg-[var(--border-subtle)]" />
-            <span>or use work email &amp; password</span>
+            <span>
+              {lang === 'fr'
+                ? 'ou par e-mail professionnel'
+                : 'or use work email & password'}
+            </span>
             <div className="h-px flex-1 bg-[var(--border-subtle)]" />
           </div>
 
-          <div className="flex rounded-xl bg-[var(--bg-elevated)] p-1 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signin');
-                setError(null);
-              }}
-              className={`flex-1 rounded-lg py-1.5 font-semibold transition-colors cursor-pointer ${
-                mode === 'signin'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-muted)]'
-              }`}
-            >
-              {t('signIn')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setError(null);
-              }}
-              className={`flex-1 rounded-lg py-1.5 font-semibold transition-colors cursor-pointer ${
-                mode === 'signup'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-muted)]'
-              }`}
-            >
-              {t('createAccount')}
-            </button>
-          </div>
+          {mode !== 'reset' ? (
+            <div className="flex rounded-xl bg-[var(--bg-elevated)] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signin');
+                  setError(null);
+                  setResetSent(false);
+                }}
+                className={`flex-1 rounded-lg py-1.5 font-semibold transition-colors cursor-pointer ${
+                  mode === 'signin'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {t('signIn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signup');
+                  setError(null);
+                  setResetSent(false);
+                }}
+                className={`flex-1 rounded-lg py-1.5 font-semibold transition-colors cursor-pointer ${
+                  mode === 'signup'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {t('createAccount')}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <h3 className="text-xs font-semibold text-[var(--text-primary)]">
+                {t('resetPasswordTitle')}
+              </h3>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {t('resetPasswordSub')}
+              </p>
+            </div>
+          )}
+
+          {resetSent && (
+            <div className="rounded-xl px-3 py-2 text-xs badge-success">
+              {t('resetEmailSent')}
+            </div>
+          )}
 
           <form onSubmit={handleEmailSubmit} className="space-y-3">
             {mode === 'signup' && (
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Full name
+                  {t('fullName')}
                 </label>
                 <input
                   type="text"
@@ -252,31 +491,50 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             )}
             <div>
               <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                Work email (@vitara.ag or @sommalife.com)
+                {lang === 'fr'
+                  ? 'E-mail professionnel (@vitara.ag ou @sommalife.com)'
+                  : 'Work email (@vitara.ag or @sommalife.com)'}
               </label>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@vitara.ag"
+                placeholder={lang === 'fr' ? 'nom@vitara.ag' : 'name@vitara.ag'}
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                Password
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-              />
-            </div>
+            {mode !== 'reset' && (
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">
+                    {t('password')}
+                  </label>
+                  {mode === 'signin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('reset');
+                        setError(null);
+                        setResetSent(false);
+                      }}
+                      className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      {t('forgotPassword')}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            )}
 
             {error && (
               <div className="rounded-xl px-3 py-2 text-xs badge-danger">
@@ -290,11 +548,33 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
               className="w-full rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
             >
               {loading
-                ? 'Authenticating...'
-                : mode === 'signin'
-                  ? 'Sign in with Email'
-                  : 'Create Verified Account'}
+                ? lang === 'fr'
+                  ? 'Connexion en cours...'
+                  : 'Signing in...'
+                : mode === 'reset'
+                  ? t('sendResetLink')
+                  : mode === 'signin'
+                    ? lang === 'fr'
+                      ? 'Se connecter par e-mail'
+                      : 'Sign in with Email'
+                    : lang === 'fr'
+                      ? 'Créer un compte vérifié'
+                      : 'Create Verified Account'}
             </button>
+
+            {mode === 'reset' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signin');
+                  setError(null);
+                  setResetSent(false);
+                }}
+                className="w-full text-center text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {t('backToSignIn')}
+              </button>
+            )}
           </form>
         </div>
       )}
@@ -305,7 +585,9 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
           onClick={onClose}
           className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
         >
-          Continue in Preview Mode
+          {lang === 'fr'
+            ? 'Continuer en mode Aperçu'
+            : 'Continue in Preview Mode'}
         </button>
       </div>
     </ModalFrame>

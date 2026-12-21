@@ -39,13 +39,21 @@ interface PortalChatbotProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   context: PortalToolContext;
+  hasOtherModalOpen?: boolean;
 }
 
-const CATEGORY_LABELS: Record<PortalToolCategory, string> = {
+const CATEGORY_LABELS_EN: Record<PortalToolCategory, string> = {
   requests: 'Requests & Tracking',
   strategy: 'Company Vision',
   product: 'Product Hub & Specs',
   tools: 'Connected Tools & Export',
+};
+
+const CATEGORY_LABELS_FR: Record<PortalToolCategory, string> = {
+  requests: 'Demandes et suivi',
+  strategy: 'Vision d’entreprise',
+  product: 'Espace Produit & Spécifications',
+  tools: 'Outils connectés et export',
 };
 
 function renderFormattedLine(line: string): React.ReactNode {
@@ -77,8 +85,10 @@ export function PortalChatbot({
   open,
   onOpenChange,
   context,
+  hasOtherModalOpen = false,
 }: PortalChatbotProps) {
   const { lang, t } = useLanguage();
+  const categoryLabels = lang === 'fr' ? CATEGORY_LABELS_FR : CATEGORY_LABELS_EN;
   const availableTools = useMemo(
     () => getAvailablePortalTools(context),
     [context]
@@ -144,14 +154,14 @@ export function PortalChatbot({
     if (!open) return;
     const timer = setTimeout(() => inputRef.current?.focus(), 60);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onOpenChange(false);
+      if (e.key === 'Escape' && !hasOtherModalOpen) onOpenChange(false);
     };
     window.addEventListener('keydown', onKey);
     return () => {
       clearTimeout(timer);
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onOpenChange]);
+  }, [open, hasOtherModalOpen, onOpenChange]);
 
   const sendMessage = async (rawText?: string) => {
     const text = (rawText ?? input).trim();
@@ -163,7 +173,11 @@ export function PortalChatbot({
       content: text,
       createdAt: new Date().toISOString(),
     };
-    const nextHistory = [...messages, userMsg];
+    // H9: Merge any inline user draftEdits into history before running assistant turn
+    const mergedMessages = messages.map((m) =>
+      m.draft && draftEdits[m.id] ? { ...m, draft: draftEdits[m.id] } : m
+    );
+    const nextHistory = [...mergedMessages, userMsg];
     setMessages(nextHistory);
     if (!rawText) setInput('');
     setShowToolsCatalog(false);
@@ -181,7 +195,27 @@ export function PortalChatbot({
         requestRefs: res.requestRefs,
         suggestedPrompts: res.suggestedPrompts,
       };
-      setMessages((prev) => [...prev, assistantMsg]);
+
+      // H9: If user confirmed a draft via text ("yes"/"submit"), mark that draft submitted so it can't be double-submitted
+      const submittedDisplayId =
+        res.toolName === 'create_request'
+          ? res.requestRefs?.[0]?.displayId ?? 'Submitted'
+          : null;
+      const pendingDraftMsgId = submittedDisplayId
+        ? [...mergedMessages]
+            .reverse()
+            .find((m) => m.role === 'assistant' && m.draft && !m.draftSubmittedId)
+            ?.id
+        : null;
+
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          pendingDraftMsgId && m.id === pendingDraftMsgId && submittedDisplayId
+            ? { ...m, draftSubmittedId: submittedDisplayId }
+            : m
+        ),
+        assistantMsg,
+      ]);
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -189,7 +223,9 @@ export function PortalChatbot({
           id: `err-${Date.now()}`,
           role: 'assistant',
           content:
-            'Something interrupted that request. Please try phrasing it again or open the full request form.',
+            lang === 'fr'
+              ? 'Un imprévu a interrompu cette action. Veuillez reformuler ou ouvrir le formulaire complet.'
+              : 'Something interrupted that request. Please try phrasing it again or open the full request form.',
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -241,6 +277,7 @@ export function PortalChatbot({
   };
 
   const submitChatDraft = async (msgId: string, draft: ChatRequestDraft) => {
+    if (submittingDraftMsgId === msgId) return;
     setSubmittingDraftMsgId(msgId);
     try {
       const res = await executePortalTool(
@@ -253,7 +290,8 @@ export function PortalChatbot({
           impactedUnits: draft.impactedUnits,
           visibility: draft.visibility,
         },
-        context
+        context,
+        lang
       );
 
       const createdDisplayId = res.requestRefs?.[0]?.displayId ?? 'Submitted';
@@ -417,10 +455,14 @@ export function PortalChatbot({
             <div className="flex-1 space-y-4 overflow-y-auto p-4 animate-tab-enter">
               <div className="rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3 text-xs text-[var(--text-primary)]">
                 <p className="font-semibold text-[var(--accent)]">
-                  Built-in Assistant Actions ({availableTools.length} enabled for your role)
+                  {lang === 'fr'
+                    ? `Actions intégrées (${availableTools.length} actives pour votre rôle)`
+                    : `Built-in Assistant Actions (${availableTools.length} enabled for your role)`}
                 </p>
                 <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-                  Click any action below to try its example prompt in chat.
+                  {lang === 'fr'
+                    ? 'Cliquez sur une action ci-dessous pour essayer son exemple dans le chat.'
+                    : 'Click any action below to try its example prompt in chat.'}
                 </p>
               </div>
 
@@ -440,7 +482,7 @@ export function PortalChatbot({
                       ) : (
                         <Wrench className="h-3.5 w-3.5" />
                       )}
-                      {CATEGORY_LABELS[cat]}
+                      {categoryLabels[cat]}
                     </div>
                     <div className="space-y-2">
                       {list.map((tool) => (
@@ -519,7 +561,7 @@ export function PortalChatbot({
 
                         <div>
                           <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                            Title
+                            {lang === 'fr' ? 'Titre' : 'Title'}
                           </label>
                           <input
                             type="text"
@@ -536,7 +578,7 @@ export function PortalChatbot({
                         <div className="grid grid-cols-2 gap-2">
                           <div>
                             <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                              Owner Team
+                              {lang === 'fr' ? 'Équipe responsable' : 'Owner Team'}
                             </label>
                             <select
                               value={draft.team}
@@ -580,7 +622,7 @@ export function PortalChatbot({
 
                         <div>
                           <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                            Problem &amp; Impact
+                            {lang === 'fr' ? 'Problème et impact' : 'Problem & Impact'}
                           </label>
                           <textarea
                             rows={3}
@@ -596,13 +638,17 @@ export function PortalChatbot({
 
                         {draft.impactedUnits.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1 text-[10px] text-[var(--text-muted)]">
-                            <span>Affected Units:</span>
+                            <span>
+                              {lang === 'fr'
+                                ? 'Unités concernées :'
+                                : 'Affected Units:'}
+                            </span>
                             {draft.impactedUnits.map((u) => (
                               <span
                                 key={u}
                                 className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--text-secondary)]"
                               >
-                                {u}
+                                {translateTeam(u, lang)}
                               </span>
                             ))}
                           </div>
@@ -617,6 +663,7 @@ export function PortalChatbot({
                                 problem: draft.problem,
                                 team: draft.team,
                                 priority: draft.priority,
+                                source: 'Portal Assistant',
                               })
                             }
                             className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] btn-tactile cursor-pointer"
@@ -644,7 +691,9 @@ export function PortalChatbot({
                     {msg.draftSubmittedId && (
                       <div className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold badge-success">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        Submitted as {msg.draftSubmittedId}
+                        {lang === 'fr'
+                          ? `Soumise sous ${msg.draftSubmittedId}`
+                          : `Submitted as ${msg.draftSubmittedId}`}
                       </div>
                     )}
 
@@ -708,7 +757,9 @@ export function PortalChatbot({
               {thinking && (
                 <div className="inline-flex items-center gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-xs text-[var(--text-muted)]">
                   <Sparkles className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-                  <span>Thinking...</span>
+                  <span>
+                    {lang === 'fr' ? 'Réflexion en cours...' : 'Thinking...'}
+                  </span>
                 </div>
               )}
 

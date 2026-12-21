@@ -34,10 +34,17 @@ function normalizeTeam(raw: string): TeamName {
 function normalizePriority(
   raw: string
 ): ParsedExcelRequestRow['priority'] {
-  const upper = raw.toUpperCase();
-  if (upper.includes('P1')) return 'Requester scored P1';
-  if (upper.includes('P2')) return 'Requester scored P2';
-  if (upper.includes('P3')) return 'Requester scored P3';
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return 'Not yet assigned';
+  if (/\b(p1|urgent|critical|high|haute|critique)\b/i.test(lower)) {
+    return 'Requester scored P1';
+  }
+  if (/\b(p2|medium|normal|moderate|moyenne)\b/i.test(lower)) {
+    return 'Requester scored P2';
+  }
+  if (/\b(p3|low|minor|basse|faible)\b/i.test(lower)) {
+    return 'Requester scored P3';
+  }
   return 'Not yet assigned';
 }
 
@@ -47,6 +54,18 @@ function cellText(val: ExcelJS.CellValue): string {
     return String(val).trim();
   }
   if (val instanceof Date) return val.toISOString().slice(0, 10);
+  if (
+    typeof val === 'object' &&
+    'richText' in val &&
+    Array.isArray((val as { richText?: unknown }).richText)
+  ) {
+    return (
+      val as { richText: Array<{ text?: unknown }> }
+    ).richText
+      .map((part) => (typeof part.text === 'string' ? part.text : ''))
+      .join('')
+      .trim();
+  }
   if (typeof val === 'object' && 'text' in val && typeof val.text === 'string') {
     return val.text.trim();
   }
@@ -211,9 +230,35 @@ export async function exportPortalWorkbook(
 }
 
 /**
- * Parses an uploaded .xlsx or .csv file into validated bulk request preview rows.
+ * Detects whether a CSV file uses semicolons (French/West African Excel default)
+ * or commas by counting unquoted delimiters on the header line.
+ */
+function detectCsvDelimiter(cleanText: string): ',' | ';' {
+  const firstLineEnd = cleanText.search(/\r?\n/);
+  const headerLine =
+    firstLineEnd >= 0 ? cleanText.slice(0, firstLineEnd) : cleanText;
+  let inQuotes = false;
+  let commas = 0;
+  let semicolons = 0;
+  for (let i = 0; i < headerLine.length; i++) {
+    const ch = headerLine[i];
+    if (ch === '"') {
+      if (inQuotes && headerLine[i + 1] === '"') {
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes) {
+      if (ch === ',') commas += 1;
+      else if (ch === ';') semicolons += 1;
+    }
+  }
+  return semicolons > commas ? ';' : ',';
+}
+
 /**
- * RFC-4180 CSV parser supporting quoted fields, embedded commas, escaped quotes (""),
+ * RFC-4180 CSV parser supporting quoted fields, embedded commas/semicolons,
+ * auto-detected `,` vs `;` delimiters (for French Excel), escaped quotes (""),
  * and CRLF/LF newlines inside quotes.
  */
 export function parseCsvRows(text: string): string[][] {
@@ -223,6 +268,8 @@ export function parseCsvRows(text: string): string[][] {
   let inQuotes = false;
 
   const clean = text.replace(/^\uFEFF/, '');
+  const delimiter = detectCsvDelimiter(clean);
+
   for (let i = 0; i < clean.length; i++) {
     const ch = clean[i];
     if (inQuotes) {
@@ -241,7 +288,7 @@ export function parseCsvRows(text: string): string[][] {
 
     if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === delimiter) {
       row.push(cell.trim());
       cell = '';
     } else if (ch === '\r') {
@@ -265,6 +312,35 @@ export function parseCsvRows(text: string): string[][] {
     if (row.some((v) => v.length > 0)) rows.push(row);
   }
   return rows;
+}
+
+/**
+ * Matches spreadsheet headers with priority:
+ * 1) Exact match against preferred header names
+ * 2) Substring match excluding blocked substrings (e.g., never match "Request ID" or "Requesting Team" as "Title")
+ */
+export function matchExcelHeaderColumn(
+  headerValues: string[],
+  exactNames: string[],
+  containsPatterns: string[],
+  excludePatterns: string[],
+  fallback: number
+): number {
+  const normalized = headerValues.map((h) => (h ? h.trim().toLowerCase() : ''));
+  for (const name of exactNames) {
+    const idx = normalized.findIndex((h) => h === name);
+    if (idx > 0) return idx;
+  }
+  for (const pat of containsPatterns) {
+    const idx = normalized.findIndex(
+      (h) =>
+        h &&
+        h.includes(pat) &&
+        !excludePatterns.some((ex) => h.includes(ex))
+    );
+    if (idx > 0) return idx;
+  }
+  return fallback;
 }
 
 /**
@@ -298,18 +374,41 @@ export async function parseExcelWorkbookFile(
     headerValues[colNumber] = cellText(cell.value).toLowerCase();
   });
 
-  const findCol = (patterns: string[], fallback: number): number => {
-    const idx = headerValues.findIndex(
-      (h) => h && patterns.some((p) => h.includes(p))
-    );
-    return idx > 0 ? idx : fallback;
-  };
-
-  const titleCol = findCol(['title', 'request', 'subject'], 1);
-  const problemCol = findCol(['problem', 'description', 'need', 'details'], 0);
-  const teamCol = findCol(['team', 'unit', 'department'], 0);
-  const requesterCol = findCol(['requester', 'owner', 'submitted by', 'name'], 0);
-  const priorityCol = findCol(['priority', 'urgency'], 0);
+  const titleCol = matchExcelHeaderColumn(
+    headerValues,
+    ['title', 'titre', 'request title', 'subject', 'objet', 'summary'],
+    ['title', 'titre', 'subject', 'objet', 'request'],
+    ['request id', 'id', 'requesting team', 'requester', 'team', 'demandeur'],
+    1
+  );
+  const problemCol = matchExcelHeaderColumn(
+    headerValues,
+    ['problem', 'problème', 'description', 'need', 'besoin', 'details'],
+    ['problem', 'problème', 'description', 'need', 'besoin', 'details'],
+    [],
+    0
+  );
+  const teamCol = matchExcelHeaderColumn(
+    headerValues,
+    ['team', 'équipe', 'requesting team', 'unit', 'unité', 'department'],
+    ['team', 'équipe', 'unit', 'unité', 'department', 'département'],
+    ['impacted'],
+    0
+  );
+  const requesterCol = matchExcelHeaderColumn(
+    headerValues,
+    ['requester', 'demandeur', 'owner', 'submitted by', 'name', 'nom'],
+    ['requester', 'demandeur', 'submitted by', 'owner', 'name', 'nom'],
+    ['team', 'équipe'],
+    0
+  );
+  const priorityCol = matchExcelHeaderColumn(
+    headerValues,
+    ['priority', 'priorité', 'urgency', 'urgence'],
+    ['priority', 'priorité', 'urgency', 'urgence'],
+    [],
+    0
+  );
 
   const parsed: ParsedExcelRequestRow[] = [];
   for (let rowIdx = 2; rowIdx <= sheet.rowCount && parsed.length < 50; rowIdx++) {
@@ -323,16 +422,22 @@ export async function parseExcelWorkbookFile(
         ? problemRaw
         : `${title} — imported from ${file.name}.`;
 
+    const rawRequester =
+      requesterCol > 0 ? cellText(row.getCell(requesterCol).value) : '';
+    const safeRequester =
+      rawRequester.length >= 2
+        ? rawRequester
+        : rawRequester.length === 1
+          ? `${rawRequester}.`
+          : 'Excel Import';
+
     parsed.push({
       title: title.slice(0, 160),
       problem: problem.slice(0, 3000),
       team: normalizeTeam(
         (teamCol > 0 ? cellText(row.getCell(teamCol).value) : '') || 'Ops'
       ),
-      requesterName: (
-        (requesterCol > 0 ? cellText(row.getCell(requesterCol).value) : '') ||
-        'Excel Import'
-      ).slice(0, 80),
+      requesterName: safeRequester.slice(0, 80),
       priority: normalizePriority(
         priorityCol > 0 ? cellText(row.getCell(priorityCol).value) : ''
       ),

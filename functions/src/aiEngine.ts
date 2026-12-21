@@ -56,7 +56,7 @@ const COMPLIANCE_TRIGGERS: Array<{ pattern: RegExp; note: string }> = [
   {
     pattern:
       /\b(national id|id scan|id card|passport|pii|personal data|external sheet|google sheet)\b/i,
-    note: 'Touches farmer/personal PII or external spreadsheet export — verify Vitara data-handling rules.',
+    note: 'Touches personal details or external spreadsheet export — verify Vitara data-handling rules.',
   },
   {
     pattern:
@@ -383,7 +383,7 @@ export function computeDeterministicAlignment(
     roadmapOverlap,
     frameworkBreakdown,
     rationale: rationaleParts.join(' '),
-    engine: 'vitara-alignment-v1',
+    engine: 'Vitara Alignment Engine',
     scoredAt: now.toISOString(),
   };
 }
@@ -441,7 +441,11 @@ export async function scoreRequestWithAi(
   vision: VisionContext,
   roadmap: RoadmapContextItem[],
   framework: FrameworkContext,
-  options?: { model?: string; projectId?: string }
+  options?: {
+    model?: string;
+    backend?: 'firebase_google_ai' | 'firebase_vertex_ai';
+    projectId?: string;
+  }
 ): Promise<AiAssessment> {
   const baseline = computeDeterministicAlignment(
     input,
@@ -451,6 +455,7 @@ export async function scoreRequestWithAi(
   );
 
   const selectedModel = options?.model || 'gemini-2.5-flash';
+  const selectedBackend = options?.backend || 'firebase_google_ai';
   const projectId =
     options?.projectId || process.env.GCLOUD_PROJECT || 'treesyt-3bac7';
   const apiKey = process.env.GEMINI_API_KEY;
@@ -502,10 +507,11 @@ Problem: ${safeProblem}
       },
     });
 
-    let res: Response | null = null;
-    let engineLabel = selectedModel;
-
-    if (vertexToken) {
+    const tryVertex = async (): Promise<{
+      res: Response;
+      engineLabel: string;
+    } | null> => {
+      if (!vertexToken) return null;
       const vertexRes = await fetch(
         `https://us-central1-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/locations/us-central1/publishers/google/models/${encodeURIComponent(selectedModel)}:generateContent`,
         {
@@ -519,12 +525,16 @@ Problem: ${safeProblem}
         }
       );
       if (vertexRes.ok) {
-        res = vertexRes;
-        engineLabel = `firebase-vertex (${selectedModel})`;
+        return { res: vertexRes, engineLabel: 'Vitara AI (Enterprise Cloud)' };
       }
-    }
+      return null;
+    };
 
-    if (!res && apiKey) {
+    const tryGeminiApi = async (): Promise<{
+      res: Response;
+      engineLabel: string;
+    } | null> => {
+      if (!apiKey) return null;
       const geminiRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(selectedModel)}:generateContent`,
         {
@@ -538,14 +548,20 @@ Problem: ${safeProblem}
         }
       );
       if (geminiRes.ok) {
-        res = geminiRes;
-        engineLabel = `gemini-api (${selectedModel})`;
+        return { res: geminiRes, engineLabel: 'Vitara AI (Standard Cloud)' };
       }
-    }
+      return null;
+    };
 
-    if (!res) {
+    const outcome =
+      selectedBackend === 'firebase_google_ai'
+        ? (await tryGeminiApi()) ?? (await tryVertex())
+        : (await tryVertex()) ?? (await tryGeminiApi());
+
+    if (!outcome) {
       return baseline;
     }
+    const { res, engineLabel } = outcome;
 
     const payload = (await res.json()) as {
       candidates?: Array<{

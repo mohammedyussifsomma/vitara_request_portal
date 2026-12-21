@@ -178,6 +178,7 @@ export const updateRequestSchema = z
   .superRefine((data, ctx) => {
     if (
       data.status !== 'Declined' &&
+      data.status !== 'Done' &&
       data.timingType !== 'not_estimated' &&
       (!data.timingLabel || data.timingLabel.length < 2)
     ) {
@@ -185,6 +186,20 @@ export const updateRequestSchema = z
         code: z.ZodIssueCode.custom,
         path: ['timingLabel'],
         message: 'Timing label is required for provisional or committed timing.',
+      });
+    }
+    if (
+      (data.status === 'Backlog' ||
+        data.status === 'Planned' ||
+        data.status === 'In progress') &&
+      data.timingType === 'not_estimated' &&
+      (!data.nextReview || data.nextReview.length < 2)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['nextReview'],
+        message:
+          'Provide either a timing estimate or a next review date for Backlog, Planned, or In progress requests.',
       });
     }
     if (data.status === 'Declined' && data.reason.length < 10) {
@@ -363,9 +378,16 @@ export const markNotificationsReadSchema = z
 export const setUserRoleSchema = z
   .object({
     email: z.string().trim().email().max(200),
+    displayName: optionalTrimmedString(80),
     role: z.enum(USER_ROLES),
     unit: z.enum(TEAMS).nullable().optional().default(null),
     permissions: z.array(z.enum(PORTAL_PERMISSIONS)).max(6).optional().default([]),
+  })
+  .strict();
+
+export const deleteRoleInviteSchema = z
+  .object({
+    inviteId: docIdSchema,
   })
   .strict();
 
@@ -426,8 +448,29 @@ function normalizeImpactedUnitsArray(raw: unknown): unknown {
 
 function normalizeWebhookPriority(raw: unknown): unknown {
   if (raw === undefined || raw === null) return 'Not yet assigned';
-  if (typeof raw === 'string' && raw.trim() === '') return 'Not yet assigned';
-  return typeof raw === 'string' ? raw.trim() : raw;
+  if (typeof raw !== 'string') return 'Not yet assigned';
+  const trimmed = raw.trim();
+  if (!trimmed) return 'Not yet assigned';
+  if ((REQUESTER_PRIORITIES as readonly string[]).includes(trimmed)) {
+    return trimmed;
+  }
+  const lower = trimmed.toLowerCase();
+  if (/\b(p1|urgent|critical|high|haute|critique)\b/i.test(lower)) {
+    return 'Requester scored P1';
+  }
+  if (/\b(p2|medium|normal|moderate|moyenne)\b/i.test(lower)) {
+    return 'Requester scored P2';
+  }
+  if (/\b(p3|low|minor|basse|faible)\b/i.test(lower)) {
+    return 'Requester scored P3';
+  }
+  return 'Not yet assigned';
+}
+
+function normalizeOptionalShortText(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw;
+  const trimmed = raw.trim();
+  return trimmed.length >= 3 ? trimmed : undefined;
 }
 
 export const AI_MODELS = [
@@ -667,8 +710,14 @@ export const googleChatInboundSchema = z
 export const googleFormWebhookSchema = z
   .object({
     formResponseId: z.string().trim().min(2).max(120).optional(),
-    title: z.string().trim().min(3).max(160).optional(),
-    problem: z.string().trim().min(3).max(4000).optional(),
+    title: z.preprocess(
+      normalizeOptionalShortText,
+      z.string().trim().min(3).max(160).optional()
+    ),
+    problem: z.preprocess(
+      normalizeOptionalShortText,
+      z.string().trim().min(3).max(4000).optional()
+    ),
     expectedOutcome: z.string().trim().max(2000).optional(),
     referenceModel: z.string().trim().max(1500).optional(),
     consequences: z.string().trim().max(1500).optional(),

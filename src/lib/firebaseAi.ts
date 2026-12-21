@@ -322,7 +322,7 @@ ${summaryLines}`;
         const result = await model.generateContent(prompt);
         const text = result.response.text().trim();
         if (text.length > 20) {
-          return { digest: text, engine: `firebase-ai (${settings.model})` };
+          return { digest: text, engine: 'Vitara AI' };
         }
       }
     } catch {
@@ -391,19 +391,19 @@ export async function analyzeIssuesWithFirebaseAi(
       });
       const model = buildFirebaseModel(settings, schema);
       if (model) {
-        const prompt = `You are a Principal Mobile & Firebase SRE analyzing TreeSyt field error reports (${report.env} environment, last ${report.days} days).
-KPIs:
+        const prompt = `You are a Vitara Operations & Mobile Support Analyst reviewing TreeSyt field issue reports (${report.env} workspace, last ${report.days} days). Write in clear, plain business language with zero engineering jargon.
+Summary numbers:
 - User Reports: ${report.kpis.totalUserReports} (${report.kpis.openUserReports} open, ${report.kpis.resolvedRatePercent}% resolved)
-- Network Errors: ${report.kpis.totalNetworkErrors} (${report.kpis.criticalNetwork5xx} HTTP 5xx, ${report.kpis.authFailures4xx} HTTP 4xx)
-- Firebase Storage Evidence: ${report.kpis.totalStorageFiles} files (${formatBytes(report.kpis.totalStorageBytes)}), ${report.kpis.missingStorageRefs} missing refs
+- Connection Errors: ${report.kpis.totalNetworkErrors} (${report.kpis.criticalNetwork5xx} server failures, ${report.kpis.authFailures4xx} sign-in failures)
+- Attached Screenshots & Logs: ${report.kpis.totalStorageFiles} files (${formatBytes(report.kpis.totalStorageBytes)}), ${report.kpis.missingStorageRefs} incomplete uploads
 
-Top Issue Clusters:
+Top Issue Groups:
 ${topClustersSummary || 'None'}
 
-Top Failing Endpoints:
+Most Affected Connections:
 ${topEndpointsSummary || 'None'}
 
-Provide a crisp headline, concise 2-3 sentence executiveSummary, 3 specific rootCauseHypotheses, and 3 concrete recommendedSprintActions.`;
+Provide a crisp headline, concise 2-3 sentence executiveSummary, 3 plain-language rootCauseHypotheses, and 3 concrete recommendedSprintActions.`;
         const result = await model.generateContent(prompt);
         const parsed = JSON.parse(result.response.text()) as {
           headline?: string;

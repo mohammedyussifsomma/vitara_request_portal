@@ -20,7 +20,7 @@ const COMPLIANCE_TRIGGERS: Array<{ pattern: RegExp; note: string }> = [
   {
     pattern:
       /\b(national id|id scan|id card|passport|pii|personal data|external sheet|google sheet)\b/i,
-    note: 'Touches farmer/personal PII or external spreadsheet export — verify Vitara data-handling rules.',
+    note: 'Touches personal details or external spreadsheet export — verify Vitara data-handling rules.',
   },
   {
     pattern:
@@ -287,7 +287,7 @@ export function computeDeterministicAlignment(
     roadmapOverlap,
     frameworkBreakdown,
     rationale: rationaleParts.join(' '),
-    engine: 'vitara-alignment-v1',
+    engine: 'Vitara Alignment Engine',
     scoredAt: now.toISOString(),
   };
 }

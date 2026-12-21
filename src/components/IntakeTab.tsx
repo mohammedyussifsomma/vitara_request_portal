@@ -60,10 +60,12 @@ import {
   upsertConnectorSchema,
   validateConnectorWebhookUrl,
 } from '@/domain/validation';
+import { translateAutomationEvent } from '@/domain/i18n';
 import { extractErrorMessage } from '@/lib/api';
 import { IS_STAGING } from '@/lib/firebase';
 import { generateExecutiveDigestWithFirebaseAi } from '@/lib/firebaseAi';
 import { InfoHint } from './HelpTooltip';
+import { useLanguage } from './LanguageProvider';
 
 interface IntakeTabProps {
   intakeSettings: IntakeSettings;
@@ -77,6 +79,7 @@ interface IntakeTabProps {
   isAdmin: boolean;
   isSuperAdmin: boolean;
   isLive: boolean;
+  canExportData?: boolean;
   onOpenSubmitModal: () => void;
   onSimulateGoogleForm: (input: {
     title: string;
@@ -162,6 +165,7 @@ export function IntakeTab({
   isAdmin,
   isSuperAdmin,
   isLive,
+  canExportData = true,
   onOpenSubmitModal,
   onSimulateGoogleForm,
   onConfigureIntake,
@@ -174,6 +178,7 @@ export function IntakeTab({
   onRunAutomationSweep,
   onError,
 }: IntakeTabProps) {
+  const { lang, formatDateTime } = useLanguage();
   const [subTab, setSubTab] = useState<
     'ai' | 'connectors' | 'excel_docs' | 'forms' | 'logs'
   >('ai');
@@ -274,16 +279,42 @@ export function IntakeTab({
   );
 
   const sheetsAppsScript = `// Google Sheet -> Extensions -> Apps Script -> Deploy as Web App
+// Optional: set SHARED_SECRET to match the Signing Secret configured in Connected Tools.
+const SHARED_SECRET = '';
+
+function safeCell_(val) {
+  const s = val === null || val === undefined ? '' : String(val);
+  return /^[=+\\-@\\t\\r]/.test(s) ? "'" + s : s;
+}
+
 function doPost(e) {
-  const data = JSON.parse(e.postData.contents);
+  const rawBody = e && e.postData ? String(e.postData.contents || '') : '';
+  if (SHARED_SECRET) {
+    const sig = (e && e.parameter && e.parameter.secret) || '';
+    if (sig !== SHARED_SECRET) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+  }
+  const data = JSON.parse(rawBody);
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Requests')
     || SpreadsheetApp.getActiveSpreadsheet().insertSheet('Requests');
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(['ID','Title','Team','Requester','Status','Timing','AI Score','Updated']);
   }
   const rows = sheet.getDataRange().getValues();
-  const idx = rows.findIndex(r => r[0] === data.displayId);
-  const row = [data.displayId, data.title, data.team, data.requesterName, data.status, data.timing, data.aiScore, data.updatedAt];
+  const safeId = safeCell_(data.displayId);
+  const idx = rows.findIndex(r => String(r[0]) === safeId);
+  const row = [
+    safeId,
+    safeCell_(data.title),
+    safeCell_(data.team),
+    safeCell_(data.requesterName),
+    safeCell_(data.status),
+    safeCell_(data.timing),
+    safeCell_(data.aiScore),
+    safeCell_(data.updatedAt)
+  ];
   if (idx > 0) sheet.getRange(idx + 1, 1, 1, row.length).setValues([row]);
   else sheet.appendRow(row);
   return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
@@ -608,12 +639,12 @@ function doPost(e) {
                   set: setAutoUnits,
                 },
                 {
-                  label: 'Auto-flag PII / stock-transfer compliance risks',
+                  label: 'Auto-flag personal-details & stock-transfer compliance risks',
                   checked: autoCompliance,
                   set: setAutoCompliance,
                 },
                 {
-                  label: 'Run automated Monday 09:00 staleness & alignment digest',
+                  label: 'Run automated Monday 09:00 needs-update & alignment summary',
                   checked: autoDigest,
                   set: setAutoDigest,
                 },
@@ -962,13 +993,13 @@ function doPost(e) {
                           key={ev}
                           type="button"
                           onClick={() => toggleEvent(ev)}
-                          className={`rounded-full border px-2.5 py-1 font-mono-tabular text-[11px] cursor-pointer ${
+                          className={`rounded-full border px-2.5 py-1 text-[11px] cursor-pointer ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
                               : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                           }`}
                         >
-                          {ev}
+                          {translateAutomationEvent(ev, lang)}
                         </button>
                       );
                     })}
@@ -1010,18 +1041,20 @@ function doPost(e) {
                   Download a 4-sheet formatted workbook (Requests, Roadmap, Vision, KPIs) or upload an Excel/CSV backlog to auto-score &amp; route in bulk.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  void exportPortalWorkbook(requests, roadmap, vision).catch(
-                    onError
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export Excel (.xlsx)
-              </button>
+              {canExportData && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void exportPortalWorkbook(requests, roadmap, vision).catch(
+                      onError
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Excel (.xlsx)
+                </button>
+              )}
             </div>
 
             {isAdmin && (
@@ -1563,7 +1596,7 @@ function doPost(e) {
                         {log.connectorName}
                       </span>
                       <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                        {formatEventLabel(log.event)}
+                        {translateAutomationEvent(log.event, lang)}
                       </span>
                       {log.requestDisplayId && (
                         <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--accent)]">
@@ -1576,12 +1609,7 @@ function doPost(e) {
                     </p>
                   </div>
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    {new Date(log.createdAt).toLocaleString('en-GB', {
-                      day: 'numeric',
-                      month: 'short',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                    {formatDateTime(log.createdAt)}
                   </span>
                 </div>
               ))

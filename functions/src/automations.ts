@@ -32,9 +32,34 @@ export interface AutomationPayload {
   complianceCheck?: boolean;
   nextReview?: string | null;
   portalUrl?: string;
+  visibility?: 'team' | 'restricted';
 }
 
 const DEFAULT_PORTAL_URL = 'https://vitararequestportal.web.app';
+
+export function validateGoogleSheetsRedirectLocation(
+  location: string
+): { ok: true; url: string } | { ok: false; message: string } {
+  try {
+    const parsed = new URL(location.trim());
+    if (parsed.protocol !== 'https:') {
+      return { ok: false, message: 'Google Sheets redirect must use HTTPS.' };
+    }
+    if (parsed.username || parsed.password) {
+      return { ok: false, message: 'Google Sheets redirect cannot include credentials.' };
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'script.googleusercontent.com') {
+      return {
+        ok: false,
+        message: `Blocked unapproved Google Sheets redirect host (${host}).`,
+      };
+    }
+    return { ok: true, url: parsed.toString() };
+  } catch {
+    return { ok: false, message: 'Invalid Google Sheets redirect Location header.' };
+  }
+}
 
 export function maskWebhookUrl(url: string): string {
   try {
@@ -53,7 +78,13 @@ export function buildProviderRequestBody(
   event: AutomationEvent,
   payload: AutomationPayload
 ): Record<string, unknown> {
-  const portalUrl = payload.portalUrl || DEFAULT_PORTAL_URL;
+  const basePortalUrl = (payload.portalUrl || DEFAULT_PORTAL_URL).replace(
+    /\/+$/,
+    ''
+  );
+  const portalUrl = payload.displayId
+    ? `${basePortalUrl}/?req=${encodeURIComponent(payload.displayId)}`
+    : basePortalUrl;
   const headline = payload.displayId
     ? `${payload.displayId} · ${payload.title}`
     : payload.title;
@@ -223,18 +254,46 @@ export async function dispatchToSingleConnector(
   let detail = '';
 
   try {
+    const isGoogleSheets = connector.provider === 'google_sheets';
     const res = await fetch(connector.webhookUrl, {
       method: 'POST',
       headers,
       body: bodyJson,
-      redirect: 'error',
+      redirect: isGoogleSheets ? 'manual' : 'error',
       signal: AbortSignal.timeout(8000),
     });
     statusCode = res.status;
-    ok = res.ok;
-    detail = ok
-      ? `Delivered ${event} (HTTP ${res.status}).`
-      : `Remote returned HTTP ${res.status}.`;
+
+    if (isGoogleSheets && res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location') ?? '';
+      const redirectCheck = validateGoogleSheetsRedirectLocation(location);
+      if (!redirectCheck.ok) {
+        ok = false;
+        detail = redirectCheck.message;
+      } else {
+        try {
+          const echoRes = await fetch(redirectCheck.url, {
+            method: 'GET',
+            redirect: 'error',
+            signal: AbortSignal.timeout(8000),
+          });
+          statusCode = echoRes.status;
+          ok = echoRes.ok;
+          detail = ok
+            ? `Delivered ${event} to Google Sheets (HTTP ${echoRes.status}).`
+            : `Google Sheets redirect echo returned HTTP ${echoRes.status}.`;
+        } catch {
+          // Apps Script already executed doPost before issuing the 302 to script.googleusercontent.com
+          ok = true;
+          detail = `Delivered ${event} to Google Sheets (validated 302 redirect).`;
+        }
+      }
+    } else {
+      ok = res.ok;
+      detail = ok
+        ? `Delivered ${event} (HTTP ${res.status}).`
+        : `Remote returned HTTP ${res.status}.`;
+    }
   } catch (err) {
     detail = err instanceof Error ? err.message : 'Network timeout or error';
   }
@@ -280,6 +339,9 @@ export async function dispatchAutomationEvent(
   event: AutomationEvent,
   payload: AutomationPayload
 ): Promise<void> {
+  if (payload.visibility === 'restricted') {
+    return;
+  }
   try {
     const snap = await db.collection('meta').doc('integrations_secrets').get();
     if (!snap.exists) return;

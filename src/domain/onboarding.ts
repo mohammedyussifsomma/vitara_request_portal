@@ -95,7 +95,7 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     stepNumber: 3,
     badge: 'Honesty Rules',
     title: 'Honest Timing & Watch Alerts',
-    subtitle: 'Clear dates, staleness flags, and real-time status alerts',
+    subtitle: 'Clear dates, needs-update flags, and real-time status alerts',
     description:
       'Vitara never fakes certainty: every dated item distinguishes a provisional Estimate from a Committed sprint date, automatically surfaces missed estimates, and notifies watchers on evolution.',
     highlights: [
@@ -112,9 +112,9 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
       unit_lead:
         'Watch requests affecting your unit even after you confirm so you see when timing moves into Committed.',
       admin:
-        'Updating timing to Committed clears the staleness flag and automatically alerts all watchers.',
+        'Updating timing to Committed clears the needs-update flag and automatically alerts all watchers.',
       super_admin:
-        'Weekly scheduled sweeps also notify connected channels when stale or unconfirmed items pile up.',
+        'Weekly scheduled checks also notify connected channels when overdue or unconfirmed items pile up.',
     },
   },
   {
@@ -251,10 +251,10 @@ export function getOnboardingChecklist(role: UserRole): OnboardingStep[] {
       return [
         {
           id: 'adm_stale',
-          title: 'Triage "Update needed" items',
+          title: 'Review "Update needed" items',
           description:
-            'Review requests whose provisional estimate has passed.',
-          ctaLabel: 'Filter stale',
+            'Check requests whose provisional estimate has passed.',
+          ctaLabel: 'Show overdue',
           targetTab: 'requests',
           action: 'filter_needs_update',
         },

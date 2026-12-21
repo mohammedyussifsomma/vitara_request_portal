@@ -34,6 +34,7 @@ import {
 import { isValidHttpsUrl } from '@/domain/validation';
 import { analyzeIssuesWithFirebaseAi } from '@/lib/firebaseAi';
 import { InfoHint } from './HelpTooltip';
+import { useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
 import {
   DonutChart,
@@ -91,17 +92,6 @@ function issueStatusBadge(status: ReportIssueStatus): string {
   }
 }
 
-function formatShortDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 export function FieldIssuesTab({
   aiSettings,
   isLive,
@@ -110,6 +100,8 @@ export function FieldIssuesTab({
   onPromoteToRequest,
   onError,
 }: FieldIssuesTabProps) {
+  const { formatDateTime } = useLanguage();
+  const formatShortDate = formatDateTime;
   const [env, setEnv] = useState<IssuesEnvironment>('default');
   const [days, setDays] = useState<number>(30);
   const [subTab, setSubTab] = useState<IssuesSubTab>('overview');
@@ -676,7 +668,7 @@ export function FieldIssuesTab({
                                   problem: cluster.draftRequestProblem,
                                   team: cluster.suggestedTeam,
                                   priority: cluster.suggestedPriority,
-                                  source: 'Field Issues',
+                                  source: 'TreeSyt Field Issue',
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-full bg-[var(--pill-active-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
@@ -765,7 +757,7 @@ export function FieldIssuesTab({
                               problem: `Promoted from TreeSyt field report ${r.id}.\nReporter: ${r.userName} (${r.organisationName})\nDevice: ${r.platform} ${r.model} (OS ${r.osVersion}) · App v${r.appVersion}\n\nDescription:\n${r.description}`,
                               team: 'Ops',
                               priority: 'Requester scored P2',
-                              source: 'Field Issues',
+                              source: 'TreeSyt Field Issue',
                             })
                           }
                           className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"
@@ -863,6 +855,7 @@ export function FieldIssuesTab({
                                 problem: `${ep.method} ${ep.endpoint} recorded ${ep.count} failure(s) (error code ${ep.errorCodes.join(', ')}) affecting ${ep.affectedUsers} user(s).\n\nSample error: ${ep.sampleMessage}`,
                                 team: 'Engineering',
                                 priority: 'Requester scored P1',
+                                source: 'TreeSyt Field Issue',
                               })
                             }
                             className="font-semibold text-[var(--accent)] hover:underline cursor-pointer"

@@ -50,18 +50,30 @@ export function HelpTooltip({
   children,
   className = 'inline-flex items-center',
 }: HelpTooltipProps) {
-  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
   const tooltipId = useId();
+  const open = hovered || pinned;
 
   return (
     <span
       className={`relative ${className}`}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => {
+        setHovered(false);
+        setPinned(false);
+      }}
+      onFocus={() => setHovered(true)}
+      onBlur={() => {
+        setHovered(false);
+        setPinned(false);
+      }}
+      onTouchStart={() => setPinned((v) => !v)}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') setOpen(false);
+        if (e.key === 'Escape') {
+          setHovered(false);
+          setPinned(false);
+        }
       }}
     >
       <span

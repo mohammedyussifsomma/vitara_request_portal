@@ -395,7 +395,7 @@ const SEMANTIC_RULES: SemanticRule[] = [
     id: 'finance-pre',
     title: 'PRE Approvals, Payments & Commission Exports',
     category: 'Finance & PRE',
-    keywords: [/\bpre\b/i, /\bpres\b/i, /\bpayment\b/i, /\bcommission\b/i, /\breconcil/i, /\baggregator\b/i],
+    keywords: [/(?<![a-z0-9-])pres?(?![a-z0-9-])/i, /\bpayment\b/i, /\bcommission\b/i, /\breconcil/i, /\baggregator\b/i],
     suggestedTeam: 'Finance',
   },
   {

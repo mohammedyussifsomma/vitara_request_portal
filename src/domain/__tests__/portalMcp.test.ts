@@ -101,6 +101,7 @@ describe('Hover Explanations & In-Built Portal Tool Registry', () => {
 
     const adminCtx = makeContext({
       isAdmin: true,
+      isSuperAdmin: false,
       canViewProductHub: true,
       canViewAiTools: true,
       canExportData: true,
@@ -108,8 +109,21 @@ describe('Hover Explanations & In-Built Portal Tool Registry', () => {
     const adminTools = getAvailablePortalTools(adminCtx).map((t) => t.name);
     expect(adminTools).toContain('draft_prd_for_request');
     expect(adminTools).toContain('run_weekly_check');
-    expect(adminTools).toContain('test_connected_tool');
+    // H4: test_connected_tool is strictly Super Admin only (matches vrpTestConnector)
+    expect(adminTools).not.toContain('test_connected_tool');
     expect(adminTools).toContain('export_excel_workbook');
+
+    const superAdminCtx = makeContext({
+      isAdmin: true,
+      isSuperAdmin: true,
+      canViewProductHub: true,
+      canViewAiTools: true,
+      canExportData: true,
+    });
+    const superAdminTools = getAvailablePortalTools(superAdminCtx).map(
+      (t) => t.name
+    );
+    expect(superAdminTools).toContain('test_connected_tool');
   });
 
   it('drafts a structured, AI-scored request when a user explains an issue', async () => {

@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import {
-  ArrowRight,
   Lock,
   MailCheck,
   ShieldCheck,
@@ -10,6 +9,7 @@ import {
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -35,13 +35,14 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
   const { theme } = useTheme();
   const { t, lang } = useLanguage();
   const [showEmailForm, setShowEmailForm] = useState(false);
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signin');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [verificationSent, setVerificationSent] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
 
   const displayError = error || errorBanner;
 
@@ -63,11 +64,35 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
     if (!firebaseAuth) return;
     setError(null);
     setVerificationSent(false);
+    setResetSent(false);
 
     const normalizedEmail = email.trim().toLowerCase();
+    if (mode === 'reset') {
+      if (!normalizedEmail) {
+        setError(
+          lang === 'fr'
+            ? 'Veuillez saisir votre adresse e-mail professionnelle.'
+            : 'Please enter your work email address.'
+        );
+        return;
+      }
+      setLoading(true);
+      try {
+        await sendPasswordResetEmail(firebaseAuth, normalizedEmail);
+        setResetSent(true);
+      } catch (err) {
+        setError(extractErrorMessage(err));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (mode === 'signup' && !isAllowedWorkEmail(normalizedEmail)) {
       setError(
-        'Registration requires a verified @vitara.ag or @sommalife.com email.'
+        lang === 'fr'
+          ? 'L’inscription nécessite une adresse vérifiée @vitara.ag ou @sommalife.com.'
+          : 'Registration requires a verified @vitara.ag or @sommalife.com email.'
       );
       return;
     }
@@ -204,36 +229,55 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                 onSubmit={handleEmailSubmit}
                 className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
               >
-                <div className="flex rounded-xl bg-[var(--bg-elevated)] p-1 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('signin');
-                      setError(null);
-                    }}
-                    className={`flex-1 rounded-lg py-1.5 font-semibold cursor-pointer ${
-                      mode === 'signin'
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {t('signIn')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('signup');
-                      setError(null);
-                    }}
-                    className={`flex-1 rounded-lg py-1.5 font-semibold cursor-pointer ${
-                      mode === 'signup'
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {t('createAccount')}
-                  </button>
-                </div>
+                {mode !== 'reset' ? (
+                  <div className="flex rounded-xl bg-[var(--bg-elevated)] p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signin');
+                        setError(null);
+                        setResetSent(false);
+                      }}
+                      className={`flex-1 rounded-lg py-1.5 font-semibold cursor-pointer ${
+                        mode === 'signin'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {t('signIn')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signup');
+                        setError(null);
+                        setResetSent(false);
+                      }}
+                      className={`flex-1 rounded-lg py-1.5 font-semibold cursor-pointer ${
+                        mode === 'signup'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {t('createAccount')}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <h2 className="text-xs font-semibold text-[var(--text-primary)]">
+                      {t('resetPasswordTitle')}
+                    </h2>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {t('resetPasswordSub')}
+                    </p>
+                  </div>
+                )}
+
+                {resetSent && (
+                  <div className="rounded-xl px-3 py-2 text-xs badge-success">
+                    {t('resetEmailSent')}
+                  </div>
+                )}
 
                 {mode === 'signup' && (
                   <input
@@ -250,18 +294,36 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="nom@vitara.ag"
+                  placeholder={lang === 'fr' ? 'nom@vitara.ag' : 'name@vitara.ag'}
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={t('password')}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                />
+                {mode !== 'reset' && (
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={t('password')}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  />
+                )}
+
+                {mode === 'signin' && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('reset');
+                        setError(null);
+                        setResetSent(false);
+                      }}
+                      className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      {t('forgotPassword')}
+                    </button>
+                  </div>
+                )}
 
                 <button
                   type="submit"
@@ -270,27 +332,36 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                 >
                   {loading
                     ? t('connecting')
-                    : mode === 'signin'
-                      ? t('signIn')
-                      : t('createAccount')}
+                    : mode === 'reset'
+                      ? t('sendResetLink')
+                      : mode === 'signin'
+                        ? t('signIn')
+                        : t('createAccount')}
                 </button>
+
+                {mode === 'reset' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signin');
+                      setError(null);
+                      setResetSent(false);
+                    }}
+                    className="w-full text-center text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {t('backToSignIn')}
+                  </button>
+                )}
               </form>
             )}
           </div>
         )}
 
-        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4 text-[11px] text-[var(--text-muted)]">
-          <span className="inline-flex items-center gap-1">
+        <div className="flex items-center justify-center border-t border-[var(--border-subtle)] pt-4 text-[11px] text-[var(--text-muted)]">
+          <span className="inline-flex items-center gap-1.5">
             <Lock className="h-3 w-3" />
-            Protected Vitara Workspace
+            {t('protectedWorkspace')}
           </span>
-          <a
-            href="https://vitararequestportal-staging.web.app"
-            className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline"
-          >
-            Open Staging
-            <ArrowRight className="h-3 w-3" />
-          </a>
         </div>
       </div>
     </div>

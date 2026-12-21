@@ -184,13 +184,13 @@ function TutorialVisualPreview({
         <div className="space-y-2.5 rounded-2xl border border-white/15 bg-black/25 p-4 text-xs backdrop-blur-sm">
           <div className="flex items-center gap-2 font-semibold text-white">
             <Compass className="h-4 w-4 text-[#52e58f]" />
-            <span>Vision &rarr; PRDs &rarr; Sprint Rank</span>
+            <span>Vision &rarr; Product Specs &rarr; Sprint Rank</span>
           </div>
           <div className="space-y-1.5 text-[11px]">
             <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-2.5 py-2">
               <span className="inline-flex items-center gap-1.5 text-white/90">
                 <Layers className="h-3.5 w-3.5 text-[#52e58f]" />
-                Draft PRD with AI
+                Draft Product Spec with AI
               </span>
               <span className="font-mono-tabular text-[#52e58f]">1 click</span>
             </div>

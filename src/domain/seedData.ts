@@ -8,10 +8,14 @@ import {
   type HistoryEntry,
   type IntakeLogEntry,
   type PortalNotification,
+  type PortalPermission,
   type PrdDocument,
   type RequestRecord,
   type RoadmapItem,
+  type RoleInvite,
+  type TeamName,
   type UserProfile,
+  type UserRole,
   type VisionConfig,
 } from './types';
 
@@ -23,6 +27,85 @@ export const SANDBOX_ADMIN_UID = 'sandbox-product-admin';
 export const SANDBOX_ADMIN_NAME = 'Product Lead';
 export const SANDBOX_SUPER_ADMIN_UID = 'sandbox-super-admin';
 export const SANDBOX_SUPER_ADMIN_NAME = 'Mohammed Yussif';
+export const SANDBOX_CUSTOM_TESTER_UID = 'sandbox-custom-tester';
+export const SANDBOX_CUSTOM_TESTER_NAME = 'Kouadio Yao';
+
+export const STAGING_DUMMY_PASSWORD = 'staging123';
+
+export interface StagingDummyAccount {
+  id: string;
+  uid: string;
+  displayName: string;
+  email: string;
+  role: UserRole;
+  unit: TeamName | null;
+  permissions: PortalPermission[];
+  taglineEn: string;
+  taglineFr: string;
+}
+
+export const STAGING_DUMMY_ACCOUNTS: StagingDummyAccount[] = [
+  {
+    id: 'dummy-employee',
+    uid: SANDBOX_EMPLOYEE_UID,
+    displayName: SANDBOX_EMPLOYEE_NAME,
+    email: 'ama.boateng@vitara.ag',
+    role: 'employee',
+    unit: 'Ops',
+    permissions: [],
+    taglineEn: 'Submit, search, watch & withdraw own requests',
+    taglineFr: 'Soumettre, rechercher, suivre et retirer ses demandes',
+  },
+  {
+    id: 'dummy-unit-lead',
+    uid: SANDBOX_UNIT_LEAD_UID,
+    displayName: SANDBOX_UNIT_LEAD_NAME,
+    email: 'senyo.dordzi@vitara.ag',
+    role: 'unit_lead',
+    unit: 'Finance',
+    permissions: ['view_vision', 'export_data'],
+    taglineEn: 'Confirm or flag Finance unit impacts + view Vision & exports',
+    taglineFr: 'Valider/signaler les impacts Finance + voir Vision et exports',
+  },
+  {
+    id: 'dummy-custom-tester',
+    uid: SANDBOX_CUSTOM_TESTER_UID,
+    displayName: SANDBOX_CUSTOM_TESTER_NAME,
+    email: 'tester@vitara.ag',
+    role: 'employee',
+    unit: 'Logistics',
+    permissions: [
+      'view_vision',
+      'view_field_issues',
+      'promote_field_issues',
+      'export_data',
+    ],
+    taglineEn: 'Custom-permission tester (Field Issues, Promote & Exports)',
+    taglineFr: 'Testeur permissions personnalisées (Incidents, Promotion, Exports)',
+  },
+  {
+    id: 'dummy-admin',
+    uid: SANDBOX_ADMIN_UID,
+    displayName: SANDBOX_ADMIN_NAME,
+    email: 'product.lead@vitara.ag',
+    role: 'admin',
+    unit: 'Product Committee',
+    permissions: [...PORTAL_PERMISSIONS],
+    taglineEn: 'Update status/timing, manage Specs, Roadmap, Vision & Field Issues',
+    taglineFr: 'Gérer statuts, délais, Spécifications, Feuille de route et Incidents',
+  },
+  {
+    id: 'dummy-super-admin',
+    uid: SANDBOX_SUPER_ADMIN_UID,
+    displayName: SANDBOX_SUPER_ADMIN_NAME,
+    email: 'mohammedyussif@vitara.ag',
+    role: 'super_admin',
+    unit: null,
+    permissions: [...PORTAL_PERMISSIONS],
+    taglineEn: 'Primary Super Admin — full access, roles, invites & connected tools',
+    taglineFr: 'Super Admin principal — accès complet, rôles, invitations et outils',
+  },
+];
 
 export const SEED_VISION: VisionConfig = {
   id: 'active',
@@ -74,7 +157,7 @@ export const SEED_VISION: VisionConfig = {
       id: 'vp-3',
       title: 'Donor & Compliance-Grade Field Traceability',
       description:
-        'Deliver auditable farmer card tracking and conservation reporting while protecting PII under Vitara data-handling rules.',
+        'Deliver auditable farmer card tracking and conservation reporting while protecting personal details under Vitara data-handling rules.',
       ownerTeam: 'BD',
       weight: 20,
       keywords: [
@@ -116,7 +199,7 @@ One single source of truth in TreeSyt from farm-gate purchase request to warehou
 ## Ranked Priority Pillars
 1. **Inventory Integrity (35%)** — Bag-level QR traceability, Inventory Officer PRE ownership, and live warehouse stock balances.
 2. **Finance Reconciliation (30%)** — Complete PRE exports, sequential Logistics → Finance → Head of Finance Ops approvals, and farmer payout SMS confirmation.
-3. **Donor & Compliance Traceability (20%)** — FAA NFC farmer card tracking ahead of 31 Jan deadline, Green Tracker metrics, zero unmasked PII exports.
+3. **Donor & Compliance Traceability (20%)** — FAA NFC farmer card tracking ahead of 31 Jan deadline, Green Tracker metrics, zero unmasked personal-detail exports.
 4. **Offline Field Reliability (15%)** — Durable offline photo sync queues and purchase-request handover gates.`,
   externalDocUrl: null,
   updatedAt: '2026-12-10T09:00:00Z',
@@ -263,7 +346,7 @@ export const SEED_FRAMEWORK: DecisionFramework = {
       id: 'crit-compliance',
       name: 'Compliance & Data-Handling Safety',
       weight: 15,
-      description: 'Adherence to Vitara PII, stock audit, and approval controls.',
+      description: 'Adherence to Vitara personal-details, stock audit, and approval controls.',
       scaleGuide: '90 Clean · 50 Needs compliance gate · <20 Violates policy',
     },
     {
@@ -895,7 +978,7 @@ const BASE_SEED_REQUESTS: Omit<RequestRecord, 'aiAssessment'>[] = [
         status: 'flagged',
         leadName: 'Abena Siaw Kyeremeh',
         leadUid: 'seed-abena',
-        note: 'Blocked by Vitara PII policy.',
+        note: 'Blocked by Vitara data-handling policy.',
         updatedAt: '2026-12-14T15:00:00Z',
       },
     ],
@@ -976,6 +1059,113 @@ const BASE_SEED_REQUESTS: Omit<RequestRecord, 'aiAssessment'>[] = [
     watchers: [],
     linkedPrdIds: ['prd-001'],
     linkedRoadmapId: 'rm-l02',
+  },
+  {
+    id: 'seed-req-106',
+    displayId: 'REQ-106',
+    title: 'Restricted dual-approval threshold for inter-warehouse stock write-offs',
+    problem:
+      'Finance leadership requested a confidential approval threshold and audit alert whenever inter-warehouse write-offs exceed seasonal variance limits.',
+    team: 'Finance',
+    requesterUid: SANDBOX_UNIT_LEAD_UID,
+    requesterName: SANDBOX_UNIT_LEAD_NAME,
+    source: 'VitaraRequestPortal',
+    status: 'Under review',
+    priority: 'Requester scored P1',
+    roadmapLink: 'L1 · Complete inventory management system in TreeSyt',
+    timingType: 'provisional',
+    timingLabel: 'Proposed: Mid-January 2027',
+    timingEndDate: '2027-01-22',
+    nextReview: null,
+    complianceCheck: true,
+    complianceNote:
+      'Restricted financial control change — requires Finance & Ops Unit Lead confirmation before build.',
+    visibility: 'restricted',
+    latestUpdate:
+      'Restricted to Finance, Ops Unit Leads, and Product Admins while control thresholds are finalized.',
+    latestUpdateAt: '2026-12-19T15:00:00Z',
+    latestUpdateBy: 'Product Team',
+    createdAt: '2026-12-17T10:20:00Z',
+    updatedAt: '2026-12-19T15:00:00Z',
+    impactedUnits: [
+      {
+        unit: 'Finance',
+        status: 'confirmed',
+        leadName: SANDBOX_UNIT_LEAD_NAME,
+        leadUid: SANDBOX_UNIT_LEAD_UID,
+        note: 'Thresholds approved by Finance Ops.',
+        updatedAt: '2026-12-19T16:10:00Z',
+      },
+      {
+        unit: 'Ops',
+        status: 'pending',
+        leadName: null,
+        leadUid: null,
+        note: null,
+        updatedAt: null,
+      },
+      {
+        unit: 'Logistics',
+        status: 'pending',
+        leadName: null,
+        leadUid: null,
+        note: null,
+        updatedAt: null,
+      },
+    ],
+    impactedUnitNames: ['Finance', 'Ops', 'Logistics'],
+    watchers: [SANDBOX_UNIT_LEAD_UID, SANDBOX_ADMIN_UID, SANDBOX_SUPER_ADMIN_UID],
+    linkedPrdIds: ['prd-001', 'prd-003'],
+    linkedRoadmapId: 'rm-l1',
+  },
+  {
+    id: 'seed-req-107',
+    displayId: 'REQ-107',
+    title: 'Offline French receipts & XOF currency summaries for West Africa hubs',
+    problem:
+      'Field hubs in Côte d’Ivoire, Burkina Faso, Benin, and Togo need offline mobile purchase receipts formatted in French with XOF totals.\n\nExpected outcome: Instant bilingual receipt preview and print/SMS summary without connectivity.',
+    team: 'Ops',
+    requesterUid: SANDBOX_CUSTOM_TESTER_UID,
+    requesterName: SANDBOX_CUSTOM_TESTER_NAME,
+    source: 'Google Form',
+    status: 'Submitted',
+    priority: 'Requester scored P2',
+    roadmapLink: null,
+    timingType: 'not_estimated',
+    timingLabel: null,
+    timingEndDate: null,
+    nextReview: 'Next weekly triage',
+    complianceCheck: false,
+    complianceNote: null,
+    visibility: 'team',
+    latestUpdate:
+      'Submitted via TREESYT Feature Request Google Form and queued for triage.',
+    latestUpdateAt: '2026-12-21T08:40:00Z',
+    latestUpdateBy: SANDBOX_CUSTOM_TESTER_NAME,
+    createdAt: '2026-12-21T08:40:00Z',
+    updatedAt: '2026-12-21T08:40:00Z',
+    impactedUnits: [
+      {
+        unit: 'Ops',
+        status: 'pending',
+        leadName: null,
+        leadUid: null,
+        note: null,
+        updatedAt: null,
+      },
+      {
+        unit: 'Finance',
+        status: 'pending',
+        leadName: null,
+        leadUid: null,
+        note: null,
+        updatedAt: null,
+      },
+    ],
+    impactedUnitNames: ['Ops', 'Finance'],
+    watchers: [SANDBOX_CUSTOM_TESTER_UID, SANDBOX_ADMIN_UID],
+    linkedPrdIds: [],
+    linkedRoadmapId: null,
   },
 ];
 
@@ -1182,6 +1372,40 @@ export const SEED_HISTORY: Record<string, HistoryEntry[]> = {
       createdAt: '2026-11-28T10:30:00Z',
     },
   ],
+  'seed-req-106': [
+    {
+      id: 'h-106-2',
+      type: 'unit_impact',
+      actorUid: SANDBOX_UNIT_LEAD_UID,
+      actorName: SANDBOX_UNIT_LEAD_NAME,
+      actorRole: 'unit_lead',
+      reason: 'Thresholds approved by Finance Ops.',
+      changes: [{ field: 'unit:Finance', from: 'pending', to: 'confirmed' }],
+      createdAt: '2026-12-19T16:10:00Z',
+    },
+    {
+      id: 'h-106-1',
+      type: 'created',
+      actorUid: SANDBOX_UNIT_LEAD_UID,
+      actorName: SANDBOX_UNIT_LEAD_NAME,
+      actorRole: 'unit_lead',
+      reason: 'Submitted via VitaraRequestPortal (Restricted)',
+      changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+      createdAt: '2026-12-17T10:20:00Z',
+    },
+  ],
+  'seed-req-107': [
+    {
+      id: 'h-107-1',
+      type: 'created',
+      actorUid: SANDBOX_CUSTOM_TESTER_UID,
+      actorName: SANDBOX_CUSTOM_TESTER_NAME,
+      actorRole: 'employee',
+      reason: 'Submitted via TREESYT Feature Request Google Form',
+      changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+      createdAt: '2026-12-21T08:40:00Z',
+    },
+  ],
 };
 
 export const SEED_NOTIFICATIONS: PortalNotification[] = [
@@ -1232,9 +1456,57 @@ export const SEED_NOTIFICATIONS: PortalNotification[] = [
     read: true,
     createdAt: '2026-12-16T16:45:00Z',
   },
+  {
+    id: 'notif-5',
+    recipientUid: SANDBOX_CUSTOM_TESTER_UID,
+    type: 'status_evolution',
+    requestId: 'seed-req-107',
+    requestDisplayId: 'REQ-107',
+    requestTitle: 'Offline French receipts & XOF currency summaries for West Africa hubs',
+    message:
+      'Your TREESYT Feature Request was logged and scored 78/100. Queued for weekly review.',
+    read: false,
+    createdAt: '2026-12-21T08:42:00Z',
+  },
+  {
+    id: 'notif-6',
+    recipientUid: SANDBOX_ADMIN_UID,
+    type: 'unit_confirmed',
+    requestId: 'seed-req-106',
+    requestDisplayId: 'REQ-106',
+    requestTitle: 'Restricted dual-approval threshold for inter-warehouse stock write-offs',
+    message:
+      'Finance Unit Lead (Senyo Dordzi) confirmed REQ-106: Thresholds approved by Finance Ops.',
+    read: false,
+    createdAt: '2026-12-19T16:10:00Z',
+  },
+  {
+    id: 'notif-7',
+    recipientUid: SANDBOX_SUPER_ADMIN_UID,
+    type: 'status_evolution',
+    requestId: 'seed-l1',
+    requestDisplayId: 'L1',
+    requestTitle:
+      'End-to-end inventory management in TreeSyt (bag-level QR, balances, transfers, reconciliation)',
+    message:
+      'Finance Unit Lead flagged inter-warehouse stock adjustment rules on L1 for executive sign-off.',
+    read: false,
+    createdAt: '2026-12-20T17:15:00Z',
+  },
 ];
 
 export const SEED_INTAKE_LOGS: IntakeLogEntry[] = [
+  {
+    id: 'intake-0',
+    source: 'Google Form',
+    displayId: 'REQ-107',
+    title: 'Offline French receipts & XOF currency summaries for West Africa hubs',
+    team: 'Ops',
+    requesterName: SANDBOX_CUSTOM_TESTER_NAME,
+    aiScore: 78,
+    status: 'accepted',
+    createdAt: '2026-12-21T08:40:00Z',
+  },
   {
     id: 'intake-1',
     source: 'Portal',
@@ -1274,6 +1546,34 @@ export const SEED_USERS: UserProfile[] = [
   {
     uid: SANDBOX_SUPER_ADMIN_UID,
     displayName: 'Mohammed Yussif',
+    email: 'mohammedyussif@vitara.ag',
+    role: 'super_admin',
+    unit: null,
+    permissions: [...PORTAL_PERMISSIONS],
+    updatedAt: '2026-12-21T09:00:00Z',
+  },
+  {
+    uid: 'seed-francisca',
+    displayName: 'Francisca',
+    email: 'francisca@vitara.ag',
+    role: 'super_admin',
+    unit: null,
+    permissions: [...PORTAL_PERMISSIONS],
+    updatedAt: '2026-12-21T09:00:00Z',
+  },
+  {
+    uid: 'seed-benjamin',
+    displayName: 'Benjamin',
+    email: 'benjamin@vitara.ag',
+    role: 'super_admin',
+    unit: null,
+    permissions: [...PORTAL_PERMISSIONS],
+    updatedAt: '2026-12-21T09:00:00Z',
+  },
+  {
+    uid: 'seed-douglas',
+    displayName: 'Douglas',
+    email: 'douglas@vitara.ag',
     role: 'super_admin',
     unit: null,
     permissions: [...PORTAL_PERMISSIONS],
@@ -1282,6 +1582,7 @@ export const SEED_USERS: UserProfile[] = [
   {
     uid: SANDBOX_ADMIN_UID,
     displayName: 'Product Lead',
+    email: 'product.lead@vitara.ag',
     role: 'admin',
     unit: 'Product Committee',
     permissions: [...PORTAL_PERMISSIONS],
@@ -1290,6 +1591,7 @@ export const SEED_USERS: UserProfile[] = [
   {
     uid: SANDBOX_UNIT_LEAD_UID,
     displayName: 'Senyo Dordzi',
+    email: 'senyo.dordzi@vitara.ag',
     role: 'unit_lead',
     unit: 'Finance',
     permissions: ['view_vision', 'export_data'],
@@ -1298,18 +1600,57 @@ export const SEED_USERS: UserProfile[] = [
   {
     uid: 'seed-michael',
     displayName: 'Michael Kyei',
+    email: 'michael.kyei@vitara.ag',
     role: 'unit_lead',
     unit: 'Logistics',
     permissions: ['view_vision', 'view_field_issues', 'export_data'],
     updatedAt: '2026-12-10T09:00:00Z',
   },
   {
+    uid: SANDBOX_CUSTOM_TESTER_UID,
+    displayName: SANDBOX_CUSTOM_TESTER_NAME,
+    email: 'tester@vitara.ag',
+    role: 'employee',
+    unit: 'Logistics',
+    permissions: [
+      'view_vision',
+      'view_field_issues',
+      'promote_field_issues',
+      'export_data',
+    ],
+    updatedAt: '2026-12-20T12:00:00Z',
+  },
+  {
     uid: SANDBOX_EMPLOYEE_UID,
     displayName: 'Ama Boateng',
+    email: 'ama.boateng@vitara.ag',
     role: 'employee',
     unit: 'Ops',
     permissions: [],
     updatedAt: '2026-12-20T09:00:00Z',
+  },
+];
+
+export const SEED_ROLE_INVITES: RoleInvite[] = [
+  {
+    id: 'inv_seed_ops_lead',
+    email: 'aminata.diallo@vitara.ag',
+    displayName: 'Aminata Diallo',
+    role: 'unit_lead',
+    unit: 'Ops',
+    permissions: ['view_vision', 'view_field_issues', 'export_data'],
+    invitedBy: 'Mohammed Yussif',
+    updatedAt: '2026-12-21T08:00:00Z',
+  },
+  {
+    id: 'inv_seed_product_admin',
+    email: 'kwame.mensah@vitara.ag',
+    displayName: 'Kwame Mensah',
+    role: 'admin',
+    unit: null,
+    permissions: [...PORTAL_PERMISSIONS],
+    invitedBy: 'Mohammed Yussif',
+    updatedAt: '2026-12-20T16:30:00Z',
   },
 ];
 
@@ -1363,14 +1704,27 @@ export const SEED_CONNECTORS: ConnectorPublicConfig[] = [
     updatedAt: '2026-12-20T14:10:00Z',
   },
   {
-    id: 'conn-webhook-zapier',
-    name: 'Automation Bridge (Zapier / Make / ClickUp)',
-    provider: 'generic_webhook',
+    id: 'conn-slack-product',
+    name: 'Product & Engineering Slack',
+    provider: 'slack',
+    enabled: true,
+    maskedUrl: 'https://hooks.slack.com/services/T04VIT***/B09REQ/***',
+    events: ['request.created', 'request.updated', 'digest.stale_requests'],
+    teamFilter: 'ALL',
+    hasSigningSecret: false,
+    lastStatus: 'ok',
+    lastDispatchedAt: '2026-12-21T09:05:00Z',
+    updatedAt: '2026-12-21T09:05:00Z',
+  },
+  {
+    id: 'conn-teams-finance',
+    name: 'Finance & Ops Teams Channel',
+    provider: 'microsoft_teams',
     enabled: false,
-    maskedUrl: 'https://hooks.zapier.com/hooks/catch/198***',
-    events: ['request.created', 'unit.impact_requested'],
-    teamFilter: 'Engineering',
-    hasSigningSecret: true,
+    maskedUrl: 'https://vitara.webhook.office.com/webhookb2/f8a2***',
+    events: ['unit.impact_requested', 'unit.impact_responded'],
+    teamFilter: 'Finance',
+    hasSigningSecret: false,
     lastStatus: 'never',
     lastDispatchedAt: null,
     updatedAt: '2026-12-19T12:00:00Z',
@@ -1385,9 +1739,9 @@ export const SEED_AUTOMATION_LOGS: AutomationLogEntry[] = [
     provider: 'google_chat',
     event: 'request.created',
     status: 'sent',
-    detail: 'Delivered Google Chat Card v2 for REQ-011 (AI Score 72/100).',
-    requestDisplayId: 'REQ-011',
-    createdAt: '2026-12-20T14:10:05Z',
+    detail: 'Delivered Google Chat notification for REQ-107 (AI Score 78/100).',
+    requestDisplayId: 'REQ-107',
+    createdAt: '2026-12-21T08:40:05Z',
   },
   {
     id: 'alog-2',
@@ -1396,18 +1750,18 @@ export const SEED_AUTOMATION_LOGS: AutomationLogEntry[] = [
     provider: 'google_sheets',
     event: 'request.updated',
     status: 'sent',
-    detail: 'Upserted row REQ-012 (Status: Planned · Committed 15 Jan 2027).',
+    detail: 'Updated row REQ-012 (Status: Planned · Committed 15 Jan 2027).',
     requestDisplayId: 'REQ-012',
     createdAt: '2026-12-16T16:45:10Z',
   },
   {
     id: 'alog-3',
     connectorId: 'scheduled_sweep',
-    connectorName: 'Weekly Monday Automation Sweep',
+    connectorName: 'Weekly Monday Check',
     provider: 'scheduled_sweep',
     event: 'digest.stale_requests',
     status: 'sent',
-    detail: 'Flagged 5 stale estimates & notified 2 Unit Leads.',
+    detail: 'Flagged 4 overdue estimates & notified 2 Unit Leads.',
     requestDisplayId: null,
     createdAt: '2026-12-21T09:00:00Z',
   },

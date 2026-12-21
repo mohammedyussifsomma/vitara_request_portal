@@ -14,7 +14,9 @@ import {
   PRODUCT_EDITABLE_STATUSES,
   updateRequestSchema,
 } from '@/domain/validation';
+import { translateStatus, translateTeam } from '@/domain/i18n';
 import { extractErrorMessage } from '@/lib/api';
+import { useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
 
 interface UpdateRequestModalProps {
@@ -50,6 +52,7 @@ export function UpdateRequestModal({
   onClose,
   onSave,
 }: UpdateRequestModalProps) {
+  const { lang } = useLanguage();
   const [status, setStatus] = useState<RequestRecord['status']>('Under review');
   const [timingType, setTimingType] = useState<TimingType>('not_estimated');
   const [timingLabel, setTimingLabel] = useState('');
@@ -96,6 +99,8 @@ export function UpdateRequestModal({
       setTimingLabel('');
       setTimingEndDate('');
       setNextReview('');
+    } else if (nextStatus === 'Done') {
+      setNextReview('');
     }
   };
 
@@ -126,11 +131,12 @@ export function UpdateRequestModal({
     setError(null);
 
     const isDeclined = status === 'Declined';
+    const isDone = status === 'Done';
     const effectiveTimingType: TimingType = isDeclined
       ? 'not_estimated'
       : timingType;
     const effectiveNextReview =
-      isDeclined || effectiveTimingType !== 'not_estimated'
+      isDeclined || isDone || effectiveTimingType !== 'not_estimated'
         ? null
         : nextReview || null;
 
@@ -193,7 +199,9 @@ export function UpdateRequestModal({
                 id="update-request-title"
                 className="mt-0.5 font-serif-editorial text-xl font-medium text-[var(--text-primary)]"
               >
-                Update status, timing &amp; roadmap links
+                {lang === 'fr'
+                  ? 'Mettre à jour statut, délais et liens'
+                  : 'Update status, timing & roadmap links'}
               </h2>
             </div>
             <button
@@ -223,7 +231,7 @@ export function UpdateRequestModal({
                 >
                   {PRODUCT_EDITABLE_STATUSES.map((s) => (
                     <option key={s} value={s}>
-                      {s}
+                      {translateStatus(s, lang)}
                     </option>
                   ))}
                 </select>
@@ -245,9 +253,15 @@ export function UpdateRequestModal({
 
             {status === 'Declined' ? (
               <div className="rounded-xl p-3 text-xs badge-warning">
-                Declined requests automatically clear timing estimates and next
-                review dates. Provide a clear explanation below (minimum 10
-                characters).
+                {lang === 'fr'
+                  ? 'Les demandes refusées effacent automatiquement les estimations et dates de revue. Fournissez une explication claire ci-dessous (au moins 10 caractères).'
+                  : 'Declined requests automatically clear timing estimates and next review dates. Provide a clear explanation below (minimum 10 characters).'}
+              </div>
+            ) : status === 'Done' ? (
+              <div className="rounded-xl p-3 text-xs badge-success">
+                {lang === 'fr'
+                  ? 'Cette demande est marquée Terminée. Les champs de prochaine revue sont automatiquement effacés.'
+                  : 'This request is marked Done. Next review reminders are automatically cleared.'}
               </div>
             ) : (
               <>
@@ -315,7 +329,9 @@ export function UpdateRequestModal({
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                        Window end date (for staleness alerts)
+                        {lang === 'fr'
+                          ? 'Date de fin estimée (pour les rappels de mise à jour)'
+                          : 'Window end date (for needs-update alerts)'}
                       </label>
                       <input
                         type="date"
@@ -372,7 +388,9 @@ export function UpdateRequestModal({
             {prds.length > 0 && (
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                  Linked PRDs
+                  {lang === 'fr'
+                    ? 'Spécifications produit liées'
+                    : 'Linked Product Specs'}
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   {prds.map((p) => {
@@ -419,7 +437,7 @@ export function UpdateRequestModal({
                           : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                       }`}
                     >
-                      {u}
+                      {translateTeam(u, lang)}
                     </button>
                   );
                 })}

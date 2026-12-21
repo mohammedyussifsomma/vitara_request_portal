@@ -34,7 +34,9 @@ import {
   getTimingExplanation,
 } from '@/domain/explanations';
 import {
+  formatHistoryFieldLabel,
   translatePriority,
+  translateRole,
   translateStatus,
   translateTeam,
   translateTier,
@@ -328,7 +330,7 @@ export function RequestsTab({
         label: translateTeam(team, lang),
         shortLabel: shortMap[team] ?? team.slice(0, 5),
         values: { open, review, done },
-        total: teamReqs.length,
+        total: open + review + done,
         hint:
           lang === 'fr'
             ? `Cliquez pour filtrer les demandes de ${translateTeam(team, 'fr')}.`
@@ -607,7 +609,7 @@ export function RequestsTab({
         .map(sanitizeCsvCell)
         .join(',')
     );
-    const csv = [headers.map(sanitizeCsvCell).join(','), ...rows].join('\n');
+    const csv = `\uFEFF${[headers.map(sanitizeCsvCell).join(','), ...rows].join('\n')}`;
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1191,7 +1193,7 @@ export function RequestsTab({
                         <div className="mt-4 flex items-start justify-between gap-3">
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-semibold text-[var(--text-secondary)]">
-                              {req.team} · {req.requesterName}
+                              {translateTeam(req.team, lang)} · {req.requesterName}
                             </div>
                             <h2
                               onClick={() => onSelectRequest(req.id)}
@@ -1971,7 +1973,7 @@ export function RequestsTab({
                               {entry.actorName}
                             </span>
                             <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium">
-                              {ROLE_LABELS[entry.actorRole] ?? entry.actorRole}
+                              {translateRole(entry.actorRole, lang)}
                             </span>
                             <span>·</span>
                             <span>{formatDate(entry.createdAt)}</span>
@@ -1986,7 +1988,7 @@ export function RequestsTab({
                                   key={idx}
                                   className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]"
                                 >
-                                  {ch.field}: {ch.from} → {ch.to}
+                                  {formatHistoryFieldLabel(ch.field, lang)}: {ch.from} → {ch.to}
                                 </span>
                               ))}
                             </div>

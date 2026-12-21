@@ -12,6 +12,7 @@ import {
   Compass,
   ExternalLink,
   FileSpreadsheet,
+  FlaskConical,
   HelpCircle,
   Inbox,
   Layers,
@@ -24,12 +25,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
+import { CONCEPT_EXPLANATIONS, getConceptExplanation } from '@/domain/explanations';
 import {
+  PORTAL_LOCALES,
   translateRole,
   translateStatus,
   translateTeam,
 } from '@/domain/i18n';
+import { STAGING_DUMMY_ACCOUNTS } from '@/domain/seedData';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import {
   DEFAULT_ONBOARDING_STATE,
@@ -109,7 +112,7 @@ const PortalChatbot = dynamic(
 export function PortalShell() {
   const state = usePortalState();
   const { theme, setTheme } = useTheme();
-  const { locale, lang, localeMeta, t } = useLanguage();
+  const { locale, setLocale, lang, localeMeta, t } = useLanguage();
 
   const [activeTab, setActiveTab] = useState<PortalTab>('requests');
   // Start with null so live unseeded DB never triggers PERMISSION_DENIED on history listener
@@ -139,27 +142,87 @@ export function PortalShell() {
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [chatbotOpen, setChatbotOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const langMenuRef = useRef<HTMLDivElement>(null);
+  const deepLinkAppliedRef = useRef(false);
   const [requestedSignal, setRequestedSignal] = useState<{
     signal: 'needs_update' | 'unit_check';
     nonce: number;
   } | null>(null);
 
   useEffect(() => {
-    setOnboarding(loadOnboardingState());
+    const loaded = loadOnboardingState();
+    setOnboarding(loaded);
     setOnboardingHydrated(true);
+    // M8: Auto-launch onboarding tour once for first-time visitors (unless deep-linked to a specific request)
+    if (typeof window !== 'undefined') {
+      const hasReqParam = new URLSearchParams(window.location.search).has('req');
+      if (!loaded.hasSeenTutorial && !hasReqParam) {
+        setTutorialOpen(true);
+      }
+    }
   }, []);
 
+  // Deep-linking: auto-open /?req=REQ-104 (by displayId or Firestore id) when requests load
   useEffect(() => {
-    if (!menuOpen) return;
+    if (deepLinkAppliedRef.current || typeof window === 'undefined') return;
+    const reqParam = new URLSearchParams(window.location.search)
+      .get('req')
+      ?.trim();
+    if (!reqParam || state.requests.length === 0) return;
+    const lower = reqParam.toLowerCase();
+    const matched = state.requests.find(
+      (r) =>
+        r.displayId.toLowerCase() === lower || r.id.toLowerCase() === lower
+    );
+    if (matched) {
+      deepLinkAppliedRef.current = true;
+      setActiveTab('requests');
+      setSelectedRequestId(matched.id);
+    }
+  }, [state.requests]);
+
+  // Keep URL query ?req=<displayId> cleanly synced when opening/closing Request Details
+  const handleSelectRequest = useCallback(
+    (reqId: string | null) => {
+      setSelectedRequestId(reqId);
+      if (typeof window === 'undefined') return;
+      try {
+        const url = new URL(window.location.href);
+        if (reqId) {
+          const found = state.requests.find((r) => r.id === reqId);
+          url.searchParams.set('req', found ? found.displayId : reqId);
+        } else {
+          url.searchParams.delete('req');
+        }
+        window.history.replaceState(null, '', url.pathname + url.search);
+      } catch {
+        // Ignore history errors in restricted environments
+      }
+    },
+    [state.requests]
+  );
+
+  useEffect(() => {
+    if (!menuOpen && !langMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
+      if (
+        langMenuRef.current &&
+        !langMenuRef.current.contains(e.target as Node)
+      ) {
+        setLangMenuOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setLangMenuOpen(false);
+      }
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
@@ -167,7 +230,7 @@ export function PortalShell() {
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [menuOpen]);
+  }, [menuOpen, langMenuOpen]);
 
   const updateOnboarding = (
     updater: (prev: OnboardingState) => OnboardingState
@@ -506,10 +569,13 @@ export function PortalShell() {
     ]
   );
 
-  const jumpToRequest = useCallback((requestId: string) => {
-    setActiveTab('requests');
-    setSelectedRequestId(requestId);
-  }, []);
+  const jumpToRequest = useCallback(
+    (requestId: string) => {
+      setActiveTab('requests');
+      handleSelectRequest(requestId);
+    },
+    [handleSelectRequest]
+  );
 
   const resetTopFilters = useCallback(() => {
     setSearch('');
@@ -527,6 +593,7 @@ export function PortalShell() {
       lang,
       isLive: state.isLive,
       isAdmin: state.isAdmin,
+      isSuperAdmin: state.isSuperAdmin,
       canViewVision: state.canViewVision,
       canViewProductHub: state.canViewProductHub,
       canViewFieldIssues: state.canViewFieldIssues,
@@ -557,6 +624,7 @@ export function PortalShell() {
       state.persona.displayName,
       state.isLive,
       state.isAdmin,
+      state.isSuperAdmin,
       state.canViewVision,
       state.canViewProductHub,
       state.canViewFieldIssues,
@@ -681,11 +749,11 @@ export function PortalShell() {
               })}
             </nav>
 
-            {/* Right Controls: Ask AI + Notification Bell + Account/Preferences Menu */}
+            {/* Right Controls: Ask AI + Quick Language Selector + Help Tour + Notification Bell + Account Menu */}
             <div className="flex shrink-0 items-center gap-2">
               <HelpTooltip
-                title={CONCEPT_EXPLANATIONS.assistant_chatbot.title}
-                content={CONCEPT_EXPLANATIONS.assistant_chatbot.body}
+                title={getConceptExplanation('assistant_chatbot', lang).title}
+                content={getConceptExplanation('assistant_chatbot', lang).body}
                 placement="bottom"
                 align="end"
               >
@@ -709,17 +777,73 @@ export function PortalShell() {
                 </button>
               </HelpTooltip>
 
-              <span
-                className="hidden rounded-full border px-2 py-1 font-mono-tabular text-[10px] font-semibold md:inline-flex items-center gap-1"
+              {/* Clickable Quick Language / Country Pill */}
+              <div ref={langMenuRef} className="relative hidden md:block">
+                <button
+                  type="button"
+                  onClick={() => setLangMenuOpen((v) => !v)}
+                  aria-expanded={langMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label={t('languageLabel')}
+                  title={localeMeta.label}
+                  className="inline-flex h-8 items-center gap-1 rounded-full border px-2.5 font-mono-tabular text-[10px] font-semibold transition-opacity hover:opacity-90 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--header-surface)',
+                    borderColor: 'var(--header-border)',
+                    color: 'var(--header-text)',
+                  }}
+                >
+                  <span>
+                    {localeMeta.flag} {localeMeta.shortTag}
+                  </span>
+                  <ChevronDown className="h-3 w-3 opacity-75" />
+                </button>
+                {langMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 z-50 mt-2 w-60 max-h-80 overflow-y-auto rounded-2xl surface-card p-1.5 text-xs text-[var(--text-primary)] shadow-lg animate-tooltip-pop"
+                  >
+                    {PORTAL_LOCALES.map((loc) => (
+                      <button
+                        key={loc.code}
+                        type="button"
+                        onClick={() => {
+                          setLocale(loc.code);
+                          setLangMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                          locale === loc.code
+                            ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                            : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                        }`}
+                      >
+                        <span>
+                          {loc.flag} {loc.label}
+                        </span>
+                        <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                          {loc.shortTag}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Persistent ? Help / Interactive Tour Button (M8) */}
+              <button
+                type="button"
+                onClick={() => setTutorialOpen(true)}
+                aria-label={t('portalTour')}
+                title={t('portalTour')}
+                className="flex h-8 w-8 items-center justify-center rounded-full border transition-colors hover:opacity-90 cursor-pointer"
                 style={{
                   backgroundColor: 'var(--header-surface)',
                   borderColor: 'var(--header-border)',
                   color: 'var(--header-text)',
                 }}
-                title={localeMeta.label}
               >
-                {localeMeta.flag} {localeMeta.shortTag}
-              </span>
+                <HelpCircle className="h-3.5 w-3.5" />
+              </button>
 
               <button
                 type="button"
@@ -765,11 +889,11 @@ export function PortalShell() {
                     }`}
                   />
                   <span className="max-w-[115px] truncate">
-                    {state.isLive
+                    {state.isLive || state.stagingDummyAccount
                       ? state.persona.displayName
-                      : ROLE_LABELS[state.persona.role]}
+                      : translateRole(state.persona.role, lang)}
                   </span>
-                  {state.isLive && (
+                  {(state.isLive || state.stagingDummyAccount) && (
                     <span
                       className="hidden rounded-full px-1.5 py-0.5 text-[10px] font-semibold sm:inline"
                       style={{
@@ -777,7 +901,7 @@ export function PortalShell() {
                         color: 'var(--header-accent)',
                       }}
                     >
-                      {ROLE_LABELS[state.persona.role]}
+                      {translateRole(state.persona.role, lang)}
                     </span>
                   )}
                   <ChevronDown className="h-3.5 w-3.5 opacity-75" />
@@ -793,12 +917,16 @@ export function PortalShell() {
                         {state.persona.displayName}
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">
-                        {ROLE_LABELS[state.persona.role]}
-                        {state.persona.unit ? ` · ${state.persona.unit}` : ''}
+                        {translateRole(state.persona.role, lang)}
+                        {state.persona.unit
+                          ? ` · ${translateTeam(state.persona.unit, lang)}`
+                          : ''}
                         {state.isStaging
                           ? state.isLive
                             ? ' · Live Staging'
-                            : ' · Staging Preview'
+                            : state.stagingDummyAccount
+                              ? ' · Staging Test Login'
+                              : ' · Staging Preview'
                           : ' · Live Production'}
                       </p>
                     </div>
@@ -917,8 +1045,8 @@ export function PortalShell() {
                       </a>
                     </div>
 
-                    {/* Sign in / Sign out */}
-                    <div className="border-t border-[var(--border-subtle)] pt-2">
+                    {/* Sign in / Switch Test Account / Sign out */}
+                    <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
                       {state.isLive ? (
                         <button
                           type="button"
@@ -932,17 +1060,34 @@ export function PortalShell() {
                           {t('signOut')}
                         </button>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            setAuthOpen(true);
-                          }}
-                          className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-3 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
-                        >
-                          <LogIn className="h-3.5 w-3.5" />
-                          {t('signInStaging')}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              setAuthOpen(true);
+                            }}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-3 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
+                          >
+                            <LogIn className="h-3.5 w-3.5" />
+                            {state.stagingDummyAccount
+                              ? t('switchTestAccount')
+                              : t('signInStaging')}
+                          </button>
+                          {state.stagingDummyAccount && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuOpen(false);
+                                state.signOutStagingDummy();
+                              }}
+                              className="flex w-full items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                            >
+                              <LogOut className="h-3.5 w-3.5" />
+                              {t('signOut')}
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -1222,6 +1367,54 @@ export function PortalShell() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
+        {/* STAGING-ONLY Dummy Test Login Bar (strictly absent in Production) */}
+        {state.isStaging && !state.isLive && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent)]">
+                <FlaskConical className="h-3.5 w-3.5" />
+                {t('stagingTestLogin')}:
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {STAGING_DUMMY_ACCOUNTS.map((acct) => {
+                  const active =
+                    state.stagingDummyAccount?.id === acct.id ||
+                    (!state.stagingDummyAccount &&
+                      state.persona.uid === acct.uid);
+                  return (
+                    <button
+                      key={acct.id}
+                      type="button"
+                      onClick={() => state.signInStagingDummy(acct.id)}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-all btn-tactile cursor-pointer ${
+                        active
+                          ? 'border-transparent bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {acct.displayName.split(' ')[0]} ·{' '}
+                      {translateRole(acct.role, lang)}
+                      {acct.id === 'dummy-custom-tester'
+                        ? lang === 'fr'
+                          ? ' (Perso.)'
+                          : ' (Custom)'
+                        : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAuthOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+            >
+              <LogIn className="h-3 w-3" />
+              {lang === 'fr' ? 'Écran de connexion test' : 'Test Login Screen'}
+            </button>
+          </div>
+        )}
+
         {state.errorBanner && (
           <div className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs badge-danger">
             <span>{state.errorBanner}</span>
@@ -1297,7 +1490,7 @@ export function PortalShell() {
             avgAlignment={avgAlignment}
             sandboxHistory={state.sandboxHistory}
             selectedRequestId={selectedRequestId}
-            onSelectRequest={setSelectedRequestId}
+            onSelectRequest={handleSelectRequest}
             search={search}
             teamFilter={teamFilter}
             timingFilter={timingFilter}
@@ -1390,6 +1583,7 @@ export function PortalShell() {
             isAdmin={state.isAdmin}
             isSuperAdmin={state.isSuperAdmin}
             isLive={state.isLive}
+            canExportData={state.canExportData}
             onOpenSubmitModal={() => setSubmitOpen(true)}
             onSimulateGoogleForm={state.createRequest}
             onConfigureIntake={state.configureIntake}
@@ -1418,9 +1612,12 @@ export function PortalShell() {
         {activeTab === 'admin' && state.isAdmin && (
           <AdminUsersTab
             users={state.users}
+            roleInvites={state.roleInvites}
             isSuperAdmin={state.isSuperAdmin}
+            isStaging={state.isStaging}
             isLive={state.isLive}
             onAssignRole={state.setUserRole}
+            onDeleteInvite={state.deleteRoleInvite}
             onSeedData={state.seedData}
           />
         )}
@@ -1428,7 +1625,19 @@ export function PortalShell() {
       </main>
 
       {/* Modals */}
-      <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        activeDummyAccountId={
+          state.isStaging ? state.stagingDummyAccount?.id ?? null : null
+        }
+        onStagingDummyLogin={
+          state.isStaging ? state.signInStagingDummy : undefined
+        }
+        onStagingDummyEmailLogin={
+          state.isStaging ? state.signInStagingDummyByEmail : undefined
+        }
+      />
 
       <SubmitRequestModal
         open={submitOpen}
@@ -1437,6 +1646,7 @@ export function PortalShell() {
           setSubmitPrefill(null);
         }}
         vision={state.vision}
+        hasLiveVision={state.hasLiveVision}
         roadmap={state.roadmap}
         framework={state.framework}
         aiSettings={state.aiSettings}
@@ -1471,7 +1681,10 @@ export function PortalShell() {
         isLive={state.isLive}
         checklistDismissed={onboarding.checklistDismissed}
         allowedTabs={allowedTabKeys}
-        onClose={() => setTutorialOpen(false)}
+        onClose={() => {
+          updateOnboarding((prev) => ({ ...prev, hasSeenTutorial: true }));
+          setTutorialOpen(false);
+        }}
         onComplete={() => {
           updateOnboarding((prev) => ({
             ...prev,
@@ -1508,6 +1721,15 @@ export function PortalShell() {
         open={chatbotOpen}
         onOpenChange={setChatbotOpen}
         context={chatbotContext}
+        hasOtherModalOpen={Boolean(
+          authOpen ||
+            submitOpen ||
+            editTarget ||
+            declineTarget ||
+            withdrawTarget ||
+            tutorialOpen ||
+            selectedRequestId
+        )}
       />
     </div>
   );

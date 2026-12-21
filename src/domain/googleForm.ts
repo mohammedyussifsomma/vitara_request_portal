@@ -55,9 +55,6 @@ export function composeTreesytFormRequest(input: TreesytFormInput): {
   if (consequences) {
     sections.push(`Consequences if not implemented: ${consequences}`);
   }
-  if (requesterEmail) {
-    sections.push(`Requester email: ${requesterEmail}`);
-  }
 
   return {
     title,
@@ -134,10 +131,13 @@ function buildPayloadFromResponse_(response) {
   const fullProblem = extraNotes.length > 0
     ? baseProblem + '\\n\\n' + extraNotes.join('\\n')
     : baseProblem;
+  const firstLine = baseProblem.split(/\\r?\\n/)[0].trim();
+  const collapsed = baseProblem.replace(/\\s+/g, ' ').trim();
+  const resolvedTitle = (firstLine.length >= 3 ? firstLine : collapsed).slice(0, 160);
 
   return {
     formResponseId: response.getId(),
-    title: baseProblem.split(/\\r?\\n/)[0].trim().slice(0, 160),
+    title: resolvedTitle,
     problem: fullProblem.slice(0, 4000),
     ...(expectedOutcome ? { expectedOutcome: expectedOutcome.slice(0, 2000) } : {}),
     ...(referenceModel ? { referenceModel: referenceModel.slice(0, 1500) } : {}),

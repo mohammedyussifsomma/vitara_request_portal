@@ -292,12 +292,33 @@ export interface IntakeSettings {
   updatedAt: string | null;
 }
 
+export const PRIMARY_SUPER_ADMIN_EMAIL = 'mohammedyussif@vitara.ag';
+
+export const BOOTSTRAP_SUPER_ADMIN_EMAILS = [
+  'mohammedyussif@vitara.ag',
+  'francisca@vitara.ag',
+  'benjamin@vitara.ag',
+  'douglas@vitara.ag',
+] as const;
+
 export interface UserProfile {
   uid: string;
   displayName: string;
+  email?: string | null;
   role: UserRole;
   unit: TeamName | null;
   permissions?: PortalPermission[];
+  updatedAt: string;
+}
+
+export interface RoleInvite {
+  id: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  unit: TeamName | null;
+  permissions: PortalPermission[];
+  invitedBy: string;
   updatedAt: string;
 }
 
@@ -413,6 +434,16 @@ export const AUTOMATION_EVENTS = [
   'digest.stale_requests',
 ] as const;
 export type AutomationEvent = (typeof AUTOMATION_EVENTS)[number];
+
+export const AUTOMATION_EVENT_LABELS: Record<AutomationEvent, string> = {
+  'request.created': 'New request submitted',
+  'request.updated': 'Request updated',
+  'request.declined': 'Request declined',
+  'request.withdrawn': 'Request withdrawn',
+  'unit.impact_requested': 'Unit Lead check requested',
+  'unit.impact_responded': 'Unit Lead check recorded',
+  'digest.stale_requests': 'Weekly needs-update summary',
+};
 
 export interface ConnectorPublicConfig {
   id: string;

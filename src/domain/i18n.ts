@@ -178,6 +178,7 @@ export function formatPortalDate(
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const intlLocale = locale === 'en' ? 'en-GB' : locale;
+  const timeZone = getLocaleMeta(locale).timeZone;
   const opts: Intl.DateTimeFormatOptions = withTime
     ? {
         day: 'numeric',
@@ -185,17 +186,101 @@ export function formatPortalDate(
         year: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
+        timeZone,
       }
     : {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
+        timeZone,
       };
   try {
     return new Intl.DateTimeFormat(intlLocale, opts).format(d);
   } catch {
-    return d.toLocaleDateString('en-GB', opts);
+    return d.toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
   }
+}
+
+export function formatHistoryFieldLabel(
+  field: string,
+  lang: PortalLang
+): string {
+  if (field.startsWith('unit:')) {
+    const unitName = field.slice(5);
+    return lang === 'fr'
+      ? `Validation unité (${translateTeam(unitName, 'fr')})`
+      : `Unit check (${unitName})`;
+  }
+  const mapEn: Record<string, string> = {
+    status: 'Status',
+    timing: 'Delivery timing',
+    timingEndDate: 'Target end date',
+    nextReview: 'Next review',
+    priority: 'Priority',
+    roadmapLink: 'Roadmap link',
+    complianceCheck: 'Compliance check',
+    complianceNote: 'Compliance note',
+    visibility: 'Visibility',
+    impactedUnits: 'Impacted units',
+    linkedPrdIds: 'Linked product specs',
+    linkedRoadmapId: 'Linked roadmap item',
+    aiScore: 'AI alignment score',
+  };
+  const mapFr: Record<string, string> = {
+    status: 'Statut',
+    timing: 'Délai prévu',
+    timingEndDate: 'Date de fin estimée',
+    nextReview: 'Prochaine revue',
+    priority: 'Priorité',
+    roadmapLink: 'Lien feuille de route',
+    complianceCheck: 'Vérification conformité',
+    complianceNote: 'Note conformité',
+    visibility: 'Visibilité',
+    impactedUnits: 'Unités concernées',
+    linkedPrdIds: 'Spécifications liées',
+    linkedRoadmapId: 'Élément feuille de route',
+    aiScore: 'Score d’alignement IA',
+  };
+  return (lang === 'fr' ? mapFr[field] : mapEn[field]) ?? field;
+}
+
+export function translateAutomationEvent(
+  event: string,
+  lang: PortalLang
+): string {
+  const enMap: Record<string, string> = {
+    'request.created': 'New request submitted',
+    'request.updated': 'Request updated',
+    'request.declined': 'Request declined',
+    'request.withdrawn': 'Request withdrawn',
+    'unit.impact_requested': 'Unit Lead check requested',
+    'unit.impact_responded': 'Unit Lead check recorded',
+    'digest.stale_requests': 'Weekly needs-update summary',
+    'bulk.import': 'Spreadsheet import',
+    'chat.request_created': 'Google Chat submission',
+    'gdoc.import.vision': 'Google Doc import (Vision)',
+    'gdoc.import.prd': 'Google Doc import (Product Spec)',
+    'gdoc.import.roadmap': 'Google Doc import (Roadmap)',
+  };
+  const frMap: Record<string, string> = {
+    'request.created': 'Nouvelle demande soumise',
+    'request.updated': 'Demande mise à jour',
+    'request.declined': 'Demande refusée',
+    'request.withdrawn': 'Demande retirée',
+    'unit.impact_requested': 'Validation chef d’unité demandée',
+    'unit.impact_responded': 'Validation chef d’unité enregistrée',
+    'digest.stale_requests': 'Résumé hebdomadaire des mises à jour',
+    'bulk.import': 'Importation de tableur',
+    'chat.request_created': 'Demande via Google Chat',
+    'gdoc.import.vision': 'Import Google Doc (Vision)',
+    'gdoc.import.prd': 'Import Google Doc (Spécification)',
+    'gdoc.import.roadmap': 'Import Google Doc (Feuille de route)',
+  };
+  return (lang === 'fr' ? frMap[event] : enMap[event]) ?? event;
 }
 
 const STATUS_FR: Record<RequestStatus, string> = {
@@ -357,6 +442,16 @@ export const UI_STRINGS = {
     verifySentTitle: 'Verification email sent',
     verifySentBody: 'Open the verification link in your inbox, then sign in again.',
     backToSignIn: 'Back to sign in',
+    forgotPassword: 'Forgot password?',
+    resetPasswordTitle: 'Reset your password',
+    resetPasswordSub: 'Enter your work email and we will send a password reset link.',
+    sendResetLink: 'Send reset link',
+    resetEmailSent: 'Password reset link sent. Check your inbox and spam folder.',
+    stagingTestLogin: 'Staging Test Login',
+    stagingTestLoginSub:
+      'Pick any test account below or sign in with a test email to experience every role.',
+    switchTestAccount: 'Switch test account',
+    protectedWorkspace: 'Protected Vitara Workspace',
     assistantName: 'Vitara Assistant',
     assistantSub: 'Explain a request or run built-in actions',
     askVitaraAi: 'Ask Vitara AI',
@@ -467,6 +562,18 @@ export const UI_STRINGS = {
     verifySentBody:
       'Ouvrez le lien reçu dans votre boîte mail, puis reconnectez-vous.',
     backToSignIn: 'Retour à la connexion',
+    forgotPassword: 'Mot de passe oublié ?',
+    resetPasswordTitle: 'Réinitialiser le mot de passe',
+    resetPasswordSub:
+      'Saisissez votre e-mail professionnel pour recevoir un lien de réinitialisation.',
+    sendResetLink: 'Envoyer le lien',
+    resetEmailSent:
+      'Lien de réinitialisation envoyé. Vérifiez votre boîte de réception.',
+    stagingTestLogin: 'Connexion de test Staging',
+    stagingTestLoginSub:
+      'Choisissez un compte de test ci-dessous ou connectez-vous pour tester chaque rôle.',
+    switchTestAccount: 'Changer de compte test',
+    protectedWorkspace: 'Espace Vitara protégé',
     assistantName: 'Assistant Vitara',
     assistantSub: 'Expliquez votre besoin ou lancez une action',
     askVitaraAi: 'Demander à l’IA Vitara',

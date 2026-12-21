@@ -1,0 +1,455 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildProviderRequestBody,
+  dispatchAutomationEvent,
+  validateGoogleSheetsRedirectLocation,
+} from '../../../functions/src/automations';
+import {
+  googleFormWebhookSchema as backendGoogleFormSchema,
+  updateRequestSchema as backendUpdateRequestSchema,
+} from '../../../functions/src/schemas';
+import { computeDeterministicAlignment } from '../aiScoring';
+import { matchExcelHeaderColumn, parseCsvRows } from '../excelUtils';
+import { composeTreesytFormRequest } from '../googleForm';
+import {
+  formatHistoryFieldLabel,
+  formatPortalDate,
+  translateAutomationEvent,
+} from '../i18n';
+import { buildIssuesAnalysis } from '../issuesAnalysis';
+import {
+  SEED_AI_SETTINGS,
+  SEED_CONNECTORS,
+  SEED_FRAMEWORK,
+  SEED_NOTIFICATIONS,
+  SEED_PRDS,
+  SEED_REQUESTS,
+  SEED_ROADMAP,
+  SEED_ROLE_INVITES,
+  SEED_USERS,
+  SEED_VISION,
+  STAGING_DUMMY_ACCOUNTS,
+} from '../seedData';
+import { computeNeedsUpdate } from '../staleness';
+import {
+  BOOTSTRAP_SUPER_ADMIN_EMAILS,
+  PRIMARY_SUPER_ADMIN_EMAIL,
+  REQUEST_STATUSES,
+  TIMING_TYPES,
+  USER_ROLES,
+} from '../types';
+import {
+  googleFormWebhookSchema as frontendGoogleFormSchema,
+  normalizeWebhookPriority,
+  updateRequestSchema as frontendUpdateRequestSchema,
+} from '../validation';
+import { normalizeDonutSweeps } from '@/components/PortalCharts';
+import { runAssistantTurn, type PortalToolContext } from '@/lib/portalMcp';
+
+function makeChatContext(
+  overrides: Partial<PortalToolContext> = {}
+): PortalToolContext {
+  return {
+    uid: 'tester-1',
+    displayName: 'Test User',
+    isLive: false,
+    isAdmin: false,
+    isSuperAdmin: false,
+    canViewVision: true,
+    canViewProductHub: true,
+    canViewFieldIssues: true,
+    canViewAiTools: true,
+    canExportData: true,
+    allowedTabs: [
+      'requests',
+      'vision',
+      'product',
+      'issues',
+      'intake',
+      'notifications',
+    ],
+    requests: SEED_REQUESTS,
+    vision: SEED_VISION,
+    prds: SEED_PRDS,
+    roadmap: SEED_ROADMAP,
+    framework: SEED_FRAMEWORK,
+    aiSettings: SEED_AI_SETTINGS,
+    connectors: SEED_CONNECTORS,
+    createRequest: vi.fn(async () => ({
+      id: 'req-new',
+      displayId: 'REQ-999',
+      aiAssessment: SEED_REQUESTS[0].aiAssessment!,
+    })),
+    toggleWatch: vi.fn(async () => {}),
+    upsertPrd: vi.fn(async () => {}),
+    testConnector: vi.fn(async () => ({
+      ok: true,
+      statusCode: 200,
+      detail: 'OK',
+    })),
+    runAutomationSweep: vi.fn(async () => ({
+      openCount: 5,
+      staleCount: 1,
+      pendingUnits: ['Finance'],
+      summary: 'OK',
+    })),
+    navigateTab: vi.fn(),
+    openRequest: vi.fn(),
+    openSubmitWithPrefill: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe('C1 & C2: Confidentiality & Google Sheets Redirect Security', () => {
+  it('blocks outbound automation dispatch for restricted requests without touching Firestore', async () => {
+    const mockDb = {
+      collection: vi.fn(),
+    };
+    await dispatchAutomationEvent(
+      mockDb as unknown as Parameters<typeof dispatchAutomationEvent>[0],
+      'request.created',
+      {
+        displayId: 'REQ-106',
+        title: 'Confidential audit threshold',
+        team: 'Finance',
+        status: 'Submitted',
+        timing: 'Not estimated',
+        summary: 'Sensitive details',
+        visibility: 'restricted',
+        portalUrl: 'https://vitararequestportal-staging.web.app',
+      }
+    );
+    expect(mockDb.collection).not.toHaveBeenCalled();
+  });
+
+  it('builds deep-linked /?req=<displayId> URLs in outbound automation cards', () => {
+    const gchat = buildProviderRequestBody('google_chat', 'request.updated', {
+      displayId: 'REQ-104',
+      title: 'Inventory reconciliation',
+      team: 'Ops',
+      status: 'Backlog',
+      timing: 'Not estimated',
+      summary: 'Deferred to January planning',
+      portalUrl: 'https://vitararequestportal-staging.web.app',
+    });
+    expect(JSON.stringify(gchat)).toContain(
+      'https://vitararequestportal-staging.web.app/?req=REQ-104'
+    );
+  });
+
+  it('validates Google Sheets 302 redirects strictly to https://script.googleusercontent.com', () => {
+    expect(
+      validateGoogleSheetsRedirectLocation(
+        'https://script.googleusercontent.com/macros/echo?user_content_key=abc'
+      ).ok
+    ).toBe(true);
+    expect(
+      validateGoogleSheetsRedirectLocation(
+        'http://script.googleusercontent.com/macros/echo'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateGoogleSheetsRedirectLocation('https://169.254.169.254/latest')
+        .ok
+    ).toBe(false);
+    expect(
+      validateGoogleSheetsRedirectLocation('https://evil.example.com/steal').ok
+    ).toBe(false);
+  });
+});
+
+describe('C3 & H5: Chatbot Welcome Chips, Navigation Anchoring & Status Search', () => {
+  it('routes "Show open requests that need an update" and "Show all open requests" to search_requests, NOT navigate_portal', async () => {
+    const ctx = makeChatContext();
+    const res1 = await runAssistantTurn(
+      'Show open requests that need an update',
+      [],
+      ctx
+    );
+    expect(res1.toolName).toBe('search_requests');
+    expect(ctx.navigateTab).not.toHaveBeenCalled();
+    expect((res1.requestRefs ?? []).length).toBeGreaterThan(0);
+
+    const res2 = await runAssistantTurn('Show all open requests', [], ctx);
+    expect(res2.toolName).toBe('search_requests');
+    expect(ctx.navigateTab).not.toHaveBeenCalled();
+    expect((res2.requestRefs ?? []).length).toBeGreaterThan(0);
+  });
+
+  it('still navigates cleanly when navigation verb is anchored at start with a destination', async () => {
+    const ctx = makeChatContext();
+    const res = await runAssistantTurn('Open Vision', [], ctx);
+    expect(res.toolName).toBe('navigate_portal');
+    expect(ctx.navigateTab).toHaveBeenCalledWith('vision');
+
+    const resFr = await runAssistantTurn('Ouvrir Espace Produit', [], ctx);
+    expect(resFr.toolName).toBe('navigate_portal');
+    expect(ctx.navigateTab).toHaveBeenCalledWith('product');
+  });
+
+  it('filters requests by English and French status names via search_requests', async () => {
+    const ctx = makeChatContext();
+    const declined = await runAssistantTurn('Show declined requests', [], ctx);
+    expect(declined.toolName).toBe('search_requests');
+    expect(declined.requestRefs?.every((r) => r.status === 'Declined')).toBe(
+      true
+    );
+    expect((declined.requestRefs ?? []).length).toBeGreaterThan(0);
+
+    const inProgressFr = await runAssistantTurn(
+      'Afficher les demandes en cours',
+      [],
+      ctx
+    );
+    expect(inProgressFr.toolName).toBe('search_requests');
+    expect(
+      inProgressFr.requestRefs?.every((r) => r.status === 'In progress')
+    ).toBe(true);
+    expect((inProgressFr.requestRefs ?? []).length).toBeGreaterThan(0);
+  });
+});
+
+describe('H7 & PRD: Google Form Normalization & Update Request Rules', () => {
+  it('normalizes free-text priority labels and short first lines on both frontend & backend schemas', () => {
+    expect(normalizeWebhookPriority('Urgent')).toBe('Requester scored P1');
+    expect(normalizeWebhookPriority('High')).toBe('Requester scored P1');
+    expect(normalizeWebhookPriority('Medium')).toBe('Requester scored P2');
+    expect(normalizeWebhookPriority('Low')).toBe('Requester scored P3');
+    expect(normalizeWebhookPriority('Whenever possible')).toBe(
+      'Not yet assigned'
+    );
+
+    const payload = {
+      title: 'Hi',
+      problem: 'Hi\nWarehouse officers need bag weight reconciliation alerts.',
+      priority: 'High',
+      requesterName: 'Ama',
+    };
+    const backRes = backendGoogleFormSchema.safeParse(payload);
+    const frontRes = frontendGoogleFormSchema.safeParse(payload);
+    expect(backRes.success).toBe(true);
+    expect(frontRes.success).toBe(true);
+    if (backRes.success) {
+      expect(backRes.data.title).toBeUndefined();
+      expect(backRes.data.priority).toBe('Requester scored P1');
+    }
+
+    const composed = composeTreesytFormRequest({
+      requesterName: 'Ama',
+      requesterEmail: 'ama@vitara.ag',
+      problemSummary: '1.\nNeed offline mobile receipts in French',
+    });
+    expect(composed.title.length).toBeGreaterThanOrEqual(5);
+    expect(composed.problem).not.toContain('ama@vitara.ag');
+  });
+
+  it('requires timing or nextReview for Backlog/Planned/In progress, and allows Done without nextReview', () => {
+    const missingBoth = {
+      requestId: 'seed-req-104',
+      status: 'Backlog' as const,
+      timingType: 'not_estimated' as const,
+      timingLabel: null,
+      timingEndDate: null,
+      nextReview: null,
+      priority: 'Not yet assigned',
+      roadmapLink: null,
+      complianceCheck: false,
+      complianceNote: null,
+      visibility: 'team' as const,
+      reason: 'Keeping in backlog for now.',
+    };
+    expect(backendUpdateRequestSchema.safeParse(missingBoth).success).toBe(
+      false
+    );
+    expect(frontendUpdateRequestSchema.safeParse(missingBoth).success).toBe(
+      false
+    );
+
+    const withNextReview = {
+      ...missingBoth,
+      nextReview: 'January planning cycle',
+    };
+    expect(backendUpdateRequestSchema.safeParse(withNextReview).success).toBe(
+      true
+    );
+    expect(frontendUpdateRequestSchema.safeParse(withNextReview).success).toBe(
+      true
+    );
+
+    const donePayload = {
+      ...missingBoth,
+      status: 'Done' as const,
+      reason: 'Delivered and verified across 3 warehouses.',
+    };
+    expect(backendUpdateRequestSchema.safeParse(donePayload).success).toBe(true);
+    expect(frontendUpdateRequestSchema.safeParse(donePayload).success).toBe(
+      true
+    );
+  });
+});
+
+describe('M2, M3 & M5: DonutChart Arcs, West Africa CSV/Excel & PRE Boundary', () => {
+  it('normalizes DonutChart sweeps so cumulative angle never exceeds 359.2 degrees', () => {
+    const arcs = normalizeDonutSweeps([100, 1, 1, 1, 1, 1, 1, 1], 3.5, 4, 359.2);
+    expect(arcs).toHaveLength(8);
+    expect(arcs[arcs.length - 1].endDeg).toBeLessThanOrEqual(359.2);
+    for (let i = 1; i < arcs.length; i++) {
+      expect(arcs[i].startDeg).toBeGreaterThan(arcs[i - 1].endDeg);
+    }
+  });
+
+  it('auto-detects semicolon CSV delimiters for French Excel and prioritizes exact headers', () => {
+    const frCsv = [
+      'Request ID;Requesting Team;Title;Problem;Requester;Priority',
+      'REQ-201;Logistique;"Alerte poids sac hors ligne";"Besoin d’alerte hors ligne dans les entrepôts";K;Urgent',
+    ].join('\n');
+    const rows = parseCsvRows(frCsv);
+    expect(rows).toHaveLength(2);
+    expect(rows[1][2]).toBe('Alerte poids sac hors ligne');
+
+    const headers = [
+      '',
+      'request id',
+      'requesting team',
+      'title',
+      'problem',
+      'requester',
+      'priority',
+    ];
+    const titleCol = matchExcelHeaderColumn(
+      headers,
+      ['title', 'titre', 'request title', 'subject'],
+      ['title', 'titre', 'subject', 'request'],
+      ['request id', 'id', 'requesting team', 'requester', 'team'],
+      1
+    );
+    expect(titleCol).toBe(3); // NOT 1 ("request id") or 2 ("requesting team")!
+  });
+
+  it('does not classify hyphenated "pre-check" as Finance PRE in Field Issues analytics', () => {
+    const report = buildIssuesAnalysis({
+      env: 'default',
+      days: 30,
+      sourceMode: 'sandbox',
+      collectionsRead: {
+        userReports: 'user_error_reports',
+        networkErrors: 'network_errors',
+        storageBucket: 'treesyt-3bac7.appspot.com',
+      },
+      userReports: [
+        {
+          id: 'ur-pre-1',
+          description: 'Need a pre-check questionnaire before farmer visit',
+          userName: 'Tester',
+          userId: 'u1',
+          organisationName: 'Vitara',
+          timestamp: '2026-12-20T10:00:00Z',
+          mediaAttachments: [],
+          storageReference: null,
+          resolvedAttachments: [],
+          platform: 'android',
+          model: 'Pixel',
+          osVersion: '14',
+          appVersion: '2.14.0',
+          appBuildNumber: '1',
+          status: 'pending',
+          isArchived: false,
+        },
+      ],
+      networkErrors: [],
+    });
+    expect(
+      report.clusters.some((c) => c.category === 'Finance & PRE')
+    ).toBe(false);
+  });
+});
+
+describe('Super Admins, Staging Dummy Accounts, Complete Seed Data & i18n Zero-Jargon', () => {
+  it('configures Mohammed Yussif as Primary Super Admin and includes Francisca, Benjamin & Douglas', () => {
+    expect(PRIMARY_SUPER_ADMIN_EMAIL).toBe('mohammedyussif@vitara.ag');
+    expect(BOOTSTRAP_SUPER_ADMIN_EMAILS).toEqual([
+      'mohammedyussif@vitara.ag',
+      'francisca@vitara.ag',
+      'benjamin@vitara.ag',
+      'douglas@vitara.ag',
+    ]);
+    const seededEmails = SEED_USERS.map((u) => u.email);
+    for (const email of BOOTSTRAP_SUPER_ADMIN_EMAILS) {
+      expect(seededEmails).toContain(email);
+    }
+    expect(SEED_ROLE_INVITES.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('provides Staging dummy login accounts for all 4 roles plus custom-permission tester, with unread notifications for every account', () => {
+    for (const role of USER_ROLES) {
+      expect(STAGING_DUMMY_ACCOUNTS.some((a) => a.role === role)).toBe(true);
+    }
+    expect(
+      STAGING_DUMMY_ACCOUNTS.some((a) => a.id === 'dummy-custom-tester')
+    ).toBe(true);
+
+    for (const acct of STAGING_DUMMY_ACCOUNTS) {
+      const unreadForAcct = SEED_NOTIFICATIONS.filter(
+        (n) => n.recipientUid === acct.uid && !n.read
+      );
+      expect(unreadForAcct.length).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('covers all 8 statuses, all 3 timing types, restricted visibility, compliance flag, overdue update, and all 3 unit impact states in SEED_REQUESTS', () => {
+    for (const status of REQUEST_STATUSES) {
+      expect(SEED_REQUESTS.some((r) => r.status === status)).toBe(true);
+    }
+    for (const timingType of TIMING_TYPES) {
+      expect(SEED_REQUESTS.some((r) => r.timingType === timingType)).toBe(true);
+    }
+    expect(SEED_REQUESTS.some((r) => r.visibility === 'restricted')).toBe(true);
+    expect(SEED_REQUESTS.some((r) => r.complianceCheck)).toBe(true);
+    expect(
+      SEED_REQUESTS.some(
+        (r) => computeNeedsUpdate(r, new Date('2026-12-21T12:00:00Z')).needed
+      )
+    ).toBe(true);
+
+    const allImpacts = SEED_REQUESTS.flatMap((r) => r.impactedUnits);
+    expect(allImpacts.some((u) => u.status === 'pending')).toBe(true);
+    expect(allImpacts.some((u) => u.status === 'confirmed')).toBe(true);
+    expect(allImpacts.some((u) => u.status === 'flagged')).toBe(true);
+  });
+
+  it('formats dates with West African timezones and translates technical keys into plain English & French', () => {
+    // 23:30 UTC on Dec 21 is 00:30 Dec 22 in Africa/Porto-Novo (UTC+1, Benin) vs 23:30 Dec 21 in Africa/Abidjan (UTC+0)
+    const benin = formatPortalDate('2026-12-21T23:30:00Z', 'fr-BJ', true);
+    const ivorian = formatPortalDate('2026-12-21T23:30:00Z', 'fr-CI', true);
+    expect(benin).toContain('22');
+    expect(ivorian).toContain('21');
+
+    expect(formatHistoryFieldLabel('nextReview', 'en')).toBe('Next review');
+    expect(formatHistoryFieldLabel('nextReview', 'fr')).toBe('Prochaine revue');
+    expect(formatHistoryFieldLabel('linkedPrdIds', 'en')).toBe(
+      'Linked product specs'
+    );
+    expect(formatHistoryFieldLabel('unit:Finance', 'fr')).toBe(
+      'Validation unité (Finance)'
+    );
+    expect(translateAutomationEvent('request.created', 'en')).toBe(
+      'New request submitted'
+    );
+    expect(translateAutomationEvent('request.created', 'fr')).toBe(
+      'Nouvelle demande soumise'
+    );
+
+    const scored = computeDeterministicAlignment(
+      {
+        title: 'Export farmer national ID scan to external sheet',
+        problem: 'Export personal data to external partner spreadsheet.',
+        team: 'BD',
+      },
+      SEED_VISION,
+      SEED_ROADMAP,
+      SEED_FRAMEWORK
+    );
+    expect(scored.engine).toBe('Vitara Alignment Engine');
+    expect(scored.complianceHint).not.toContain('PII');
+  });
+});

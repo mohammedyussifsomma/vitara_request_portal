@@ -32,6 +32,7 @@ interface LanguageContextValue {
   setLocale: (next: PortalLocale) => void;
   t: (key: UiStringKey) => string;
   formatDate: (iso: string, withTime?: boolean) => string;
+  formatDateTime: (iso: string) => string;
 }
 
 const LanguageContext = createContext<LanguageContextValue>({
@@ -41,6 +42,7 @@ const LanguageContext = createContext<LanguageContextValue>({
   setLocale: () => {},
   t: (key) => UI_STRINGS.en[key],
   formatDate: (iso, withTime) => formatPortalDate(iso, 'en', withTime),
+  formatDateTime: (iso) => formatPortalDate(iso, 'en', true),
 });
 
 export function LanguageProvider({
@@ -88,6 +90,11 @@ export function LanguageProvider({
     [locale]
   );
 
+  const formatDateTime = useCallback(
+    (iso: string) => formatPortalDate(iso, locale, true),
+    [locale]
+  );
+
   const value = useMemo<LanguageContextValue>(
     () => ({
       locale,
@@ -96,8 +103,9 @@ export function LanguageProvider({
       setLocale,
       t,
       formatDate,
+      formatDateTime,
     }),
-    [locale, lang, localeMeta, setLocale, t, formatDate]
+    [locale, lang, localeMeta, setLocale, t, formatDate, formatDateTime]
   );
 
   return (

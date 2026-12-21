@@ -26,6 +26,7 @@ import type {
   PrdDocument,
   RequestRecord,
   RoadmapItem,
+  RoleInvite,
   TeamName,
   UserProfile,
   UserRole,
@@ -672,6 +673,7 @@ export const api = {
     ),
   setUserRole: (payload: {
     email: string;
+    displayName?: string | null;
     role: UserRole;
     unit?: TeamName | null;
     permissions?: PortalPermission[];
@@ -679,12 +681,24 @@ export const api = {
     callFn<
       typeof payload,
       {
-        uid: string;
+        uid: string | null;
+        inviteId?: string | null;
+        pending?: boolean;
+        email?: string;
         role: UserRole;
         unit: TeamName | null;
         permissions: PortalPermission[];
       }
     >('vrpSetUserRole', payload),
+  listRoleInvites: () =>
+    callFn<
+      Record<string, never>,
+      { invites: RoleInvite[]; userEmails: Record<string, string> }
+    >('vrpListRoleInvites', {}),
+  deleteRoleInvite: (inviteId: string) =>
+    callFn<{ inviteId: string }, { ok: boolean }>('vrpDeleteRoleInvite', {
+      inviteId,
+    }),
   configureIntakeSettings: (payload: {
     googleFormUrl: string;
     rotateSecret?: boolean;

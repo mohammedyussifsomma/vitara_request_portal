@@ -86,6 +86,7 @@ export interface PortalToolContext {
   lang?: PortalLang;
   isLive: boolean;
   isAdmin: boolean;
+  isSuperAdmin?: boolean;
   canViewVision: boolean;
   canViewProductHub: boolean;
   canViewFieldIssues: boolean;
@@ -134,6 +135,7 @@ export interface PortalToolContext {
     problem: string;
     team: TeamName;
     priority?: string;
+    source?: string;
   }) => void;
 }
 
@@ -280,7 +282,7 @@ const ALL_TOOL_DEFS: Array<
       'Sends a test alert to a configured tool like Google Chat or Slack.',
     examplePrompt: 'Test the Google Chat connection',
     adminOnly: true,
-    isAllowed: (ctx) => ctx.isAdmin && ctx.canViewAiTools,
+    isAllowed: (ctx) => Boolean(ctx.isSuperAdmin) && ctx.canViewAiTools,
   },
   {
     name: 'run_weekly_check',
@@ -708,7 +710,7 @@ export async function executePortalTool(
           }
           if (queryText) {
             const hay =
-              `${r.displayId} ${r.title} ${r.problem} ${r.team} ${r.requesterName}`.toLowerCase();
+              `${r.displayId} ${r.title} ${r.problem} ${r.team} ${r.status} ${translateStatus(r.status, 'fr')} ${r.requesterName}`.toLowerCase();
             if (!hay.includes(queryText)) return false;
           }
           return true;
@@ -718,29 +720,32 @@ export async function executePortalTool(
         if (top.length === 0) {
           return {
             toolName,
-            toolLabel: spec.label,
+            toolLabel: localizedLabel ?? spec.label,
             ok: true,
-            reply:
-              'I could not find any visible requests matching those criteria. Would you like to create a new request instead?',
-            suggestedPrompts: [
-              'Show all open requests',
-              'Draft a new request',
-            ],
+            reply: isFr
+              ? 'Je n’ai trouvé aucune demande visible correspondant à ces critères. Souhaitez-vous créer une nouvelle demande ?'
+              : 'I could not find any visible requests matching those criteria. Would you like to create a new request instead?',
+            suggestedPrompts: isFr
+              ? ['Afficher toutes les demandes ouvertes', 'Rédiger une nouvelle demande']
+              : ['Show all open requests', 'Draft a new request'],
           };
         }
 
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: true,
-          reply: `Found **${matches.length}** matching request(s)${
-            matches.length > 6 ? ' (showing top 6)' : ''
-          }. Click any item below to inspect full details:`,
+          reply: isFr
+            ? `**${matches.length}** demande(s) trouvée(s)${
+                matches.length > 6 ? ' (6 premières affichées)' : ''
+              }. Cliquez sur un élément ci-dessous pour voir les détails :`
+            : `Found **${matches.length}** matching request(s)${
+                matches.length > 6 ? ' (showing top 6)' : ''
+              }. Click any item below to inspect full details:`,
           requestRefs: top.map(toRequestRef),
-          suggestedPrompts: [
-            `Inspect ${top[0].displayId}`,
-            `Watch ${top[0].displayId}`,
-          ],
+          suggestedPrompts: isFr
+            ? [`Voir ${top[0].displayId}`, `Suivre ${top[0].displayId}`]
+            : [`Inspect ${top[0].displayId}`, `Watch ${top[0].displayId}`],
         };
       }
 
@@ -750,49 +755,80 @@ export async function executePortalTool(
         if (!found) {
           return {
             toolName,
-            toolLabel: spec.label,
+            toolLabel: localizedLabel ?? spec.label,
             ok: false,
-            reply: `I couldn't find a request matching "${refText}". Try an ID like REQ-015 or L1, or ask me to search by keyword.`,
+            reply: isFr
+              ? `Aucune demande trouvée pour « ${refText} ». Essayez un numéro comme REQ-015 ou L1, ou recherchez par mot-clé.`
+              : `I couldn't find a request matching "${refText}". Try an ID like REQ-015 or L1, or ask me to search by keyword.`,
           };
         }
         const stale = computeNeedsUpdate(found);
-        const timingDesc =
-          found.timingType === 'committed'
+        const timingDesc = isFr
+          ? found.timingType === 'committed'
+            ? `Confirmée pour ${found.timingLabel}`
+            : found.timingType === 'provisional'
+              ? `Estimation : ${found.timingLabel}`
+              : `Non estimée (Prochaine revue : ${found.nextReview ?? 'Revue hebdomadaire'})`
+          : found.timingType === 'committed'
             ? `Committed for ${found.timingLabel}`
             : found.timingType === 'provisional'
               ? `Estimated: ${found.timingLabel}`
               : `Not yet estimated (Next review: ${found.nextReview ?? 'Weekly triage'})`;
         const pendingUnits = found.impactedUnits
           .filter((u) => u.status === 'pending')
-          .map((u) => u.unit);
+          .map((u) => translateTeam(u.unit, isFr ? 'fr' : 'en'));
 
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: true,
-          reply: [
-            `**${found.displayId} — ${found.title}**`,
-            `Status: **${found.status}** · Team: **${found.team}** · Timing: **${timingDesc}**`,
-            found.aiAssessment
-              ? `AI Score: **${found.aiAssessment.alignmentScore}/100 (${found.aiAssessment.alignmentTier})**`
-              : null,
-            pendingUnits.length > 0
-              ? `Waiting on Unit Leads: **${pendingUnits.join(', ')}**`
-              : null,
-            stale.needed && stale.reason ? `Attention: ${stale.reason}` : null,
-            `Latest update: ${found.latestUpdate}`,
-          ]
-            .filter(Boolean)
-            .join('\n'),
+          reply: isFr
+            ? [
+                `**${found.displayId} — ${found.title}**`,
+                `Statut : **${translateStatus(found.status, 'fr')}** · Équipe : **${translateTeam(found.team, 'fr')}** · Délai : **${timingDesc}**`,
+                found.aiAssessment
+                  ? `Score IA : **${found.aiAssessment.alignmentScore}/100 (${translateTier(found.aiAssessment.alignmentTier, 'fr')})**`
+                  : null,
+                pendingUnits.length > 0
+                  ? `En attente des chefs d’unité : **${pendingUnits.join(', ')}**`
+                  : null,
+                stale.needed && stale.reason ? `Attention : ${stale.reason}` : null,
+                `Dernière mise à jour : ${found.latestUpdate}`,
+              ]
+                .filter(Boolean)
+                .join('\n')
+            : [
+                `**${found.displayId} — ${found.title}**`,
+                `Status: **${found.status}** · Team: **${found.team}** · Timing: **${timingDesc}**`,
+                found.aiAssessment
+                  ? `AI Score: **${found.aiAssessment.alignmentScore}/100 (${found.aiAssessment.alignmentTier})**`
+                  : null,
+                pendingUnits.length > 0
+                  ? `Waiting on Unit Leads: **${pendingUnits.join(', ')}**`
+                  : null,
+                stale.needed && stale.reason ? `Attention: ${stale.reason}` : null,
+                `Latest update: ${found.latestUpdate}`,
+              ]
+                .filter(Boolean)
+                .join('\n'),
           requestRefs: [toRequestRef(found)],
-          suggestedPrompts: [
-            found.watchers.includes(ctx.uid)
-              ? `Stop watching ${found.displayId}`
-              : `Watch ${found.displayId}`,
-            ctx.isAdmin && ctx.canViewProductHub
-              ? `Draft a product spec for ${found.displayId}`
-              : 'Show open requests that need an update',
-          ],
+          suggestedPrompts: isFr
+            ? [
+                found.watchers.includes(ctx.uid)
+                  ? `Ne plus suivre ${found.displayId}`
+                  : `Suivre ${found.displayId}`,
+                ctx.isAdmin && ctx.canViewProductHub
+                  ? `Rédiger une spécification produit pour ${found.displayId}`
+                  : 'Afficher les demandes qui nécessitent une mise à jour',
+              ]
+            : [
+                found.watchers.includes(ctx.uid)
+                  ? `Stop watching ${found.displayId}`
+                  : `Watch ${found.displayId}`,
+                ctx.isAdmin && ctx.canViewProductHub
+                  ? `Draft a product spec for ${found.displayId}`
+                  : 'Show open requests that need an update',
+              ],
         };
       }
 
@@ -802,20 +838,26 @@ export async function executePortalTool(
         if (!found) {
           return {
             toolName,
-            toolLabel: spec.label,
+            toolLabel: localizedLabel ?? spec.label,
             ok: false,
-            reply: `I couldn't find request "${refText}" to update your watch preference.`,
+            reply: isFr
+              ? `Je n’ai pas trouvé la demande « ${refText} » pour mettre à jour votre suivi.`
+              : `I couldn't find request "${refText}" to update your watch preference.`,
           };
         }
         const wasWatching = found.watchers.includes(ctx.uid);
         await ctx.toggleWatch(found.id);
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: true,
-          reply: wasWatching
-            ? `Stopped watching **${found.displayId}**. You won't receive status alerts for it anymore.`
-            : `You are now watching **${found.displayId}**. You'll be notified whenever its status or timing evolves.`,
+          reply: isFr
+            ? wasWatching
+              ? `Suivi arrêté pour **${found.displayId}**. Vous ne recevrez plus d’alertes pour cette demande.`
+              : `Vous suivez maintenant **${found.displayId}**. Vous serez notifié à chaque évolution de statut ou de délai.`
+            : wasWatching
+              ? `Stopped watching **${found.displayId}**. You won't receive status alerts for it anymore.`
+              : `You are now watching **${found.displayId}**. You'll be notified whenever its status or timing evolves.`,
           requestRefs: [toRequestRef(found)],
         };
       }
@@ -871,17 +913,19 @@ export async function executePortalTool(
 
       case 'get_vision_priorities': {
         const lines = ctx.vision.topPriorities.map(
-          (p, i) => `${i + 1}. **${p.title}** (${p.weight}% · ${p.ownerTeam})`
+          (p, i) =>
+            `${i + 1}. **${p.title}** (${p.weight}% · ${translateTeam(p.ownerTeam, isFr ? 'fr' : 'en')})`
         );
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: true,
-          reply: `**${ctx.vision.quarterLabel} Vision:** ${ctx.vision.visionStatement}\n\nTop Priorities:\n${lines.join('\n')}`,
-          suggestedPrompts: [
-            'Open the Vision section',
-            'Show top sprint planning candidates',
-          ],
+          reply: isFr
+            ? `**Vision (${ctx.vision.quarterLabel}) :** ${ctx.vision.visionStatement}\n\nPriorités principales :\n${lines.join('\n')}`
+            : `**${ctx.vision.quarterLabel} Vision:** ${ctx.vision.visionStatement}\n\nTop Priorities:\n${lines.join('\n')}`,
+          suggestedPrompts: isFr
+            ? ['Ouvrir la section Vision', 'Afficher les meilleurs candidats du cycle']
+            : ['Open the Vision section', 'Show top sprint planning candidates'],
         };
       }
 
@@ -899,11 +943,15 @@ export async function executePortalTool(
 
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: true,
-          reply: `Top **${candidates.length}** sprint candidates ranked against **${ctx.framework.name}** (${ctx.framework.sprintCapacityPoints} pts sprint capacity):`,
+          reply: isFr
+            ? `Top **${candidates.length}** candidats classés selon **${ctx.framework.name}** (capacité : ${ctx.framework.sprintCapacityPoints} pts) :`
+            : `Top **${candidates.length}** sprint candidates ranked against **${ctx.framework.name}** (${ctx.framework.sprintCapacityPoints} pts sprint capacity):`,
           requestRefs: candidates.map(toRequestRef),
-          suggestedPrompts: ['Open Product Hub', 'Export requests to Excel'],
+          suggestedPrompts: isFr
+            ? ['Ouvrir Espace Produit', 'Exporter les demandes vers Excel']
+            : ['Open Product Hub', 'Export requests to Excel'],
         };
       }
 
@@ -913,9 +961,11 @@ export async function executePortalTool(
         if (!found) {
           return {
             toolName,
-            toolLabel: spec.label,
+            toolLabel: localizedLabel ?? spec.label,
             ok: false,
-            reply: `I couldn't find request "${refText}" to draft a product spec for.`,
+            reply: isFr
+              ? `Impossible de trouver la demande « ${refText} » pour rédiger une spécification produit.`
+              : `I couldn't find request "${refText}" to draft a product spec for.`,
           };
         }
         const drafted = await draftPrdWithFirebaseAi(
@@ -927,11 +977,13 @@ export async function executePortalTool(
         await ctx.upsertPrd(drafted);
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: true,
-          reply: `Created Product Spec **${drafted.code}: ${drafted.title}** and saved it in Product Hub.`,
+          reply: isFr
+            ? `Spécification produit **${drafted.code} : ${drafted.title}** créée et enregistrée dans Espace Produit.`
+            : `Created Product Spec **${drafted.code}: ${drafted.title}** and saved it in Product Hub.`,
           requestRefs: [toRequestRef(found)],
-          suggestedPrompts: ['Open Product Hub'],
+          suggestedPrompts: isFr ? ['Ouvrir Espace Produit'] : ['Open Product Hub'],
         };
       }
 
@@ -951,25 +1003,43 @@ export async function executePortalTool(
         if (ctx.connectors.length === 0) {
           return {
             toolName,
-            toolLabel: spec.label,
+            toolLabel: localizedLabel ?? spec.label,
             ok: true,
-            reply:
-              'No external tool connections are configured yet. You can add Google Chat, Google Sheets, Slack, or Teams inside AI & Tools.',
-            suggestedPrompts: ['Open AI & Tools'],
+            reply: isFr
+              ? 'Aucun outil externe n’est encore connecté. Vous pouvez ajouter Google Chat, Google Sheets, Slack ou Teams dans IA & Outils.'
+              : 'No external tool connections are configured yet. You can add Google Chat, Google Sheets, Slack, or Teams inside AI & Tools.',
+            suggestedPrompts: isFr ? ['Ouvrir IA & Outils'] : ['Open AI & Tools'],
           };
         }
         const lines = ctx.connectors.map(
           (c) =>
-            `• **${c.name}** (${c.teamFilter}) — ${c.enabled ? 'Active' : 'Paused'}`
+            `• **${c.name}** (${c.teamFilter}) — ${
+              c.enabled
+                ? isFr
+                  ? 'Actif'
+                  : 'Active'
+                : isFr
+                  ? 'En pause'
+                  : 'Paused'
+            }`
         );
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: true,
-          reply: `Configured Connected Tools (${ctx.connectors.length}):\n${lines.join('\n')}`,
-          suggestedPrompts: ctx.isAdmin
-            ? [`Test ${ctx.connectors[0].name}`, 'Run the weekly timing check now']
-            : ['Open AI & Tools'],
+          reply: isFr
+            ? `Outils connectés configurés (${ctx.connectors.length}) :\n${lines.join('\n')}`
+            : `Configured Connected Tools (${ctx.connectors.length}):\n${lines.join('\n')}`,
+          suggestedPrompts: ctx.isSuperAdmin
+            ? isFr
+              ? [
+                  `Tester ${ctx.connectors[0].name}`,
+                  'Lancer la vérification hebdomadaire',
+                ]
+              : [`Test ${ctx.connectors[0].name}`, 'Run the weekly timing check now']
+            : isFr
+              ? ['Ouvrir IA & Outils']
+              : ['Open AI & Tools'],
         };
       }
 
@@ -982,19 +1052,25 @@ export async function executePortalTool(
         if (!match) {
           return {
             toolName,
-            toolLabel: spec.label,
+            toolLabel: localizedLabel ?? spec.label,
             ok: false,
-            reply: 'There are no connected tools configured to test yet.',
+            reply: isFr
+              ? 'Aucun outil connecté n’est encore configuré pour un test.'
+              : 'There are no connected tools configured to test yet.',
           };
         }
         const res = await ctx.testConnector(match.id);
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: res.ok,
-          reply: res.ok
-            ? `Test alert sent to **${match.name}**: ${res.detail}`
-            : `Could not reach **${match.name}**: ${res.detail}`,
+          reply: isFr
+            ? res.ok
+              ? `Alerte de test envoyée à **${match.name}** : ${res.detail}`
+              : `Impossible de joindre **${match.name}** : ${res.detail}`
+            : res.ok
+              ? `Test alert sent to **${match.name}**: ${res.detail}`
+              : `Could not reach **${match.name}**: ${res.detail}`,
         };
       }
 
@@ -1002,9 +1078,11 @@ export async function executePortalTool(
         const res = await ctx.runAutomationSweep();
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: true,
-          reply: `Weekly check finished: ${res.summary}`,
+          reply: isFr
+            ? `Vérification hebdomadaire terminée : ${res.summary}`
+            : `Weekly check finished: ${res.summary}`,
         };
       }
 
@@ -1012,32 +1090,80 @@ export async function executePortalTool(
         const raw = String(args.tab ?? 'requests').toLowerCase();
         let target: PortalTabTarget = 'requests';
         if (raw.includes('vision') || raw.includes('priorit')) target = 'vision';
-        else if (raw.includes('product') || raw.includes('roadmap') || raw.includes('spec')) {
+        else if (
+          raw.includes('product') ||
+          raw.includes('produit') ||
+          raw.includes('roadmap') ||
+          raw.includes('feuille') ||
+          raw.includes('spec')
+        ) {
           target = 'product';
-        } else if (raw.includes('issue') || raw.includes('field') || raw.includes('mobile')) {
+        } else if (
+          raw.includes('issue') ||
+          raw.includes('incident') ||
+          raw.includes('field') ||
+          raw.includes('terrain') ||
+          raw.includes('mobile')
+        ) {
           target = 'issues';
-        } else if (raw.includes('tool') || raw.includes('ai') || raw.includes('chat') || raw.includes('excel')) {
+        } else if (
+          raw.includes('tool') ||
+          raw.includes('outil') ||
+          raw.includes('ai') ||
+          raw.includes('ia') ||
+          raw.includes('chat') ||
+          raw.includes('excel')
+        ) {
           target = 'intake';
         } else if (raw.includes('notif') || raw.includes('alert')) {
           target = 'notifications';
-        } else if (raw.includes('admin') || raw.includes('user') || raw.includes('role')) {
+        } else if (
+          raw.includes('admin') ||
+          raw.includes('user') ||
+          raw.includes('utilisateur') ||
+          raw.includes('role') ||
+          raw.includes('rôle') ||
+          raw.includes('accès')
+        ) {
           target = 'admin';
         }
 
         if (!ctx.allowedTabs.includes(target)) {
           return {
             toolName,
-            toolLabel: spec.label,
+            toolLabel: localizedLabel ?? spec.label,
             ok: false,
-            reply: `That section isn't enabled for your account.`,
+            reply: isFr
+              ? 'Cette section n’est pas activée pour votre compte.'
+              : `That section isn't enabled for your account.`,
           };
         }
         ctx.navigateTab(target);
+        const tabLabelsEn: Record<PortalTabTarget, string> = {
+          requests: 'Requests',
+          vision: 'Vision',
+          product: 'Product Hub',
+          issues: 'Field Issues',
+          intake: 'AI & Tools',
+          notifications: 'Notifications',
+          admin: 'Admin & Users',
+        };
+        const tabLabelsFr: Record<PortalTabTarget, string> = {
+          requests: 'Demandes',
+          vision: 'Vision',
+          product: 'Espace Produit',
+          issues: 'Incidents Terrain',
+          intake: 'IA & Outils',
+          notifications: 'Notifications',
+          admin: 'Admin & Accès',
+        };
         return {
           toolName,
-          toolLabel: spec.label,
+          toolLabel: localizedLabel ?? spec.label,
           ok: true,
-          reply: `Switched view to **${target === 'intake' ? 'AI & Tools' : target.charAt(0).toUpperCase() + target.slice(1)}**.`,
+          reply: isFr
+            ? `Vue basculée vers **${tabLabelsFr[target]}**.`
+            : `Switched view to **${tabLabelsEn[target]}**.`,
         };
       }
 
@@ -1266,9 +1392,12 @@ function detectDeterministicIntent(
     return { toolName: 'list_connected_tools', args: {} };
   }
 
-  // 5. Navigation intents
+  // 5. Navigation intents (C3: anchored at start + requires destination keyword so "Show open requests..." never hijacks!)
   if (
-    /\b(open|ouvrir|go to|aller à|switch to|navigate)\b/i.test(lower) &&
+    /^(open|ouvrir|go to|aller à|switch to|navigate)\b/i.test(lower) &&
+    /\b(requests?|demandes?|vision|product|produit|roadmap|feuille|issues?|incidents?|field|terrain|tools?|outils?|ai|ia|notifications?|alerts?|alertes?|admin|users?|utilisateurs?|section|tab|onglet)\b/i.test(
+      lower
+    ) &&
     text.length < 60
   ) {
     return { toolName: 'navigate_portal', args: { tab: lower } };
@@ -1307,7 +1436,7 @@ function detectDeterministicIntent(
     return { toolName: 'get_portal_summary', args: {} };
   }
 
-  // 8. Search / filter existing requests
+  // 8. Search / filter existing requests (H5: extract English & French status terms cleanly)
   if (
     /^(show|find|list|search|which|what requests|filter|afficher|chercher|lister|quelles demandes)\b/i.test(
       lower
@@ -1326,6 +1455,24 @@ function detectDeterministicIntent(
     if (lower.includes('open') || lower.includes('ouvert')) {
       args.openOnly = true;
     }
+
+    const statusMatchers: Array<{ status: RequestStatus; pattern: RegExp }> = [
+      { status: 'Under review', pattern: /\b(under review|en examen)\b/i },
+      { status: 'In progress', pattern: /\b(in progress|en cours)\b/i },
+      { status: 'Submitted', pattern: /\b(submitted|soumises?)\b/i },
+      { status: 'Backlog', pattern: /\b(backlog|en réserve)\b/i },
+      { status: 'Planned', pattern: /\b(planned|planifiées?)\b/i },
+      { status: 'Done', pattern: /\b(done|completed|terminées?)\b/i },
+      { status: 'Declined', pattern: /\b(declined|rejected|refusées?)\b/i },
+      { status: 'Withdrawn', pattern: /\b(withdrawn|retirées?)\b/i },
+    ];
+    for (const sm of statusMatchers) {
+      if (sm.pattern.test(lower)) {
+        args.status = sm.status;
+        break;
+      }
+    }
+
     for (const t of TEAMS) {
       if (lower.includes(t.toLowerCase())) {
         args.team = t;

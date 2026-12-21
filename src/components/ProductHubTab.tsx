@@ -229,7 +229,7 @@ export function ProductHubTab({
       linkedRequestIds: prdLinkedRequestIds,
     });
     if (!parsed.success) {
-      setPrdError(parsed.error.issues[0]?.message ?? 'Invalid PRD fields.');
+      setPrdError(parsed.error.issues[0]?.message ?? 'Invalid Product Spec fields.');
       return;
     }
     setPrdSaving(true);
@@ -338,7 +338,7 @@ export function ProductHubTab({
                 className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
               >
                 <FilePlus2 className="h-3.5 w-3.5" />
-                {showPrdForm ? 'Close PRD Editor' : 'Add / Upload PRD'}
+                {showPrdForm ? 'Close Spec Editor' : 'Add / Upload Product Spec'}
               </button>
             </div>
           )}
@@ -380,7 +380,7 @@ export function ProductHubTab({
                   required
                   value={prdTitle}
                   onChange={(e) => setPrdTitle(e.target.value)}
-                  placeholder="PRD Title"
+                  placeholder="Product Spec Title"
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] sm:col-span-2"
                 />
                 <select
@@ -419,7 +419,7 @@ export function ProductHubTab({
 
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                  External PRD URL (https:// only, optional)
+                  External Product Spec URL (https:// only, optional)
                 </label>
                 <input
                   type="url"
@@ -568,7 +568,7 @@ export function ProductHubTab({
                           className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                         >
                           <Edit3 className="h-3 w-3" />
-                          Edit PRD
+                          Edit Spec
                         </button>
                       )}
                     </div>
@@ -776,8 +776,8 @@ export function ProductHubTab({
                   className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
                 >
                   {ingesting
-                    ? 'Ingesting...'
-                    : `Ingest ${parsedPreview.length} Roadmap Item(s)`}
+                    ? 'Importing...'
+                    : `Import ${parsedPreview.length} Roadmap Item(s)`}
                 </button>
               </div>
             </form>

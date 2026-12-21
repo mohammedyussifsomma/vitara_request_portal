@@ -65,7 +65,9 @@ describe('TREESYT Feature Request Google Form integration', () => {
     expect(composed.problem).toContain(
       'Consequences if not implemented: Delayed end-of-month close'
     );
-    expect(composed.problem).toContain('Requester email: ama.mensah@vitara.ag');
+    // H2: Email PII must NOT be embedded into team-visible problem text
+    expect(composed.problem).not.toContain('ama.mensah@vitara.ag');
+    expect(composed.problem).not.toContain('Requester email:');
 
     const minimal = composeTreesytFormRequest({
       requesterName: 'Kofi',

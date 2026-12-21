@@ -25,7 +25,7 @@ export function NotificationsTab({
   onJumpToRequest,
   onError,
 }: NotificationsTabProps) {
-  const { t, lang, formatDate } = useLanguage();
+  const { t, lang, formatDateTime } = useLanguage();
   const [filter, setFilter] = useState<'all' | 'unread' | 'unit' | 'watch'>(
     'all'
   );
@@ -132,7 +132,7 @@ export function NotificationsTab({
                     </span>
                     {!n.read && (
                       <span className="rounded-full bg-[var(--pill-active-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--pill-active-text)]">
-                        NEW
+                        {lang === 'fr' ? 'NOUVEAU' : 'NEW'}
                       </span>
                     )}
                   </div>
@@ -140,7 +140,7 @@ export function NotificationsTab({
                     {n.message}
                   </p>
                   <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                    {new Date(n.createdAt).toLocaleString()}
+                    {formatDateTime(n.createdAt)}
                   </div>
                 </div>
               </div>
@@ -153,7 +153,7 @@ export function NotificationsTab({
                     onClick={() => void safeMarkRead({ notificationId: n.id })}
                     className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
                   >
-                    Mark read
+                    {t('markRead')}
                   </button>
                 )}
                 <button
@@ -164,7 +164,7 @@ export function NotificationsTab({
                   }}
                   className="inline-flex items-center gap-1 rounded-full bg-[var(--pill-active-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                 >
-                  Open request
+                  {t('openRequest')}
                   <ExternalLink className="h-3 w-3" />
                 </button>
               </div>
