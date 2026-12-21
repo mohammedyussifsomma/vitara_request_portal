@@ -697,12 +697,12 @@ export function PortalShell() {
             color: 'var(--header-text)',
           }}
         >
-          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-2.5 sm:px-6 min-[1360px]:grid min-[1360px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
             {/* Brand */}
             <button
               type="button"
               onClick={() => setActiveTab('requests')}
-              className="flex shrink-0 items-center gap-2.5 justify-self-start text-left cursor-pointer"
+              className="flex shrink-0 items-center gap-2.5 text-left cursor-pointer"
             >
               <img
                 src="/brand/vitara-app-icon.png"
@@ -726,7 +726,7 @@ export function PortalShell() {
             {/* Desktop Centered Tab Nav */}
             <nav
               aria-label="Primary portal sections"
-              className="hidden min-w-0 items-center justify-center justify-self-center gap-0.5 xl:flex"
+              className="hidden min-w-0 flex-1 items-center justify-center gap-0.5 xl:flex"
             >
               {tabs.map((tab) => {
                 const active = activeTab === tab.key;
@@ -768,7 +768,7 @@ export function PortalShell() {
             </nav>
 
             {/* Right Controls: Ask AI + Quick Language Selector + Help Tour + Notification Bell + Account Menu */}
-            <div className="flex shrink-0 items-center justify-self-end gap-1.5 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <HelpTooltip
                 title={getConceptExplanation('assistant_chatbot', lang).title}
                 content={getConceptExplanation('assistant_chatbot', lang).body}
