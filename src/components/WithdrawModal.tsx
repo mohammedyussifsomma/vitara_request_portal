@@ -1,14 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { RequestRecord } from '@/domain/types';
 import { extractErrorMessage } from '@/lib/api';
+import { ModalFrame } from './ModalFrame';
 
 interface WithdrawModalProps {
   request: RequestRecord | null;
   onClose: () => void;
-  onConfirm: (input: { requestId: string; reason: string | null }) => Promise<unknown>;
+  onConfirm: (input: {
+    requestId: string;
+    reason: string | null;
+  }) => Promise<unknown>;
 }
 
 export function WithdrawModal({
@@ -20,10 +24,15 @@ export function WithdrawModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!request) return null;
+  useEffect(() => {
+    setReason('');
+    setError(null);
+    setLoading(false);
+  }, [request?.id]);
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!request) return;
     setLoading(true);
     setError(null);
     try {
@@ -31,7 +40,6 @@ export function WithdrawModal({
         requestId: request.id,
         reason: reason.trim() ? reason.trim() : null,
       });
-      setReason('');
       onClose();
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -41,68 +49,81 @@ export function WithdrawModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl surface-card p-6 shadow-2xl">
-        <div className="flex items-start justify-between">
-          <div>
-            <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
-              {request.displayId}
-            </span>
-            <h3 className="mt-0.5 font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-              Withdraw this request?
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-          Its status will move to <strong>Withdrawn</strong> so the product team does not reconsider it as open work. The record and full history remain visible.
-        </p>
-
-        <form onSubmit={handleConfirm} className="mt-4 space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              Optional reason
-            </label>
-            <textarea
-              rows={3}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g., Team solved this using an existing TreeSyt export."
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-            />
-          </div>
-
-          {error && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
-              {error}
+    <ModalFrame
+      open={Boolean(request)}
+      onClose={onClose}
+      labelledBy="withdraw-modal-title"
+      maxWidthClass="max-w-md"
+    >
+      {request && (
+        <>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <span className="font-mono-tabular text-xs font-semibold text-[var(--accent)]">
+                {request.displayId}
+              </span>
+              <h3
+                id="withdraw-modal-title"
+                className="mt-0.5 font-serif-editorial text-xl font-medium text-[var(--text-primary)]"
+              >
+                Withdraw this request?
+              </h3>
             </div>
-          )}
-
-          <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
+              aria-label="Close withdraw dialog"
+              className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] cursor-pointer"
             >
-              Keep open
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="rounded-xl bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
-            >
-              {loading ? 'Withdrawing...' : 'Confirm withdrawal'}
+              <X className="h-4 w-4" />
             </button>
           </div>
-        </form>
-      </div>
-    </div>
+
+          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+            Its status will move to <strong>Withdrawn</strong> so the product
+            team does not reconsider it as open work. The record and full
+            history remain visible.
+          </p>
+
+          <form onSubmit={handleConfirm} className="mt-4 space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                Optional reason
+              </label>
+              <textarea
+                rows={3}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="e.g., Team solved this using an existing TreeSyt export."
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+
+            {error && (
+              <div className="rounded-xl px-3 py-2 text-xs badge-danger">
+                {error}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
+              >
+                Keep open
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
+              >
+                {loading ? 'Withdrawing...' : 'Confirm withdrawal'}
+              </button>
+            </div>
+          </form>
+        </>
+      )}
+    </ModalFrame>
   );
 }

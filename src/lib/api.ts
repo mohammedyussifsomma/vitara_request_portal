@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -103,7 +104,7 @@ export function subscribeToRequests(
   const reqCol = collection(firestoreDb, 'requests');
 
   if (role === 'admin' || role === 'super_admin') {
-    const q = query(reqCol, orderBy('updatedAt', 'desc'));
+    const q = query(reqCol, orderBy('updatedAt', 'desc'), limit(200));
     return onSnapshot(
       q,
       (snap) => {
@@ -148,11 +149,21 @@ export function subscribeToRequests(
 
   listen(
     'team',
-    query(reqCol, where('visibility', '==', 'team'), orderBy('updatedAt', 'desc'))
+    query(
+      reqCol,
+      where('visibility', '==', 'team'),
+      orderBy('updatedAt', 'desc'),
+      limit(200)
+    )
   );
   listen(
     'mine',
-    query(reqCol, where('requesterUid', '==', uid), orderBy('updatedAt', 'desc'))
+    query(
+      reqCol,
+      where('requesterUid', '==', uid),
+      orderBy('updatedAt', 'desc'),
+      limit(200)
+    )
   );
 
   if (role === 'unit_lead' && unit) {
@@ -161,7 +172,8 @@ export function subscribeToRequests(
       query(
         reqCol,
         where('impactedUnitNames', 'array-contains', unit),
-        orderBy('updatedAt', 'desc')
+        orderBy('updatedAt', 'desc'),
+        limit(200)
       )
     );
   }
@@ -179,7 +191,8 @@ export function subscribeToHistory(
   if (!firestoreDb) return () => {};
   const q = query(
     collection(firestoreDb, 'requests', requestId, 'history'),
-    orderBy('createdAt', 'desc')
+    orderBy('createdAt', 'desc'),
+    limit(50)
   );
   return onSnapshot(
     q,
@@ -208,7 +221,8 @@ export function subscribeToHistory(
 
 export function subscribeToVision(
   onData: (v: VisionConfig | null) => void,
-  onIntake: (s: IntakeSettings | null) => void
+  onIntake: (s: IntakeSettings | null) => void,
+  onError?: (msg: string) => void
 ): Unsubscribe {
   if (!firestoreDb) return () => {};
   const u1 = onSnapshot(
@@ -232,7 +246,10 @@ export function subscribeToVision(
         updatedBy: String(d.updatedBy ?? ''),
       });
     },
-    () => onData(null)
+    (err) => {
+      onData(null);
+      onError?.(extractErrorMessage(err));
+    }
   );
   const u2 = onSnapshot(
     doc(firestoreDb, 'vision_config', 'intake_public'),
@@ -248,7 +265,10 @@ export function subscribeToVision(
         updatedAt: d.updatedAt ? toIso(d.updatedAt) : null,
       });
     },
-    () => onIntake(null)
+    (err) => {
+      onIntake(null);
+      onError?.(extractErrorMessage(err));
+    }
   );
   return () => {
     u1();
@@ -256,10 +276,14 @@ export function subscribeToVision(
   };
 }
 
-export function subscribeToPrds(onData: (items: PrdDocument[]) => void): Unsubscribe {
+export function subscribeToPrds(
+  onData: (items: PrdDocument[]) => void,
+  onError?: (msg: string) => void
+): Unsubscribe {
   if (!firestoreDb) return () => {};
+  const q = query(collection(firestoreDb, 'product_prds'), limit(100));
   return onSnapshot(
-    collection(firestoreDb, 'product_prds'),
+    q,
     (snap) => {
       onData(
         snap.docs.map((d) => {
@@ -282,14 +306,18 @@ export function subscribeToPrds(onData: (items: PrdDocument[]) => void): Unsubsc
         })
       );
     },
-    () => {}
+    (err) => onError?.(extractErrorMessage(err))
   );
 }
 
-export function subscribeToRoadmap(onData: (items: RoadmapItem[]) => void): Unsubscribe {
+export function subscribeToRoadmap(
+  onData: (items: RoadmapItem[]) => void,
+  onError?: (msg: string) => void
+): Unsubscribe {
   if (!firestoreDb) return () => {};
+  const q = query(collection(firestoreDb, 'roadmap_items'), limit(200));
   return onSnapshot(
-    collection(firestoreDb, 'roadmap_items'),
+    q,
     (snap) => {
       onData(
         snap.docs.map((d) => {
@@ -312,12 +340,13 @@ export function subscribeToRoadmap(onData: (items: RoadmapItem[]) => void): Unsu
         })
       );
     },
-    () => {}
+    (err) => onError?.(extractErrorMessage(err))
   );
 }
 
 export function subscribeToFramework(
-  onData: (fw: DecisionFramework | null) => void
+  onData: (fw: DecisionFramework | null) => void,
+  onError?: (msg: string) => void
 ): Unsubscribe {
   if (!firestoreDb) return () => {};
   return onSnapshot(
@@ -338,19 +367,24 @@ export function subscribeToFramework(
         updatedBy: String(d.updatedBy ?? ''),
       });
     },
-    () => onData(null)
+    (err) => {
+      onData(null);
+      onError?.(extractErrorMessage(err));
+    }
   );
 }
 
 export function subscribeToNotifications(
   uid: string,
-  onData: (items: PortalNotification[]) => void
+  onData: (items: PortalNotification[]) => void,
+  onError?: (msg: string) => void
 ): Unsubscribe {
   if (!firestoreDb) return () => {};
   const q = query(
     collection(firestoreDb, 'notifications'),
     where('recipientUid', '==', uid),
-    orderBy('createdAt', 'desc')
+    orderBy('createdAt', 'desc'),
+    limit(50)
   );
   return onSnapshot(
     q,
@@ -372,24 +406,29 @@ export function subscribeToNotifications(
         })
       );
     },
-    () => {}
+    (err) => onError?.(extractErrorMessage(err))
   );
 }
 
 export function subscribeToIntakeLogs(
   isAdmin: boolean,
-  onData: (items: IntakeLogEntry[]) => void
+  onData: (items: IntakeLogEntry[]) => void,
+  onError?: (msg: string) => void
 ): Unsubscribe {
-  if (!firestoreDb || !isAdmin) return () => {};
+  if (!firestoreDb || !isAdmin) {
+    onData([]);
+    return () => {};
+  }
   const q = query(
     collection(firestoreDb, 'intake_logs'),
-    orderBy('createdAt', 'desc')
+    orderBy('createdAt', 'desc'),
+    limit(50)
   );
   return onSnapshot(
     q,
     (snap) => {
       onData(
-        snap.docs.slice(0, 30).map((d) => {
+        snap.docs.map((d) => {
           const x = d.data();
           return {
             id: d.id,
@@ -405,17 +444,22 @@ export function subscribeToIntakeLogs(
         })
       );
     },
-    () => {}
+    (err) => onError?.(extractErrorMessage(err))
   );
 }
 
 export function subscribeToUserProfiles(
   isSuperAdmin: boolean,
-  onData: (items: UserProfile[]) => void
+  onData: (items: UserProfile[]) => void,
+  onError?: (msg: string) => void
 ): Unsubscribe {
-  if (!firestoreDb || !isSuperAdmin) return () => {};
+  if (!firestoreDb || !isSuperAdmin) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(collection(firestoreDb, 'user_profiles'), limit(200));
   return onSnapshot(
-    collection(firestoreDb, 'user_profiles'),
+    q,
     (snap) => {
       onData(
         snap.docs.map((d) => {
@@ -430,7 +474,7 @@ export function subscribeToUserProfiles(
         })
       );
     },
-    () => {}
+    (err) => onError?.(extractErrorMessage(err))
   );
 }
 
@@ -445,15 +489,15 @@ async function callFn<Req, Res>(name: string, payload: Req): Promise<Res> {
 
 export const api = {
   syncUserProfile: () =>
-    callFn<Record<string, never>, { role: UserRole; unit: TeamName | null; claimUpdated: boolean }>(
-      'vrpSyncUserProfile',
-      {}
-    ),
+    callFn<
+      Record<string, never>,
+      { role: UserRole; unit: TeamName | null; claimUpdated: boolean }
+    >('vrpSyncUserProfile', {}),
   createRequest: (payload: unknown) =>
-    callFn<unknown, { id: string; displayId: string; aiAssessment: AiAssessment }>(
-      'vrpCreateRequest',
-      payload
-    ),
+    callFn<
+      unknown,
+      { id: string; displayId: string; aiAssessment: AiAssessment }
+    >('vrpCreateRequest', payload),
   updateRequest: (payload: unknown) =>
     callFn<unknown, { ok: boolean }>('vrpUpdateRequest', payload),
   declineRequest: (payload: unknown) =>
@@ -480,13 +524,23 @@ export const api = {
     callFn<unknown, { count: number }>('vrpIngestRoadmapDoc', payload),
   updateDecisionFramework: (payload: unknown) =>
     callFn<unknown, { ok: boolean }>('vrpUpdateDecisionFramework', payload),
-  markNotificationsRead: (payload: { notificationId?: string; markAll?: boolean }) =>
-    callFn<typeof payload, { updated: number }>('vrpMarkNotificationsRead', payload),
-  setUserRole: (payload: { email: string; role: UserRole; unit?: TeamName | null }) =>
-    callFn<typeof payload, { uid: string; role: UserRole; unit: TeamName | null }>(
-      'vrpSetUserRole',
+  markNotificationsRead: (payload: {
+    notificationId?: string;
+    markAll?: boolean;
+  }) =>
+    callFn<typeof payload, { updated: number }>(
+      'vrpMarkNotificationsRead',
       payload
     ),
+  setUserRole: (payload: {
+    email: string;
+    role: UserRole;
+    unit?: TeamName | null;
+  }) =>
+    callFn<
+      typeof payload,
+      { uid: string; role: UserRole; unit: TeamName | null }
+    >('vrpSetUserRole', payload),
   configureIntakeSettings: (payload: {
     googleFormUrl: string;
     rotateSecret?: boolean;

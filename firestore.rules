@@ -7,7 +7,11 @@ rules_version = '2';
 // Database: request-tracker (Project: treesyt-3bac7)
 // Architecture: Read-only for clients; ALL creates, updates, and deletes
 // happen exclusively in Cloud Functions v2 via firebase-admin.
-// Authentication & RBAC use namespaced Firebase Auth Custom Claims:
+// Authentication & RBAC use namespaced Firebase Auth Custom Claims AND
+// verified organization domain membership (matching requireAuth() in functions):
+//   - request.auth.token.email_verified == true
+//   - request.auth.token.email matches @vitara.ag / @sommalife.com
+//     OR request.auth.token.rtRole in ['unit_lead', 'admin', 'super_admin']
 //   - request.auth.token.rtRole: 'employee' | 'unit_lead' | 'admin' | 'super_admin'
 //   - request.auth.token.rtUnit: string team/unit name (set when rtRole == 'unit_lead')
 //
@@ -120,32 +124,46 @@ service cloud.firestore {
     // Helper Functions
     // ===============================================================
 
-    // Check if the user is authenticated
-    function isAuthenticated() {
-      return request.auth != null;
+    // Check if the user is authenticated, email-verified, and either belongs to an
+    // authorized Vitara/SommaLife org domain or holds an explicitly granted portal role.
+    function isAuthorizedPortalUser() {
+      return request.auth != null &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             (
+               ('email' in request.auth.token &&
+                request.auth.token.email is string &&
+                request.auth.token.email.lower().matches('^[^@]+@(vitara\\.ag|sommalife\\.com)$')) ||
+               ('rtRole' in request.auth.token &&
+                request.auth.token.rtRole in ['unit_lead', 'admin', 'super_admin'])
+             );
     }
 
     // Check if user owns the resource (for user-owned documents)
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isAuthorizedPortalUser() && request.auth.uid == userId;
     }
 
     // Check if user has Product Admin or Super Admin role via namespaced custom claims
     function isAdmin() {
-      return isAuthenticated() &&
+      return isAuthorizedPortalUser() &&
+             'rtRole' in request.auth.token &&
              request.auth.token.rtRole in ['admin', 'super_admin'];
     }
 
     // Check if user has Super Admin role via namespaced custom claims
     function isSuperAdmin() {
-      return isAuthenticated() &&
+      return isAuthorizedPortalUser() &&
+             'rtRole' in request.auth.token &&
              request.auth.token.rtRole == 'super_admin';
     }
 
     // Check if user is a Unit Lead for any unit in unitNames
     function isUnitLeadFor(unitNames) {
-      return isAuthenticated() &&
+      return isAuthorizedPortalUser() &&
+             'rtRole' in request.auth.token &&
              request.auth.token.rtRole == 'unit_lead' &&
+             'rtUnit' in request.auth.token &&
              request.auth.token.rtUnit is string &&
              request.auth.token.rtUnit in unitNames;
     }
@@ -184,66 +202,67 @@ service cloud.firestore {
     // ===============================================================
 
     // Requests:
-    // - Team-visible requests readable by any authenticated user
+    // - Team-visible requests readable by any authorized portal user
     // - Restricted requests readable only by admins, the requester, or impacted unit leads
     // - Supports queries:
-    //     * orderBy('updatedAt', 'desc') [admin/super_admin]
-    //     * where('visibility', '==', 'team'), orderBy('updatedAt', 'desc')
-    //     * where('requesterUid', '==', auth.uid), orderBy('updatedAt', 'desc')
-    //     * where('impactedUnitNames', 'array-contains', rtUnit), orderBy('updatedAt', 'desc') [unit_lead]
+    //     * orderBy('updatedAt', 'desc'), limit(200) [admin/super_admin]
+    //     * where('visibility', '==', 'team'), orderBy('updatedAt', 'desc'), limit(200)
+    //     * where('requesterUid', '==', auth.uid), orderBy('updatedAt', 'desc'), limit(200)
+    //     * where('impactedUnitNames', 'array-contains', rtUnit), orderBy('updatedAt', 'desc'), limit(200) [unit_lead]
     match /requests/{requestId} {
-      allow read: if isAuthenticated() && canReadRequestData(resource.data);
+      allow read: if isAuthorizedPortalUser() && canReadRequestData(resource.data);
       allow create, update, delete: if false;
 
       // Request History Subcollection:
-      // - Readable only if caller is authenticated, parent request exists,
+      // - Readable only if caller is an authorized portal user, parent request exists,
       //   and caller is authorized to read the parent request.
+      // - Supports query: orderBy('createdAt', 'desc'), limit(50)
       match /history/{eventId} {
-        allow read: if isAuthenticated() && canReadParentRequest(requestId);
+        allow read: if isAuthorizedPortalUser() && canReadParentRequest(requestId);
         allow create, update, delete: if false;
       }
     }
 
     // Notifications:
-    // - Users can only read/list notifications addressed to their own UID
-    // - Supports query: where('recipientUid', '==', auth.uid), orderBy('createdAt', 'desc')
+    // - Authorized portal users can only read/list notifications addressed to their own UID
+    // - Supports query: where('recipientUid', '==', auth.uid), orderBy('createdAt', 'desc'), limit(50)
     match /notifications/{notifId} {
-      allow read: if isAuthenticated() && resource.data.recipientUid == request.auth.uid;
+      allow read: if isAuthorizedPortalUser() && resource.data.recipientUid == request.auth.uid;
       allow create, update, delete: if false;
     }
 
     // User Profiles (non-PII: uid, displayName, role, unit, updatedAt):
-    // - Users can read their own profile doc; super_admins can read/list all profiles
+    // - Authorized portal users can read their own profile doc; super_admins can read/list all profiles
     match /user_profiles/{uid} {
       allow read: if isOwner(uid) || isSuperAdmin();
       allow create, update, delete: if false;
     }
 
     // Vision & Public Intake Config ('active', 'intake_public'):
-    // - Readable by authenticated users (contains no secrets or PII)
+    // - Readable by authorized portal users (contains no secrets or PII)
     match /vision_config/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthorizedPortalUser();
       allow create, update, delete: if false;
     }
 
     // Product PRDs:
-    // - Readable by authenticated users
+    // - Readable by authorized portal users (supports limit(100))
     match /product_prds/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthorizedPortalUser();
       allow create, update, delete: if false;
     }
 
     // Roadmap Items:
-    // - Readable by authenticated users
+    // - Readable by authorized portal users (supports limit(200))
     match /roadmap_items/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthorizedPortalUser();
       allow create, update, delete: if false;
     }
 
     // Decision Framework:
-    // - Readable by authenticated users
+    // - Readable by authorized portal users
     match /decision_framework/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthorizedPortalUser();
       allow create, update, delete: if false;
     }
 

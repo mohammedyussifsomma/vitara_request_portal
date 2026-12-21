@@ -1,5 +1,5 @@
 import { computeDeterministicAlignment } from './aiEngine';
-import type { TeamName } from './schemas';
+import type { TeamName, UserRole } from './schemas';
 
 export const SEED_VISION_DOC = {
   visionStatement:
@@ -180,6 +180,20 @@ export const SEED_ROADMAP_ITEMS = [
     updatedAt: '2026-10-02T10:15:00Z',
   },
   {
+    id: 'rm-l13',
+    code: 'L01',
+    title: 'PREs under inventory submitted by Inventory Officers',
+    quarter: 'Q4 2026',
+    pillar: 'End-to-End TreeSyt Inventory Integrity',
+    ownerTeam: 'Logistics' as TeamName,
+    status: 'Planned',
+    description:
+      'Shift post-receipt inventory PRE submission from agents to Warehouse Inventory Officers.',
+    sourceDoc: 'Q4 2026 Roadmap Workbook',
+    linkedRequestIds: ['seed-l13'],
+    updatedAt: '2026-10-02T09:45:00Z',
+  },
+  {
     id: 'rm-f11',
     code: 'F11',
     title: 'HR commissions reporting & PRE reconciliation export',
@@ -221,6 +235,34 @@ export const SEED_ROADMAP_ITEMS = [
     linkedRequestIds: ['seed-req-014'],
     updatedAt: '2026-12-09T13:50:00Z',
   },
+  {
+    id: 'rm-ops09',
+    code: 'OPS-09',
+    title: 'Offline field photo sync retry queue',
+    quarter: 'Q1 2027',
+    pillar: 'Offline-First Field Agent Reliability',
+    ownerTeam: 'Ops' as TeamName,
+    status: 'Exploring',
+    description:
+      'Resilient background upload queue for inspection photos in low-connectivity zones.',
+    sourceDoc: 'Q1 2027 Candidate Backlog',
+    linkedRequestIds: ['seed-req-011'],
+    updatedAt: '2026-12-20T14:10:00Z',
+  },
+  {
+    id: 'rm-l02',
+    code: 'L02',
+    title: 'Inbound bag-level QR deduplication',
+    quarter: 'Q4 2026',
+    pillar: 'End-to-End TreeSyt Inventory Integrity',
+    ownerTeam: 'Logistics' as TeamName,
+    status: 'Shipped',
+    description:
+      'Prevent duplicate bag tag scans across warehouse inbound receipts.',
+    sourceDoc: 'Q4 2026 Roadmap Workbook',
+    linkedRequestIds: ['seed-req-004'],
+    updatedAt: '2026-12-10T17:00:00Z',
+  },
 ];
 
 export const SEED_PRDS = [
@@ -233,7 +275,7 @@ export const SEED_PRDS = [
     summary:
       'Unified bag-level QR lifecycle from farm-gate sourcing through warehouse inbound, inter-warehouse transfers, and finance reconciliation.',
     content:
-      '# PRD-001: TreeSyt End-to-End Inventory\n\n## Scope\n- Bag-level QR registration at sourcing\n- Mandatory Inventory Officer confirmation on warehouse inbound\n- Dual-approval workflow for inter-warehouse transfers and stock adjustments',
+      '# PRD-001: TreeSyt End-to-End Inventory\n\n## Scope\n- Bag-level QR registration at sourcing\n- Mandatory Inventory Officer confirmation on warehouse inbound\n- Dual-approval workflow for inter-warehouse transfers and stock adjustments\n\n## Compliance Guardrail\nInter-warehouse adjustments require Finance + Ops Unit Lead sign-off.',
     externalUrl: null,
     linkedRequestIds: ['seed-l1', 'seed-l13', 'seed-l7', 'seed-req-004'],
     updatedAt: '2026-12-08T11:00:00Z',
@@ -248,7 +290,7 @@ export const SEED_PRDS = [
     summary:
       'Self-service request tracker distinguishing provisional estimates from committed dates, logging change reasons, and alerting unit leads.',
     content:
-      '# PRD-002: Request Tracking Tool\n\n## Timing Honesty\nProvisional windows use dashed pills; committed dates are explicitly marked; unestimated requests carry a Next Review cycle.',
+      '# PRD-002: Request Tracking Tool\n\n## Core Questions Answered\n1. Was my request logged?\n2. What is happening with it?\n3. When should I expect it or the next decision about it?\n\n## Timing Honesty\nProvisional windows use dashed pills; committed dates are explicitly marked; unestimated requests carry a Next Review cycle.',
     externalUrl: null,
     linkedRequestIds: ['seed-req-104'],
     updatedAt: '2026-12-21T09:30:00Z',
@@ -263,13 +305,227 @@ export const SEED_PRDS = [
     summary:
       'Sequential Logistics → Finance Officer → Head of Finance Ops sign-off flow plus full PRE data export for HR commissions.',
     content:
-      '# PRD-003: Aggregator PRE Approvals & Export\n\n## Approval Chain\n1. Logistics Officer verifies physical receipt.\n2. Finance Officer reconciles aggregator rate & weight.\n3. Head of Finance Ops releases payment.',
+      '# PRD-003: Aggregator PRE Approvals & Export\n\n## Approval Chain\n1. Logistics Officer verifies physical receipt.\n2. Finance Officer reconciles aggregator rate & weight.\n3. Head of Finance Ops releases payment.\n\n## Export\nMirrors Sourcing Data export schema with commission breakdown columns.',
     externalUrl: null,
     linkedRequestIds: ['seed-f6', 'seed-req-015'],
     updatedAt: '2026-12-09T14:30:00Z',
     updatedBy: 'Senyo Dordzi',
   },
+  {
+    id: 'prd-004',
+    code: 'PRD-004',
+    title: 'FAA NFC Farmer Card Assignment Tracking',
+    ownerTeam: 'BD' as TeamName,
+    status: 'Draft',
+    summary:
+      'Farmer profile extension to record issued NFC card UIDs and replacement history ahead of the 31 Jan donor audit.',
+    content:
+      '# PRD-004: FAA NFC Farmer Card Tracking\n\n## Deliverable\n- Attach NFC UID to farmer profile\n- Audit log of lost/reissued cards\n- Donor compliance export without raw national ID scans.',
+    externalUrl: null,
+    linkedRequestIds: ['seed-req-014'],
+    updatedAt: '2026-12-09T13:55:00Z',
+    updatedBy: 'Abena Siaw Kyeremeh',
+  },
 ];
+
+export interface SeedHistoryRecord {
+  id: string;
+  type: 'created' | 'updated' | 'declined' | 'withdrawn' | 'unit_impact' | 'ai_rescored';
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+  reason: string;
+  changes: Array<{ field: string; from: string; to: string }>;
+  createdAt: string;
+}
+
+export const SEED_HISTORY_MAP: Record<string, SeedHistoryRecord[]> = {
+  'seed-l1': [
+    {
+      id: 'h-l1-2',
+      type: 'updated',
+      actorUid: 'seed-product-admin',
+      actorName: 'Product Team',
+      actorRole: 'admin',
+      reason: 'Work has started according to the Q4 roadmap workbook (2 Oct 2026).',
+      changes: [
+        { field: 'status', from: 'Planned', to: 'In progress' },
+        {
+          field: 'complianceCheck',
+          from: 'Clear',
+          to: 'Flagged for stock adjustments & inter-warehouse transfers',
+        },
+      ],
+      createdAt: '2026-10-02T10:30:00Z',
+    },
+    {
+      id: 'h-l1-1',
+      type: 'created',
+      actorUid: 'seed-joost',
+      actorName: 'Joost Westerhout',
+      actorRole: 'employee',
+      reason: 'Submitted via Team request form',
+      changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+      createdAt: '2026-04-30T09:00:00Z',
+    },
+  ],
+  'seed-req-104': [
+    {
+      id: 'h-104-3',
+      type: 'updated',
+      actorUid: 'seed-product-admin',
+      actorName: 'Product Team',
+      actorRole: 'admin',
+      reason:
+        'Deferred out of December sprint after urgent donor deadline (REQ-014) and finance commission items took priority.',
+      changes: [
+        {
+          field: 'timing',
+          from: 'Estimate: Late December 2026',
+          to: 'Not estimated',
+        },
+        { field: 'nextReview', from: '—', to: 'January planning cycle' },
+      ],
+      createdAt: '2026-12-12T11:30:00Z',
+    },
+    {
+      id: 'h-104-2',
+      type: 'updated',
+      actorUid: 'seed-product-admin',
+      actorName: 'Product Team',
+      actorRole: 'admin',
+      reason: 'Accepted into Backlog after Ops walkthrough.',
+      changes: [
+        { field: 'status', from: 'Under review', to: 'Backlog' },
+        {
+          field: 'timing',
+          from: 'Not estimated',
+          to: 'Estimate: Late December 2026',
+        },
+      ],
+      createdAt: '2026-11-25T14:00:00Z',
+    },
+    {
+      id: 'h-104-1',
+      type: 'created',
+      actorUid: 'seed-ops',
+      actorName: 'Ama Boateng',
+      actorRole: 'employee',
+      reason: 'Submitted via Google Form',
+      changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+      createdAt: '2026-11-18T09:15:00Z',
+    },
+  ],
+  'seed-req-015': [
+    {
+      id: 'h-015-2',
+      type: 'updated',
+      actorUid: 'seed-product-admin',
+      actorName: 'Product Team',
+      actorRole: 'admin',
+      reason:
+        "Prioritised as 'Do now' on 9 Dec 2026 (proposal, not yet confirmed by the product team). Copies an existing export, small and low risk.",
+      changes: [
+        { field: 'status', from: 'Submitted', to: 'Under review' },
+        { field: 'priority', from: 'Not yet assigned', to: 'Do now (proposed)' },
+        {
+          field: 'timing',
+          from: 'Not estimated',
+          to: 'Estimate: Proposed: next sprint (from 14 Dec 2026)',
+        },
+      ],
+      createdAt: '2026-12-09T14:20:00Z',
+    },
+    {
+      id: 'h-015-1',
+      type: 'created',
+      actorUid: 'seed-senyo',
+      actorName: 'Senyo Dordzi',
+      actorRole: 'employee',
+      reason: 'Logged from December request register',
+      changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+      createdAt: '2026-12-08T10:15:00Z',
+    },
+  ],
+  'seed-req-012': [
+    {
+      id: 'h-012-2',
+      type: 'updated',
+      actorUid: 'seed-product-admin',
+      actorName: 'Product Team',
+      actorRole: 'admin',
+      reason: 'Committed for release on 15 Jan 2027 following SMS gateway sign-off.',
+      changes: [
+        { field: 'status', from: 'Backlog', to: 'Planned' },
+        {
+          field: 'timing',
+          from: 'Estimate: Q1 2027',
+          to: 'Committed: 15 Jan 2027',
+        },
+      ],
+      createdAt: '2026-12-16T16:45:00Z',
+    },
+    {
+      id: 'h-012-1',
+      type: 'created',
+      actorUid: 'seed-senyo',
+      actorName: 'Senyo Dordzi',
+      actorRole: 'employee',
+      reason: 'Submitted via Q1 planning lock',
+      changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+      createdAt: '2026-11-10T10:00:00Z',
+    },
+  ],
+  'seed-req-009': [
+    {
+      id: 'h-009-2',
+      type: 'declined',
+      actorUid: 'seed-product-admin',
+      actorName: 'Product Team',
+      actorRole: 'admin',
+      reason:
+        'Declined: Cannot proceed under Vitara data-handling rules; raw ID imagery cannot leave controlled storage.',
+      changes: [
+        { field: 'status', from: 'Under review', to: 'Declined' },
+        { field: 'complianceCheck', from: 'Clear', to: 'Flagged' },
+      ],
+      createdAt: '2026-12-14T15:30:00Z',
+    },
+    {
+      id: 'h-009-1',
+      type: 'created',
+      actorUid: 'seed-abena',
+      actorName: 'Abena Siaw Kyeremeh',
+      actorRole: 'employee',
+      reason: 'Submitted via Google Form',
+      changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+      createdAt: '2026-12-04T09:00:00Z',
+    },
+  ],
+  'seed-req-007': [
+    {
+      id: 'h-007-2',
+      type: 'withdrawn',
+      actorUid: 'seed-ops',
+      actorName: 'Ama Boateng',
+      actorRole: 'employee',
+      reason:
+        'Team resolved this using the existing TreeSyt Sourcing Data export filter.',
+      changes: [{ field: 'status', from: 'Backlog', to: 'Withdrawn' }],
+      createdAt: '2026-12-15T11:05:00Z',
+    },
+    {
+      id: 'h-007-1',
+      type: 'created',
+      actorUid: 'seed-ops',
+      actorName: 'Ama Boateng',
+      actorRole: 'employee',
+      reason: 'Submitted via Team request form',
+      changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+      createdAt: '2026-11-28T10:30:00Z',
+    },
+  ],
+};
 
 export function buildSeedRequestsWithScores() {
   const base: Array<{
@@ -333,6 +589,37 @@ export function buildSeedRequestsWithScores() {
       linkedRoadmapId: 'rm-l1',
     },
     {
+      id: 'seed-o5',
+      displayId: 'O5',
+      title:
+        'Block new purchase requests until prior goods are handed over and inbound confirmed',
+      problem:
+        'Agents can submit overlapping purchase requests before goods from a prior request are physically handed over and confirmed at the warehouse, creating reconciliation gaps and unverified stock exposure.',
+      team: 'Ops',
+      requesterUid: 'seed-rashida',
+      requesterName: 'Rashida',
+      source: 'Team request form',
+      status: 'In progress',
+      priority: 'Requester scored P1',
+      roadmapLink: 'O5 · Purchase request handover gate',
+      timingType: 'not_estimated',
+      timingLabel: null,
+      timingEndDate: null,
+      nextReview: null,
+      complianceCheck: false,
+      complianceNote: null,
+      visibility: 'team',
+      latestUpdate:
+        'Work has started according to the Q4 roadmap workbook (2 Oct 2026).',
+      latestUpdateAt: '2026-10-02T10:15:00Z',
+      latestUpdateBy: 'Product Team',
+      createdAt: '2026-02-23T11:00:00Z',
+      updatedAt: '2026-10-02T10:15:00Z',
+      impactedUnitNames: ['Ops', 'Logistics'],
+      linkedPrdIds: [],
+      linkedRoadmapId: 'rm-o5',
+    },
+    {
       id: 'seed-l13',
       displayId: 'L13',
       title: 'PREs under inventory submitted by Inventory Officers, not agents',
@@ -361,6 +648,67 @@ export function buildSeedRequestsWithScores() {
       updatedAt: '2026-10-02T09:45:00Z',
       impactedUnitNames: ['Logistics', 'Finance'],
       linkedPrdIds: ['prd-001'],
+      linkedRoadmapId: 'rm-l13',
+    },
+    {
+      id: 'seed-l7',
+      displayId: 'L7',
+      title: 'Stock balances by warehouse, agent, commodity, weight and bag size',
+      problem:
+        'Warehouse leads need a live breakdown of stock balances segmented by warehouse, agent, commodity, weight, and bag size instead of aggregating daily exports manually.',
+      team: 'Logistics',
+      requesterUid: 'seed-michael',
+      requesterName: 'Michael Kyei',
+      source: 'Team request form',
+      status: 'Planned',
+      priority: 'Requester scored P1',
+      roadmapLink: 'L07 · Live stock balance breakdown',
+      timingType: 'provisional',
+      timingLabel: 'Sprint S3 to S4, 2 Nov 2026 to 27 Nov 2026',
+      timingEndDate: '2026-11-27',
+      nextReview: null,
+      complianceCheck: false,
+      complianceNote: null,
+      visibility: 'team',
+      latestUpdate:
+        'Scheduled in sprint S3 to S4 in the Q4 roadmap workbook (2 Oct 2026). Not re-confirmed since.',
+      latestUpdateAt: '2026-10-02T09:30:00Z',
+      latestUpdateBy: 'Product Team',
+      createdAt: '2026-09-28T13:20:00Z',
+      updatedAt: '2026-10-02T09:30:00Z',
+      impactedUnitNames: ['Logistics'],
+      linkedPrdIds: ['prd-001'],
+      linkedRoadmapId: null,
+    },
+    {
+      id: 'seed-f6',
+      displayId: 'F6',
+      title:
+        'Aggregator PRE approvals: Logistics → Finance Officer → Head of Finance Ops',
+      problem:
+        'Aggregator payment request approvals currently skip sequential sign-off between Logistics and Finance Officer before reaching Head of Finance Ops, causing back-and-forth verification delays.',
+      team: 'Finance',
+      requesterUid: 'seed-senyo',
+      requesterName: 'Senyo Dordzi',
+      source: 'Team request form',
+      status: 'Planned',
+      priority: 'Requester scored P1',
+      roadmapLink: 'F06 · Multi-stage aggregator PRE sign-off',
+      timingType: 'provisional',
+      timingLabel: 'Sprint S2, 19 Oct 2026 to 30 Oct 2026',
+      timingEndDate: '2026-10-30',
+      nextReview: null,
+      complianceCheck: false,
+      complianceNote: null,
+      visibility: 'team',
+      latestUpdate:
+        'Scheduled in sprint S2 in the Q4 roadmap workbook (2 Oct 2026). Not re-confirmed since.',
+      latestUpdateAt: '2026-10-02T09:00:00Z',
+      latestUpdateBy: 'Product Team',
+      createdAt: '2026-09-22T15:00:00Z',
+      updatedAt: '2026-10-02T09:00:00Z',
+      impactedUnitNames: ['Finance', 'Logistics'],
+      linkedPrdIds: ['prd-003'],
       linkedRoadmapId: null,
     },
     {
@@ -421,8 +769,38 @@ export function buildSeedRequestsWithScores() {
       createdAt: '2026-12-01T11:00:00Z',
       updatedAt: '2026-12-09T13:50:00Z',
       impactedUnitNames: ['BD', 'Ops'],
-      linkedPrdIds: [],
+      linkedPrdIds: ['prd-004'],
       linkedRoadmapId: 'rm-bd04',
+    },
+    {
+      id: 'seed-req-001',
+      displayId: 'REQ-001',
+      title: 'Green Tracker Enhancements',
+      problem:
+        'Conservation and Product Committee requested sustainability metrics enhancements in Green Tracker, pending clarification on exact field definitions and data owners.',
+      team: 'Conservation',
+      requesterUid: 'seed-committee',
+      requesterName: 'Product Committee / Conservation team',
+      source: 'December request register',
+      status: 'Under review',
+      priority: 'Later (proposed)',
+      roadmapLink: null,
+      timingType: 'not_estimated',
+      timingLabel: null,
+      timingEndDate: null,
+      nextReview: 'After the questions are answered',
+      complianceCheck: false,
+      complianceNote: null,
+      visibility: 'team',
+      latestUpdate:
+        "Prioritised as 'Later' on 9 Dec 2026 (proposal, not yet confirmed by the product team). Needs clear requirements before engineering can scope it.",
+      latestUpdateAt: '2026-12-09T12:00:00Z',
+      latestUpdateBy: 'Product Team',
+      createdAt: '2026-11-25T16:10:00Z',
+      updatedAt: '2026-12-09T12:00:00Z',
+      impactedUnitNames: ['Conservation'],
+      linkedPrdIds: [],
+      linkedRoadmapId: null,
     },
     {
       id: 'seed-req-104',
@@ -483,6 +861,35 @@ export function buildSeedRequestsWithScores() {
       impactedUnitNames: ['Finance'],
       linkedPrdIds: [],
       linkedRoadmapId: 'rm-f14',
+    },
+    {
+      id: 'seed-req-011',
+      displayId: 'REQ-011',
+      title: 'Mobile offline photo sync retry queue',
+      problem:
+        'Field agents in low-connectivity zones occasionally lose inspection photos when the app closes before an upload finishes. Need a persistent background retry queue.',
+      team: 'Ops',
+      requesterUid: 'seed-ops',
+      requesterName: 'Ama Boateng',
+      source: 'VitaraRequestPortal',
+      status: 'Submitted',
+      priority: 'Requester scored P2',
+      roadmapLink: 'OPS-09 · Offline field photo sync retry queue',
+      timingType: 'not_estimated',
+      timingLabel: null,
+      timingEndDate: null,
+      nextReview: 'Weekly triage (Thu 24 Dec)',
+      complianceCheck: false,
+      complianceNote: null,
+      visibility: 'team',
+      latestUpdate: 'Received by Product Ops; queued for Thursday triage.',
+      latestUpdateAt: '2026-12-20T14:10:00Z',
+      latestUpdateBy: 'Ama Boateng',
+      createdAt: '2026-12-20T14:10:00Z',
+      updatedAt: '2026-12-20T14:10:00Z',
+      impactedUnitNames: ['Ops', 'Engineering'],
+      linkedPrdIds: [],
+      linkedRoadmapId: 'rm-ops09',
     },
     {
       id: 'seed-req-009',
@@ -573,7 +980,7 @@ export function buildSeedRequestsWithScores() {
       updatedAt: '2026-12-10T17:00:00Z',
       impactedUnitNames: ['Logistics'],
       linkedPrdIds: ['prd-001'],
-      linkedRoadmapId: null,
+      linkedRoadmapId: 'rm-l02',
     },
   ];
 

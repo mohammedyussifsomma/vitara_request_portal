@@ -1,21 +1,33 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bell,
   BookOpen,
+  CalendarClock,
   Compass,
   FileSpreadsheet,
   Inbox,
+  Layers,
   LogIn,
   LogOut,
   Palette,
   Plus,
+  Search,
   Shield,
+  SlidersHorizontal,
   Users,
+  X,
 } from 'lucide-react';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
-import { ROLE_LABELS, type UserRole } from '@/domain/types';
+import {
+  REQUEST_STATUSES,
+  ROLE_LABELS,
+  TEAMS,
+  type RequestRecord,
+  type RequestStatus,
+  type UserRole,
+} from '@/domain/types';
 import { usePortalState, type PortalTab } from '@/hooks/usePortalState';
 import { AdminUsersTab } from './AdminUsersTab';
 import { AuthModal } from './AuthModal';
@@ -29,38 +41,58 @@ import { useTheme, type PortalTheme } from './ThemeProvider';
 import { UpdateRequestModal } from './UpdateRequestModal';
 import { VisionTab } from './VisionTab';
 import { WithdrawModal } from './WithdrawModal';
-import type { RequestRecord } from '@/domain/types';
 
 export function PortalShell() {
   const state = usePortalState();
   const { theme, setTheme } = useTheme();
 
   const [activeTab, setActiveTab] = useState<PortalTab>('requests');
-  const [expandedId, setExpandedId] = useState<string | null>('seed-l13');
+  // Start with null so live unseeded DB never triggers PERMISSION_DENIED on history listener
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
+    null
+  );
   const [authOpen, setAuthOpen] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<RequestRecord | null>(null);
-  const [declineTarget, setDeclineTarget] = useState<RequestRecord | null>(null);
+  const [declineTarget, setDeclineTarget] = useState<RequestRecord | null>(
+    null
+  );
   const [withdrawTarget, setWithdrawTarget] = useState<RequestRecord | null>(
     null
   );
+
+  // Tier-2 integrated search/filter state shared with RequestsTab
+  const [search, setSearch] = useState('');
+  const [teamFilter, setTeamFilter] = useState<'ALL' | string>('ALL');
+  const [timingFilter, setTimingFilter] = useState<
+    'ALL' | 'committed' | 'provisional' | 'not_estimated'
+  >('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | RequestStatus>('ALL');
+  const [minAiScore, setMinAiScore] = useState(0);
+
+  // HIGH-10: Never leave non-admin users stranded on the Admin tab
+  useEffect(() => {
+    if (!state.isAdmin && activeTab === 'admin') {
+      setActiveTab('requests');
+    }
+  }, [state.isAdmin, activeTab]);
 
   const unreadNotifs = state.notifications.filter((n) => !n.read).length;
   const openCount = state.requests.filter((r) => isOpenStatus(r.status)).length;
   const needsUpdateCount = state.requests.filter(
     (r) => computeNeedsUpdate(r).needed
   ).length;
-  const avgAlignment = state.requests.length
+
+  // Average ONLY scored requests
+  const scoredRequests = state.requests.filter((r) => r.aiAssessment != null);
+  const avgAlignment = scoredRequests.length
     ? Math.round(
-        state.requests.reduce(
+        scoredRequests.reduce(
           (acc, r) => acc + (r.aiAssessment?.alignmentScore ?? 0),
           0
-        ) / state.requests.length
+        ) / scoredRequests.length
       )
     : 0;
-  const watchingCount = state.requests.filter((r) =>
-    r.watchers.includes(state.persona.uid)
-  ).length;
 
   const tabs: Array<{
     key: PortalTab;
@@ -68,7 +100,12 @@ export function PortalShell() {
     icon: typeof Inbox;
     badge?: number;
   }> = [
-    { key: 'requests', label: 'Requests', icon: Inbox, badge: state.requests.length },
+    {
+      key: 'requests',
+      label: 'Requests',
+      icon: Inbox,
+      badge: state.requests.length,
+    },
     { key: 'vision', label: 'Vision & Priorities', icon: Compass },
     { key: 'product', label: 'Product Hub', icon: BookOpen },
     { key: 'intake', label: 'Intake & Forms', icon: FileSpreadsheet },
@@ -84,34 +121,27 @@ export function PortalShell() {
   ];
 
   const objectives: Record<
-    PortalTab,
-    { title: string; subtitle: string; kpis: Array<{ label: string; value: string | number }> }
+    Exclude<PortalTab, 'requests'>,
+    {
+      title: string;
+      subtitle: string;
+      kpis: Array<{ label: string; value: string | number }>;
+    }
   > = {
-    requests: {
-      title: 'Request tracker',
-      subtitle:
-        'Every request, where it stands, AI vision alignment, unit lead confirmations, and honest timing updates without asking the product team.',
-      kpis: [
-        { label: 'Open requests', value: openCount },
-        { label: 'Needs update', value: needsUpdateCount },
-        { label: 'Avg AI alignment', value: `${avgAlignment}/100` },
-        { label: 'Watching', value: watchingCount },
-      ],
-    },
     vision: {
       title: 'Company Vision & Top Priorities',
       subtitle:
-        'Published company north star and ranked quarterly priorities powering VitaraRequestPortal’s AI auto-scoring engine.',
+        'Published Vitara north star and ranked quarterly priorities powering AI auto-scoring.',
       kpis: [
         { label: 'Active cycle', value: state.vision.quarterLabel },
         { label: 'Top priorities', value: state.vision.topPriorities.length },
-        { label: 'Updated by', value: state.vision.updatedBy || 'Product' },
+        { label: 'Avg AI alignment', value: `${avgAlignment}/100` },
       ],
     },
     product: {
-      title: 'Product Hub: PRDs, Roadmap & Decision Framework',
+      title: 'Product Hub: PRDs, Roadmap & Decision Matrix',
       subtitle:
-        'Central PRD bucket, ingested quarterly roadmap items, and the weighted sprint decision matrix.',
+        'Central PRD bucket, ingested quarterly roadmap lanes, and weighted sprint candidate ranking.',
       kpis: [
         { label: 'PRDs in bucket', value: state.prds.length },
         { label: 'Roadmap items', value: state.roadmap.length },
@@ -124,7 +154,7 @@ export function PortalShell() {
     intake: {
       title: 'Request Intake & Google Forms Bridge',
       subtitle:
-        'Submit directly in the portal or route Google Forms via authenticated webhook with instant AI scoring and Unit Lead alerts.',
+        'Submit in-portal or route Google Forms via SHA-256 authenticated webhook with instant AI scoring.',
       kpis: [
         { label: 'Intake logs', value: state.intakeLogs.length },
         {
@@ -134,9 +164,9 @@ export function PortalShell() {
       ],
     },
     notifications: {
-      title: 'Unit Lead Checks & Watched Status Evolution',
+      title: 'Unit Lead Checks & Watched Request Alerts',
       subtitle:
-        'Alerts when cross-unit impact requires Unit Lead confirmation or when a watched request changes status or timing.',
+        'Real-time alerts when cross-unit impact requires confirmation or watched items change status.',
       kpis: [
         { label: 'Unread alerts', value: unreadNotifs },
         { label: 'Total alerts', value: state.notifications.length },
@@ -153,176 +183,534 @@ export function PortalShell() {
     },
   };
 
-  const currentObj = objectives[activeTab];
-
   const jumpToRequest = (requestId: string) => {
     setActiveTab('requests');
-    setExpandedId(requestId);
+    setSelectedRequestId(requestId);
+  };
+
+  const resetTopFilters = () => {
+    setSearch('');
+    setTeamFilter('ALL');
+    setTimingFilter('ALL');
+    setStatusFilter('ALL');
+    setMinAiScore(0);
   };
 
   return (
     <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)]">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-page)]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] font-serif-editorial text-lg font-bold">
-              V
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-serif-editorial text-lg font-semibold tracking-tight text-[var(--text-primary)]">
-                  VitaraRequestPortal
-                </span>
+      {/* Two-Tier Deep Pine Top Header (Reference UI Inspired)
+          On mobile (< lg), only Tier 1 stays sticky so Tier 2 filters never cover half the screen.
+          On desktop (lg+), the full two-tier chrome stays pinned cleanly. */}
+      <header className="z-30 shadow-md lg:sticky lg:top-0">
+        {/* TIER 1: Brand + Centered Horizontal Tab Nav + Controls */}
+        <div
+          className="sticky top-0 z-30 border-b lg:static"
+          style={{
+            backgroundColor: 'var(--header-bg)',
+            borderColor: 'var(--header-border)',
+            color: 'var(--header-text)',
+          }}
+        >
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6 xl:flex-nowrap">
+            {/* Brand: Official Vitara App Icon + Light Wordmark */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('requests')}
+              className="flex shrink-0 items-center gap-2.5 text-left cursor-pointer"
+            >
+              <img
+                src="/brand/vitara-app-icon.png"
+                alt="Vitara"
+                className="h-8 w-8 rounded-lg shadow-sm"
+              />
+              <div className="flex flex-col items-start">
+                <img
+                  src="/brand/vitara-wordmark-light.png"
+                  alt="VITARA"
+                  className="h-3.5 w-auto object-contain"
+                />
                 <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                    state.isLive
-                      ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-amber-500/15 text-amber-400'
-                  }`}
+                  className="mt-0.5 flex items-center gap-1.5 text-[10px] font-medium whitespace-nowrap"
+                  style={{ color: 'var(--header-muted)' }}
                 >
-                  {state.isLive ? 'Live · Firebase' : 'Sandbox Preview'}
+                  <span>Request Portal</span>
+                  <span
+                    className={`inline-block h-1.5 w-1.5 rounded-full ${
+                      state.isLive ? 'bg-emerald-400' : 'bg-amber-300'
+                    }`}
+                  />
+                  <span>{state.isLive ? 'Live' : 'Sandbox'}</span>
                 </span>
               </div>
-            </div>
-          </div>
+            </button>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Theme Switcher */}
-            <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-[11px]">
-              <Palette className="ml-1.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
-              {(
-                [
-                  { id: 'dark', label: 'Obsidian' },
-                  { id: 'light', label: 'Paper' },
-                  { id: 'forest', label: 'Forest' },
-                ] as Array<{ id: PortalTheme; label: string }>
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTheme(t.id)}
-                  className={`rounded-lg px-2 py-1 font-medium transition-colors cursor-pointer ${
-                    theme === t.id
-                      ? 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Sandbox Persona Switcher (local-only, never touches Firestore) */}
-            {!state.isLive && (
-              <select
-                aria-label="Sandbox Persona"
-                value={state.sandboxRole}
-                onChange={(e) =>
-                  state.setSandboxRole(e.target.value as UserRole)
-                }
-                className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 outline-none"
-              >
-                <option value="employee">Sandbox: Employee (Ops)</option>
-                <option value="unit_lead">Sandbox: Unit Lead (Finance)</option>
-                <option value="admin">Sandbox: Product Admin</option>
-                <option value="super_admin">
-                  Sandbox: Super Admin (Mohammed Yussif)
-                </option>
-              </select>
-            )}
-
-            {/* Notification Bell */}
-            <button
-              type="button"
-              onClick={() => setActiveTab('notifications')}
-              className="relative rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-              title="Notifications"
+            {/* Desktop Centered Tab Nav */}
+            <nav
+              aria-label="Primary portal sections"
+              className="hidden min-w-0 items-center gap-0.5 xl:flex"
             >
-              <Bell className="h-4 w-4" />
-              {unreadNotifs > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold text-[var(--accent-contrast)]">
-                  {unreadNotifs}
-                </span>
+              {tabs.map((tab) => {
+                const active = activeTab === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActiveTab(tab.key)}
+                    className={`relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                      active ? 'text-white' : 'hover:text-white'
+                    }`}
+                    style={{
+                      color: active ? 'var(--header-text)' : 'var(--header-muted)',
+                    }}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.badge !== undefined && (
+                      <span
+                        className="rounded-full px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--header-accent)'
+                            : 'var(--header-surface)',
+                          color: active ? '#082014' : 'var(--header-text)',
+                        }}
+                      >
+                        {tab.badge}
+                      </span>
+                    )}
+                    {active && (
+                      <span
+                        className="absolute inset-x-2.5 bottom-0 h-0.5 rounded-full"
+                        style={{ backgroundColor: 'var(--header-accent)' }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Right Controls: Theme + Sandbox Role + Bell + Auth */}
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2 xl:shrink-0 xl:flex-nowrap">
+              {/* Green-Family Theme Switcher */}
+              <div
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full border p-0.5 text-[11px]"
+                style={{
+                  backgroundColor: 'var(--header-surface)',
+                  borderColor: 'var(--header-border)',
+                }}
+              >
+                <Palette
+                  className="ml-2 mr-0.5 h-3 w-3 shrink-0"
+                  style={{ color: 'var(--header-muted)' }}
+                />
+                {(
+                  [
+                    { id: 'vitara-light', label: 'Light' },
+                    { id: 'forest-dark', label: 'Forest' },
+                    { id: 'moss-dark', label: 'Moss' },
+                  ] as Array<{ id: PortalTheme; label: string }>
+                ).map((t) => {
+                  const active = theme === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTheme(t.id)}
+                      className="rounded-full px-2 py-1 font-semibold transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor: active
+                          ? 'var(--header-accent)'
+                          : 'transparent',
+                        color: active ? '#072014' : 'var(--header-muted)',
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Sandbox Persona Switcher */}
+              {!state.isLive && (
+                <select
+                  aria-label="Sandbox Persona"
+                  value={state.sandboxRole}
+                  onChange={(e) =>
+                    state.setSandboxRole(e.target.value as UserRole)
+                  }
+                  className="max-w-[155px] truncate rounded-full border px-2.5 py-1.5 text-[11px] font-medium outline-none sm:max-w-[170px]"
+                  style={{
+                    backgroundColor: 'var(--header-surface)',
+                    borderColor: 'var(--header-border)',
+                    color: 'var(--header-text)',
+                  }}
+                >
+                  <option value="employee" className="text-black">
+                    Employee (Ops)
+                  </option>
+                  <option value="unit_lead" className="text-black">
+                    Unit Lead (Finance)
+                  </option>
+                  <option value="admin" className="text-black">
+                    Product Admin
+                  </option>
+                  <option value="super_admin" className="text-black">
+                    Super Admin
+                  </option>
+                </select>
               )}
-            </button>
 
-            <button
-              type="button"
-              onClick={() => setSubmitOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--pill-active-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Submit request
-            </button>
-
-            {state.isLive ? (
-              <div className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs">
-                <Shield className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="font-medium text-[var(--text-primary)]">
-                  {state.persona.displayName}
-                </span>
-                <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--accent)]">
-                  {ROLE_LABELS[state.persona.role]}
-                </span>
-                <button
-                  type="button"
-                  onClick={state.signOutUser}
-                  className="ml-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  title="Sign out"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ) : (
+              {/* Notification Bell */}
               <button
                 type="button"
-                onClick={() => setAuthOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                onClick={() => setActiveTab('notifications')}
+                aria-label={`Notifications${unreadNotifs > 0 ? `, ${unreadNotifs} unread` : ''}`}
+                className="relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors hover:opacity-90 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--header-surface)',
+                  borderColor: 'var(--header-border)',
+                  color: 'var(--header-text)',
+                }}
               >
-                <LogIn className="h-3.5 w-3.5" />
-                Sign in
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Horizontal Tab Menu */}
-        <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-4 sm:px-6">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setActiveTab(tab.key)}
-                className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-2.5 text-xs font-medium transition-colors cursor-pointer ${
-                  active
-                    ? 'border-[var(--accent)] text-[var(--text-primary)]'
-                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{tab.label}</span>
-                {tab.badge !== undefined && (
-                  <span className="rounded-full bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]">
-                    {tab.badge}
+                <Bell className="h-3.5 w-3.5" />
+                {unreadNotifs > 0 && (
+                  <span
+                    className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold"
+                    style={{
+                      backgroundColor: 'var(--header-accent)',
+                      color: '#072014',
+                    }}
+                  >
+                    {unreadNotifs}
                   </span>
                 )}
               </button>
-            );
-          })}
+
+              {/* Auth / Profile */}
+              {state.isLive ? (
+                <div
+                  className="flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs"
+                  style={{
+                    backgroundColor: 'var(--header-surface)',
+                    borderColor: 'var(--header-border)',
+                    color: 'var(--header-text)',
+                  }}
+                >
+                  <Shield
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--header-accent)' }}
+                  />
+                  <span className="hidden max-w-[110px] truncate font-medium sm:inline">
+                    {state.persona.displayName}
+                  </span>
+                  <span
+                    className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                    style={{
+                      backgroundColor: 'rgba(82, 229, 143, 0.16)',
+                      color: 'var(--header-accent)',
+                    }}
+                  >
+                    {ROLE_LABELS[state.persona.role]}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={state.signOutUser}
+                    aria-label="Sign out"
+                    className="ml-0.5 opacity-75 hover:opacity-100 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAuthOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--header-accent)',
+                    color: '#072014',
+                  }}
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  Sign in
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Mobile / Tablet Horizontal Tab Strip */}
+          <div
+            className="flex items-center gap-1 overflow-x-auto border-t px-4 xl:hidden sm:px-6"
+            style={{ borderColor: 'var(--header-border)' }}
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveTab(tab.key)}
+                  className="inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium transition-colors cursor-pointer"
+                  style={{
+                    borderColor: active ? 'var(--header-accent)' : 'transparent',
+                    color: active ? 'var(--header-text)' : 'var(--header-muted)',
+                  }}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span
+                      className="rounded-full px-1.5 py-0.5 font-mono-tabular text-[10px]"
+                      style={{
+                        backgroundColor: 'var(--header-surface)',
+                        color: 'var(--header-text)',
+                      }}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* TIER 2: Integrated Filter Strip (Requests Tab) or Objective KPI Strip (Other Tabs) */}
+        <div
+          className="border-b"
+          style={{
+            backgroundColor: 'var(--header-tier2-bg)',
+            borderColor: 'var(--header-border)',
+            color: 'var(--header-text)',
+          }}
+        >
+          {activeTab === 'requests' ? (
+            <div className="mx-auto grid max-w-[1440px] grid-cols-1 gap-2.5 px-4 py-3 sm:grid-cols-2 sm:px-6 lg:grid-cols-5 lg:items-center lg:gap-0 lg:divide-x lg:divide-[#234f3b]">
+              {/* Search */}
+              <div className="flex items-center gap-2.5 lg:pr-4">
+                <span
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
+                  style={{
+                    backgroundColor: 'var(--header-surface)',
+                    borderColor: 'var(--header-border)',
+                    color: 'var(--header-muted)',
+                  }}
+                >
+                  <Search className="h-3.5 w-3.5" />
+                </span>
+                <input
+                  type="text"
+                  aria-label="Search requests"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search ID, title, requester..."
+                  className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[#89ae9b]"
+                  style={{ color: 'var(--header-text)' }}
+                />
+                {search && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setSearch('')}
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Team Selector (matches team OR impactedUnitNames) */}
+              <div className="flex items-center gap-2.5 lg:px-4">
+                <span
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
+                  style={{
+                    backgroundColor: 'var(--header-surface)',
+                    borderColor: 'var(--header-border)',
+                    color: 'var(--header-muted)',
+                  }}
+                >
+                  <Users className="h-3.5 w-3.5" />
+                </span>
+                <select
+                  aria-label="Filter by team or impacted unit"
+                  value={teamFilter}
+                  onChange={(e) => setTeamFilter(e.target.value)}
+                  className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
+                  style={{ color: 'var(--header-text)' }}
+                >
+                  <option value="ALL" className="text-black">
+                    All teams &amp; units
+                  </option>
+                  {TEAMS.map((t) => (
+                    <option key={t} value={t} className="text-black">
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Status Selector */}
+              <div className="flex items-center gap-2.5 lg:px-4">
+                <span
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
+                  style={{
+                    backgroundColor: 'var(--header-surface)',
+                    borderColor: 'var(--header-border)',
+                    color: 'var(--header-muted)',
+                  }}
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                </span>
+                <select
+                  aria-label="Filter by status"
+                  value={statusFilter}
+                  onChange={(e) =>
+                    setStatusFilter(e.target.value as 'ALL' | RequestStatus)
+                  }
+                  className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
+                  style={{ color: 'var(--header-text)' }}
+                >
+                  <option value="ALL" className="text-black">
+                    All statuses ({state.requests.length})
+                  </option>
+                  {REQUEST_STATUSES.map((s) => (
+                    <option key={s} value={s} className="text-black">
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Timing Selector */}
+              <div className="flex items-center gap-2.5 lg:px-4">
+                <span
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
+                  style={{
+                    backgroundColor: 'var(--header-surface)',
+                    borderColor: 'var(--header-border)',
+                    color: 'var(--header-muted)',
+                  }}
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                </span>
+                <select
+                  aria-label="Filter by timing mode"
+                  value={timingFilter}
+                  onChange={(e) =>
+                    setTimingFilter(e.target.value as typeof timingFilter)
+                  }
+                  className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
+                  style={{ color: 'var(--header-text)' }}
+                >
+                  <option value="ALL" className="text-black">
+                    All timing modes
+                  </option>
+                  <option value="committed" className="text-black">
+                    Committed date
+                  </option>
+                  <option value="provisional" className="text-black">
+                    Provisional estimate
+                  </option>
+                  <option value="not_estimated" className="text-black">
+                    Not estimated
+                  </option>
+                </select>
+              </div>
+
+              {/* AI Alignment Score Range Slider (Echoing reference's sleek right-aligned range slider) */}
+              <div className="flex flex-col justify-center gap-1 sm:col-span-2 lg:col-span-1 lg:pl-4">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span
+                    className="inline-flex items-center gap-1 font-medium"
+                    style={{ color: 'var(--header-muted)' }}
+                  >
+                    <SlidersHorizontal className="h-3 w-3" />
+                    AI alignment
+                  </span>
+                  <span className="font-mono-tabular font-semibold">
+                    {minAiScore} – 100
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Minimum AI alignment score"
+                  min={0}
+                  max={90}
+                  step={5}
+                  value={minAiScore}
+                  onChange={(e) => setMinAiScore(Number(e.target.value))}
+                  className="vitara-range w-full"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+              <div className="min-w-0 max-w-2xl">
+                <div
+                  className="text-[10px] font-semibold uppercase tracking-widest"
+                  style={{ color: 'var(--header-accent)' }}
+                >
+                  Vitara Workspace Objective
+                </div>
+                <h1 className="mt-0.5 font-serif-editorial text-2xl font-medium tracking-tight">
+                  {objectives[activeTab].title}
+                </h1>
+                <p
+                  className="mt-1 text-xs leading-relaxed"
+                  style={{ color: 'var(--header-muted)' }}
+                >
+                  {objectives[activeTab].subtitle}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {objectives[activeTab].kpis.map((k) => (
+                  <div
+                    key={k.label}
+                    className="rounded-2xl border px-3.5 py-2"
+                    style={{
+                      backgroundColor: 'var(--header-surface)',
+                      borderColor: 'var(--header-border)',
+                    }}
+                  >
+                    <div
+                      className="text-[10px] uppercase tracking-wider"
+                      style={{ color: 'var(--header-muted)' }}
+                    >
+                      {k.label}
+                    </div>
+                    <div className="mt-0.5 font-mono-tabular text-sm font-semibold">
+                      {k.value}
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSubmitOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--header-accent)',
+                    color: '#072014',
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Submit request
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+      <main className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
         {!state.isLive && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs badge-warning">
             <span>
-              <strong>Interactive Sandbox Mode:</strong> Exploring local Vitara sample data as{' '}
-              <strong>{state.persona.displayName}</strong> ({ROLE_LABELS[state.persona.role]}). Changes stay in browser memory.
+              <strong>Interactive Sandbox Mode:</strong> Exploring local Vitara
+              sample data as <strong>{state.persona.displayName}</strong> (
+              {ROLE_LABELS[state.persona.role]}). Changes stay in browser
+              memory.
             </span>
             <button
               type="button"
@@ -335,60 +723,48 @@ export function PortalShell() {
         )}
 
         {state.errorBanner && (
-          <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-2.5 text-xs text-red-400">
-            {state.errorBanner}
+          <div className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs badge-danger">
+            <span>{state.errorBanner}</span>
+            <button
+              type="button"
+              onClick={state.clearError}
+              aria-label="Dismiss error"
+              className="shrink-0 rounded-lg p-1 hover:opacity-75 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
-
-        {/* Objective Banner ("Tab Menu -> Objective" UI) */}
-        <section className="rounded-2xl surface-card p-5 sm:p-6">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="max-w-2xl">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--accent)]">
-                Objective
-              </div>
-              <h1 className="mt-1 font-serif-editorial text-3xl font-medium tracking-tight text-[var(--text-primary)]">
-                {currentObj.title}
-              </h1>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm">
-                {currentObj.subtitle}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-2.5">
-              {currentObj.kpis.map((k) => (
-                <div
-                  key={k.label}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2"
-                >
-                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                    {k.label}
-                  </div>
-                  <div className="mt-0.5 font-mono-tabular text-sm font-semibold text-[var(--text-primary)]">
-                    {k.value}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
 
         {/* Active Tab View */}
         {activeTab === 'requests' && (
           <RequestsTab
             requests={state.requests}
+            prds={state.prds}
             persona={state.persona}
             isAdmin={state.isAdmin}
             isLive={state.isLive}
+            openCount={openCount}
+            needsUpdateCount={needsUpdateCount}
+            avgAlignment={avgAlignment}
             sandboxHistory={state.sandboxHistory}
-            expandedId={expandedId}
-            onToggleExpand={setExpandedId}
+            selectedRequestId={selectedRequestId}
+            onSelectRequest={setSelectedRequestId}
+            search={search}
+            teamFilter={teamFilter}
+            timingFilter={timingFilter}
+            statusFilter={statusFilter}
+            minAiScore={minAiScore}
+            onStatusFilterChange={setStatusFilter}
+            onResetTopFilters={resetTopFilters}
+            onOpenSubmitModal={() => setSubmitOpen(true)}
             onEdit={setEditTarget}
             onDecline={setDeclineTarget}
             onWithdraw={setWithdrawTarget}
             onToggleWatch={state.toggleWatch}
             onRespondUnit={state.respondUnitImpact}
             onRescore={state.rescoreRequest}
+            onError={state.reportError}
           />
         )}
 
@@ -420,6 +796,7 @@ export function PortalShell() {
             intakeSettings={state.intakeSettings}
             intakeLogs={state.intakeLogs}
             isSuperAdmin={state.isSuperAdmin}
+            isLive={state.isLive}
             onOpenSubmitModal={() => setSubmitOpen(true)}
             onSimulateGoogleForm={state.createRequest}
             onConfigureIntake={state.configureIntake}
@@ -431,13 +808,13 @@ export function PortalShell() {
             notifications={state.notifications}
             onMarkRead={state.markNotificationsRead}
             onJumpToRequest={jumpToRequest}
+            onError={state.reportError}
           />
         )}
 
-        {activeTab === 'admin' && (
+        {activeTab === 'admin' && state.isAdmin && (
           <AdminUsersTab
             users={state.users}
-            isAdmin={state.isAdmin}
             isSuperAdmin={state.isSuperAdmin}
             isLive={state.isLive}
             onAssignRole={state.setUserRole}
@@ -479,8 +856,14 @@ export function PortalShell() {
       />
 
       {state.toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-[var(--accent)]/40 bg-[var(--bg-surface)] px-4 py-3 text-xs font-medium text-[var(--text-primary)] shadow-2xl">
-          {state.toast}
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 max-w-sm rounded-2xl px-4 py-3 text-xs font-semibold shadow-2xl ${
+            state.toast.tone === 'error' ? 'badge-danger' : 'badge-success'
+          }`}
+        >
+          {state.toast.message}
         </div>
       )}
     </div>

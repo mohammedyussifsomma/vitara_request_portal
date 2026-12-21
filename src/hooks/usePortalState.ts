@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { computeDeterministicAlignment } from '@/domain/aiScoring';
 import { parseRoadmapText } from '@/domain/roadmapParser';
@@ -23,6 +23,8 @@ import {
   SANDBOX_UNIT_LEAD_NAME,
   SANDBOX_UNIT_LEAD_UID,
 } from '@/domain/seedData';
+import { isOpenStatus } from '@/domain/staleness';
+import { respondUnitImpactSchema } from '@/domain/validation';
 import type {
   DecisionFramework,
   HistoryEntry,
@@ -69,6 +71,8 @@ export interface ActivePersona {
   isLive: boolean;
 }
 
+const MAX_IMPACTED_UNITS = 6;
+
 function getSandboxPersona(role: UserRole): ActivePersona {
   switch (role) {
     case 'super_admin':
@@ -113,8 +117,10 @@ function getSandboxPersona(role: UserRole): ActivePersona {
 export function usePortalState() {
   const [authReady, setAuthReady] = useState(!hasFirebaseConfig);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [liveAuthorized, setLiveAuthorized] = useState(false);
   const [liveRole, setLiveRole] = useState<UserRole>('employee');
   const [liveUnit, setLiveUnit] = useState<TeamName | null>(null);
+  const preserveRejectionBannerRef = useRef(false);
 
   const [sandboxRole, setSandboxRole] = useState<UserRole>('employee');
   const [sandboxRequests, setSandboxRequests] =
@@ -134,11 +140,12 @@ export function usePortalState() {
   const [sandboxUsers, setSandboxUsers] = useState<UserProfile[]>(SEED_USERS);
   const [sandboxIntakeSettings, setSandboxIntakeSettings] =
     useState<IntakeSettings>({
-      googleFormUrl: 'https://docs.google.com/forms/d/e/vitara-intake-demo/viewform',
+      googleFormUrl:
+        'https://docs.google.com/forms/d/e/vitara-intake-demo/viewform',
       hasSecret: true,
       updatedAt: '2026-12-20T09:00:00Z',
     });
-  const [sandboxNextSeq, setSandboxNextSeq] = useState(16);
+  const [sandboxNextSeq, setSandboxNextSeq] = useState(105);
 
   const [liveRequests, setLiveRequests] = useState<RequestRecord[]>([]);
   const [liveVision, setLiveVision] = useState<VisionConfig | null>(null);
@@ -156,33 +163,79 @@ export function usePortalState() {
     useState<IntakeSettings | null>(null);
 
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    tone: 'success' | 'error';
+  } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 4500);
-  }, []);
+  const showToast = useCallback(
+    (message: string, tone: 'success' | 'error' = 'success') => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToast({ message, tone });
+      toastTimerRef.current = setTimeout(() => {
+        setToast(null);
+      }, 4800);
+    },
+    []
+  );
 
-  // Auth listener
+  const reportError = useCallback(
+    (err: unknown) => {
+      const msg = typeof err === 'string' ? err : extractErrorMessage(err);
+      setErrorBanner(msg);
+      showToast(msg, 'error');
+    },
+    [showToast]
+  );
+
+  const clearError = useCallback(() => setErrorBanner(null), []);
+
+  // Auth listener — resets ALL live state on sign-out and gates live mode on verified org access
   useEffect(() => {
     if (!firebaseAuth) {
       setAuthReady(true);
       return;
     }
 
+    const resetLiveState = (clearBanner: boolean) => {
+      setLiveAuthorized(false);
+      setLiveRole('employee');
+      setLiveUnit(null);
+      setLiveRequests([]);
+      setLiveNotifications([]);
+      setLiveUsers([]);
+      setLiveIntakeLogs([]);
+      setLiveVision(null);
+      setLivePrds([]);
+      setLiveRoadmap([]);
+      setLiveFramework(null);
+      setLiveIntakeSettings(null);
+      if (clearBanner) {
+        setErrorBanner(null);
+      }
+    };
+
     const unsub = onAuthStateChanged(firebaseAuth, async (user) => {
-      setFirebaseUser(user);
       if (!user) {
-        setLiveRole('employee');
-        setLiveUnit(null);
-        setLiveRequests([]);
-        setLiveNotifications([]);
+        setFirebaseUser(null);
+        const keepBanner = preserveRejectionBannerRef.current;
+        preserveRejectionBannerRef.current = false;
+        resetLiveState(!keepBanner);
         setAuthReady(true);
         return;
       }
 
+      // Do not call vrpSyncUserProfile or open Firestore listeners while email is unverified
+      // (avoids displayName signup race and PERMISSION_DENIED error storm)
+      if (!user.emailVerified) {
+        setFirebaseUser(null);
+        resetLiveState(false);
+        setAuthReady(true);
+        return;
+      }
+
+      setFirebaseUser(user);
       try {
         const tokenResult = await user.getIdTokenResult();
         const role = (tokenResult.claims.rtRole as UserRole) || 'employee';
@@ -199,8 +252,26 @@ export function usePortalState() {
           setLiveRole(syncRes.role);
           setLiveUnit(syncRes.unit);
         }
+        setLiveAuthorized(true);
+        setErrorBanner(null);
       } catch (err) {
-        setErrorBanner(extractErrorMessage(err));
+        const msg = extractErrorMessage(err);
+        resetLiveState(false);
+        setFirebaseUser(null);
+        setErrorBanner(msg);
+        // If rejected due to org-domain/RBAC denial, sign out cleanly so user is not stuck in broken live mode
+        const errCode =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code ?? '')
+            : '';
+        if (
+          firebaseAuth &&
+          (errCode.includes('permission-denied') ||
+            msg.toLowerCase().includes('restricted'))
+        ) {
+          preserveRejectionBannerRef.current = true;
+          void signOut(firebaseAuth);
+        }
       } finally {
         setAuthReady(true);
       }
@@ -209,10 +280,10 @@ export function usePortalState() {
     return () => unsub();
   }, []);
 
-  const isLive = Boolean(firebaseUser);
+  const isLive = Boolean(firebaseUser && liveAuthorized);
 
   const persona: ActivePersona = useMemo(() => {
-    if (firebaseUser) {
+    if (firebaseUser && liveAuthorized) {
       return {
         uid: firebaseUser.uid,
         displayName:
@@ -226,13 +297,14 @@ export function usePortalState() {
       };
     }
     return getSandboxPersona(sandboxRole);
-  }, [firebaseUser, liveRole, liveUnit, sandboxRole]);
+  }, [firebaseUser, liveAuthorized, liveRole, liveUnit, sandboxRole]);
 
-  // Firestore real-time subscriptions (when signed in)
+  // Firestore real-time subscriptions (only when verified & authorized in live mode)
   useEffect(() => {
-    if (!firebaseUser) return;
-    const isAdmin = liveRole === 'admin' || liveRole === 'super_admin';
-    const isSuper = liveRole === 'super_admin';
+    if (!firebaseUser || !liveAuthorized) return;
+    const isAdminNow = liveRole === 'admin' || liveRole === 'super_admin';
+    const isSuperNow = liveRole === 'super_admin';
+    const onSubErr = (msg: string) => setErrorBanner(msg);
 
     const unsubs = [
       subscribeToRequests(
@@ -243,21 +315,25 @@ export function usePortalState() {
           setLiveRequests(items);
           setErrorBanner(null);
         },
-        (msg) => setErrorBanner(msg)
+        onSubErr
       ),
-      subscribeToVision(setLiveVision, setLiveIntakeSettings),
-      subscribeToPrds(setLivePrds),
-      subscribeToRoadmap(setLiveRoadmap),
-      subscribeToFramework(setLiveFramework),
-      subscribeToNotifications(firebaseUser.uid, setLiveNotifications),
-      subscribeToIntakeLogs(isAdmin, setLiveIntakeLogs),
-      subscribeToUserProfiles(isSuper, setLiveUsers),
+      subscribeToVision(setLiveVision, setLiveIntakeSettings, onSubErr),
+      subscribeToPrds(setLivePrds, onSubErr),
+      subscribeToRoadmap(setLiveRoadmap, onSubErr),
+      subscribeToFramework(setLiveFramework, onSubErr),
+      subscribeToNotifications(
+        firebaseUser.uid,
+        setLiveNotifications,
+        onSubErr
+      ),
+      subscribeToIntakeLogs(isAdminNow, setLiveIntakeLogs, onSubErr),
+      subscribeToUserProfiles(isSuperNow, setLiveUsers, onSubErr),
     ];
 
     return () => {
       for (const u of unsubs) u();
     };
-  }, [firebaseUser, liveRole, liveUnit]);
+  }, [firebaseUser, liveAuthorized, liveRole, liveUnit]);
 
   const requests = isLive ? liveRequests : sandboxRequests;
   const vision = isLive ? liveVision ?? SEED_VISION : sandboxVision;
@@ -267,7 +343,6 @@ export function usePortalState() {
   const notifications = useMemo(() => {
     const raw = isLive ? liveNotifications : sandboxNotifications;
     if (isLive) return raw;
-    // In sandbox, show notifications relevant to active sandbox persona (or all for admin)
     if (persona.role === 'admin' || persona.role === 'super_admin') return raw;
     return raw.filter((n) => n.recipientUid === persona.uid);
   }, [isLive, liveNotifications, sandboxNotifications, persona]);
@@ -302,7 +377,7 @@ export function usePortalState() {
         team: input.team,
         priority: input.priority,
         visibility: input.visibility,
-        impactedUnits: input.impactedUnits,
+        impactedUnits: input.impactedUnits.slice(0, MAX_IMPACTED_UNITS),
         source: input.source ?? 'VitaraRequestPortal',
       });
       showToast(
@@ -314,7 +389,6 @@ export function usePortalState() {
     const now = new Date();
     const nowIso = now.toISOString();
     const seq = sandboxNextSeq;
-    setSandboxNextSeq((s) => s + 1);
     const id = `sandbox-${Date.now()}`;
     const displayId = `REQ-${String(seq).padStart(3, '0')}`;
     const requesterName = input.requesterNameOverride || persona.displayName;
@@ -338,7 +412,7 @@ export function usePortalState() {
         ...input.impactedUnits,
         ...aiAssessment.impactedUnits,
       ])
-    ).slice(0, 5);
+    ).slice(0, MAX_IMPACTED_UNITS);
 
     const newRecord: RequestRecord = {
       id,
@@ -346,7 +420,8 @@ export function usePortalState() {
       title: input.title,
       problem: input.problem,
       team: input.team,
-      requesterUid: persona.uid,
+      requesterUid:
+        input.source === 'Google Form' ? 'google-form-intake' : persona.uid,
       requesterName,
       source: input.source ?? 'VitaraRequestPortal',
       status: 'Submitted',
@@ -374,11 +449,12 @@ export function usePortalState() {
         updatedAt: null,
       })),
       impactedUnitNames,
-      watchers: [persona.uid],
+      watchers: input.source === 'Google Form' ? [] : [persona.uid],
       linkedPrdIds: [],
       linkedRoadmapId: null,
     };
 
+    setSandboxNextSeq((s) => s + 1);
     setSandboxRequests((prev) => [newRecord, ...prev]);
     setSandboxHistory((prev) => ({
       ...prev,
@@ -386,7 +462,7 @@ export function usePortalState() {
         {
           id: `h-${Date.now()}`,
           type: 'created',
-          actorUid: persona.uid,
+          actorUid: newRecord.requesterUid,
           actorName: requesterName,
           actorRole: persona.role,
           reason: `Submitted via ${newRecord.source}`,
@@ -455,112 +531,168 @@ export function usePortalState() {
       showToast('Request updated and watchers notified.');
       return;
     }
+
+    const existing = sandboxRequests.find((r) => r.id === input.requestId);
+    if (!existing) throw new Error('Request not found.');
+    if (existing.status === 'Withdrawn') {
+      throw new Error('Withdrawn requests are closed and cannot be modified.');
+    }
+
     const nowIso = new Date().toISOString();
-    setSandboxRequests((prev) =>
-      prev.map((r) => {
-        if (r.id !== input.requestId) return r;
-        const changes: HistoryEntry['changes'] = [];
-        if (r.status !== input.status)
-          changes.push({ field: 'status', from: r.status, to: input.status });
-        const nextTiming =
-          input.timingType === 'not_estimated'
-            ? 'Not estimated'
-            : `${input.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${input.timingLabel ?? ''}`;
-        const prevTiming =
-          r.timingType === 'not_estimated'
-            ? 'Not estimated'
-            : `${r.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${r.timingLabel ?? ''}`;
-        if (prevTiming !== nextTiming)
-          changes.push({ field: 'timing', from: prevTiming, to: nextTiming });
-        if ((r.nextReview ?? null) !== input.nextReview)
-          changes.push({
-            field: 'nextReview',
-            from: r.nextReview ?? '—',
-            to: input.nextReview ?? '—',
-          });
-        if (r.priority !== input.priority)
-          changes.push({
-            field: 'priority',
-            from: r.priority,
-            to: input.priority,
-          });
+    const effectiveTimingType =
+      input.status === 'Declined' ? 'not_estimated' : input.timingType;
+    const effectiveTimingLabel =
+      effectiveTimingType === 'not_estimated' ? null : input.timingLabel;
+    const effectiveTimingEndDate =
+      effectiveTimingType === 'not_estimated' ? null : input.timingEndDate;
+    const effectiveNextReview =
+      input.status === 'Declined' || effectiveTimingType !== 'not_estimated'
+        ? null
+        : input.nextReview;
 
-        const nextUnitNames = input.impactedUnits ?? r.impactedUnitNames;
-        const existingMap = new Map(r.impactedUnits.map((u) => [u.unit, u]));
-        const nextUnits = nextUnitNames.map(
-          (unit) =>
-            existingMap.get(unit) ?? {
-              unit,
-              status: 'pending' as const,
-              leadName: null,
-              leadUid: null,
-              note: null,
-              updatedAt: null,
-            }
-        );
+    const changes: HistoryEntry['changes'] = [];
+    if (existing.status !== input.status) {
+      changes.push({
+        field: 'status',
+        from: existing.status,
+        to: input.status,
+      });
+    }
+    const nextTiming =
+      effectiveTimingType === 'not_estimated'
+        ? 'Not estimated'
+        : `${effectiveTimingType === 'committed' ? 'Committed' : 'Estimate'}: ${effectiveTimingLabel ?? ''}`;
+    const prevTiming =
+      existing.timingType === 'not_estimated'
+        ? 'Not estimated'
+        : `${existing.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${existing.timingLabel ?? ''}`;
+    if (prevTiming !== nextTiming) {
+      changes.push({ field: 'timing', from: prevTiming, to: nextTiming });
+    }
+    if ((existing.nextReview ?? null) !== effectiveNextReview) {
+      changes.push({
+        field: 'nextReview',
+        from: existing.nextReview ?? '—',
+        to: effectiveNextReview ?? '—',
+      });
+    }
+    if (existing.priority !== input.priority) {
+      changes.push({
+        field: 'priority',
+        from: existing.priority,
+        to: input.priority,
+      });
+    }
 
-        setSandboxHistory((h) => ({
-          ...h,
-          [r.id]: [
-            {
-              id: `h-${Date.now()}`,
-              type: input.status === 'Declined' ? 'declined' : 'updated',
-              actorUid: persona.uid,
-              actorName: persona.displayName,
-              actorRole: persona.role,
-              reason: input.reason,
-              changes,
-              createdAt: nowIso,
-            },
-            ...(h[r.id] ?? []),
-          ],
-        }));
-
-        const watcherNotifs: PortalNotification[] = r.watchers
-          .filter((w) => w !== persona.uid)
-          .map((uid) => ({
-            id: `n-${Date.now()}-${uid}`,
-            recipientUid: uid,
-            type: 'status_evolution',
-            requestId: r.id,
-            requestDisplayId: r.displayId,
-            requestTitle: r.title,
-            message: `${r.displayId} updated (${input.status}): ${input.reason}`,
-            read: false,
-            createdAt: nowIso,
-          }));
-        if (watcherNotifs.length > 0) {
-          setSandboxNotifications((n) => [...watcherNotifs, ...n]);
-        }
-
-        return {
-          ...r,
-          status: input.status,
-          timingType: input.timingType,
-          timingLabel:
-            input.timingType === 'not_estimated' ? null : input.timingLabel,
-          timingEndDate:
-            input.timingType === 'not_estimated' ? null : input.timingEndDate,
-          nextReview: input.nextReview,
-          priority: input.priority,
-          roadmapLink: input.roadmapLink,
-          complianceCheck: input.complianceCheck,
-          complianceNote: input.complianceCheck ? input.complianceNote : null,
-          visibility: input.visibility,
-          impactedUnits: nextUnits,
-          impactedUnitNames: nextUnitNames,
-          linkedPrdIds: input.linkedPrdIds ?? r.linkedPrdIds,
-          linkedRoadmapId:
-            input.linkedRoadmapId !== undefined
-              ? input.linkedRoadmapId
-              : r.linkedRoadmapId,
-          latestUpdate: input.reason,
-          latestUpdateAt: nowIso,
-          latestUpdateBy: persona.displayName,
-          updatedAt: nowIso,
-        };
-      })
+    const nextUnitNames = (
+      input.impactedUnits ?? existing.impactedUnitNames
+    ).slice(0, MAX_IMPACTED_UNITS);
+    const newlyAddedUnits = nextUnitNames.filter(
+      (u) => !existing.impactedUnitNames.includes(u)
     );
+    const existingMap = new Map(existing.impactedUnits.map((u) => [u.unit, u]));
+    const nextUnits = nextUnitNames.map(
+      (unit) =>
+        existingMap.get(unit) ?? {
+          unit,
+          status: 'pending' as const,
+          leadName: null,
+          leadUid: null,
+          note: null,
+          updatedAt: null,
+        }
+    );
+
+    if (
+      [...existing.impactedUnitNames].sort().join(',') !==
+      [...nextUnitNames].sort().join(',')
+    ) {
+      changes.push({
+        field: 'impactedUnits',
+        from: existing.impactedUnitNames.join(', ') || '—',
+        to: nextUnitNames.join(', ') || '—',
+      });
+    }
+
+    const nextRecord: RequestRecord = {
+      ...existing,
+      status: input.status,
+      timingType: effectiveTimingType,
+      timingLabel: effectiveTimingLabel,
+      timingEndDate: effectiveTimingEndDate,
+      nextReview: effectiveNextReview,
+      priority: input.priority,
+      roadmapLink: input.roadmapLink,
+      complianceCheck: input.complianceCheck,
+      complianceNote: input.complianceCheck ? input.complianceNote : null,
+      visibility: input.visibility,
+      impactedUnits: nextUnits,
+      impactedUnitNames: nextUnitNames,
+      linkedPrdIds: input.linkedPrdIds ?? existing.linkedPrdIds,
+      linkedRoadmapId:
+        input.linkedRoadmapId !== undefined
+          ? input.linkedRoadmapId
+          : existing.linkedRoadmapId,
+      latestUpdate: input.reason,
+      latestUpdateAt: nowIso,
+      latestUpdateBy: persona.displayName,
+      updatedAt: nowIso,
+    };
+
+    const historyEntry: HistoryEntry = {
+      id: `h-${Date.now()}`,
+      type: input.status === 'Declined' ? 'declined' : 'updated',
+      actorUid: persona.uid,
+      actorName: persona.displayName,
+      actorRole: persona.role,
+      reason: input.reason,
+      changes,
+      createdAt: nowIso,
+    };
+
+    const newNotifs: PortalNotification[] = existing.watchers
+      .filter((w) => w !== persona.uid)
+      .map((uid) => ({
+        id: `n-${Date.now()}-${uid}`,
+        recipientUid: uid,
+        type:
+          input.status === 'Declined'
+            ? 'declined'
+            : changes.some((c) => c.field === 'timing')
+              ? 'timing_changed'
+              : 'status_evolution',
+        requestId: existing.id,
+        requestDisplayId: existing.displayId,
+        requestTitle: existing.title,
+        message: `${existing.displayId} updated (${input.status}): ${input.reason}`,
+        read: false,
+        createdAt: nowIso,
+      }));
+
+    if (newlyAddedUnits.includes('Finance')) {
+      newNotifs.push({
+        id: `n-${Date.now()}-unit-fin`,
+        recipientUid: SANDBOX_UNIT_LEAD_UID,
+        type: 'unit_lead_review',
+        requestId: existing.id,
+        requestDisplayId: existing.displayId,
+        requestTitle: existing.title,
+        message: `Finance unit check requested: confirm impact and alignment for ${existing.displayId}.`,
+        read: false,
+        createdAt: nowIso,
+      });
+    }
+
+    setSandboxRequests((prev) =>
+      prev.map((r) => (r.id === input.requestId ? nextRecord : r))
+    );
+    setSandboxHistory((h) => ({
+      ...h,
+      [existing.id]: [historyEntry, ...(h[existing.id] ?? [])],
+    }));
+    if (newNotifs.length > 0) {
+      setSandboxNotifications((n) => [...newNotifs, ...n]);
+    }
     showToast('Request updated (Sandbox) & watchers notified.');
   };
 
@@ -575,45 +707,69 @@ export function usePortalState() {
       showToast('Request declined with recorded reason.');
       return;
     }
+
+    const existing = sandboxRequests.find((r) => r.id === input.requestId);
+    if (!existing) throw new Error('Request not found.');
+    if (!isOpenStatus(existing.status)) {
+      throw new Error(
+        `Requests in ${existing.status} status cannot be declined.`
+      );
+    }
+
     const nowIso = new Date().toISOString();
+    const complianceCheck = input.complianceCheck ?? existing.complianceCheck;
+    const nextRecord: RequestRecord = {
+      ...existing,
+      status: 'Declined',
+      timingType: 'not_estimated',
+      timingLabel: null,
+      timingEndDate: null,
+      nextReview: null,
+      complianceCheck,
+      complianceNote: complianceCheck
+        ? input.complianceNote ?? existing.complianceNote ?? input.reason
+        : null,
+      latestUpdate: `Declined: ${input.reason}`,
+      latestUpdateAt: nowIso,
+      latestUpdateBy: persona.displayName,
+      updatedAt: nowIso,
+    };
+
+    const historyEntry: HistoryEntry = {
+      id: `h-${Date.now()}`,
+      type: 'declined',
+      actorUid: persona.uid,
+      actorName: persona.displayName,
+      actorRole: persona.role,
+      reason: input.reason,
+      changes: [{ field: 'status', from: existing.status, to: 'Declined' }],
+      createdAt: nowIso,
+    };
+
+    const watcherNotifs: PortalNotification[] = existing.watchers
+      .filter((w) => w !== persona.uid)
+      .map((uid) => ({
+        id: `n-${Date.now()}-${uid}`,
+        recipientUid: uid,
+        type: 'declined',
+        requestId: existing.id,
+        requestDisplayId: existing.displayId,
+        requestTitle: existing.title,
+        message: `${existing.displayId} was declined: ${input.reason}`,
+        read: false,
+        createdAt: nowIso,
+      }));
+
     setSandboxRequests((prev) =>
-      prev.map((r) => {
-        if (r.id !== input.requestId) return r;
-        setSandboxHistory((h) => ({
-          ...h,
-          [r.id]: [
-            {
-              id: `h-${Date.now()}`,
-              type: 'declined',
-              actorUid: persona.uid,
-              actorName: persona.displayName,
-              actorRole: persona.role,
-              reason: input.reason,
-              changes: [{ field: 'status', from: r.status, to: 'Declined' }],
-              createdAt: nowIso,
-            },
-            ...(h[r.id] ?? []),
-          ],
-        }));
-        return {
-          ...r,
-          status: 'Declined',
-          timingType: 'not_estimated',
-          timingLabel: null,
-          timingEndDate: null,
-          nextReview: null,
-          complianceCheck: input.complianceCheck ?? r.complianceCheck,
-          complianceNote:
-            (input.complianceCheck ?? r.complianceCheck)
-              ? input.complianceNote ?? r.complianceNote ?? input.reason
-              : null,
-          latestUpdate: `Declined: ${input.reason}`,
-          latestUpdateAt: nowIso,
-          latestUpdateBy: persona.displayName,
-          updatedAt: nowIso,
-        };
-      })
+      prev.map((r) => (r.id === input.requestId ? nextRecord : r))
     );
+    setSandboxHistory((h) => ({
+      ...h,
+      [existing.id]: [historyEntry, ...(h[existing.id] ?? [])],
+    }));
+    if (watcherNotifs.length > 0) {
+      setSandboxNotifications((n) => [...watcherNotifs, ...n]);
+    }
     showToast('Request declined (Sandbox).');
   };
 
@@ -626,42 +782,70 @@ export function usePortalState() {
       showToast('Request withdrawn; history retained.');
       return;
     }
+
+    const existing = sandboxRequests.find((r) => r.id === input.requestId);
+    if (!existing) throw new Error('Request not found.');
+    const canWithdraw =
+      existing.requesterUid === persona.uid ||
+      (isAdmin && existing.requesterUid === 'google-form-intake');
+    if (!canWithdraw) {
+      throw new Error('Only the original requester can withdraw this request.');
+    }
+    if (!isOpenStatus(existing.status)) {
+      throw new Error('Only open requests can be withdrawn.');
+    }
+
     const nowIso = new Date().toISOString();
     const reasonText =
       input.reason ?? 'Requester confirmed this work is no longer needed.';
+    const nextRecord: RequestRecord = {
+      ...existing,
+      status: 'Withdrawn',
+      timingType: 'not_estimated',
+      timingLabel: null,
+      timingEndDate: null,
+      nextReview: null,
+      latestUpdate: `Withdrawn by requester: ${reasonText}`,
+      latestUpdateAt: nowIso,
+      latestUpdateBy: persona.displayName,
+      updatedAt: nowIso,
+    };
+
+    const historyEntry: HistoryEntry = {
+      id: `h-${Date.now()}`,
+      type: 'withdrawn',
+      actorUid: persona.uid,
+      actorName: persona.displayName,
+      actorRole: persona.role,
+      reason: reasonText,
+      changes: [{ field: 'status', from: existing.status, to: 'Withdrawn' }],
+      createdAt: nowIso,
+    };
+
+    const watcherNotifs: PortalNotification[] = existing.watchers
+      .filter((w) => w !== persona.uid)
+      .map((uid) => ({
+        id: `n-${Date.now()}-${uid}`,
+        recipientUid: uid,
+        type: 'withdrawn',
+        requestId: existing.id,
+        requestDisplayId: existing.displayId,
+        requestTitle: existing.title,
+        message: `${existing.displayId} was withdrawn: ${reasonText}`,
+        read: false,
+        createdAt: nowIso,
+      }));
+
     setSandboxRequests((prev) =>
-      prev.map((r) => {
-        if (r.id !== input.requestId) return r;
-        setSandboxHistory((h) => ({
-          ...h,
-          [r.id]: [
-            {
-              id: `h-${Date.now()}`,
-              type: 'withdrawn',
-              actorUid: persona.uid,
-              actorName: persona.displayName,
-              actorRole: persona.role,
-              reason: reasonText,
-              changes: [{ field: 'status', from: r.status, to: 'Withdrawn' }],
-              createdAt: nowIso,
-            },
-            ...(h[r.id] ?? []),
-          ],
-        }));
-        return {
-          ...r,
-          status: 'Withdrawn',
-          timingType: 'not_estimated',
-          timingLabel: null,
-          timingEndDate: null,
-          nextReview: null,
-          latestUpdate: `Withdrawn by requester: ${reasonText}`,
-          latestUpdateAt: nowIso,
-          latestUpdateBy: persona.displayName,
-          updatedAt: nowIso,
-        };
-      })
+      prev.map((r) => (r.id === input.requestId ? nextRecord : r))
     );
+    setSandboxHistory((h) => ({
+      ...h,
+      [existing.id]: [historyEntry, ...(h[existing.id] ?? [])],
+    }));
+    if (watcherNotifs.length > 0) {
+      setSandboxNotifications((n) => [...watcherNotifs, ...n]);
+    }
     showToast('Request withdrawn (Sandbox).');
   };
 
@@ -675,20 +859,20 @@ export function usePortalState() {
       );
       return;
     }
+    const existing = sandboxRequests.find((r) => r.id === requestId);
+    if (!existing) return;
+    const already = existing.watchers.includes(persona.uid);
+    const watchers = already
+      ? existing.watchers.filter((w) => w !== persona.uid)
+      : [...existing.watchers, persona.uid];
+
     setSandboxRequests((prev) =>
-      prev.map((r) => {
-        if (r.id !== requestId) return r;
-        const already = r.watchers.includes(persona.uid);
-        const watchers = already
-          ? r.watchers.filter((w) => w !== persona.uid)
-          : [...r.watchers, persona.uid];
-        showToast(
-          already
-            ? 'Stopped watching request (Sandbox).'
-            : 'Watching request — notifications enabled (Sandbox).'
-        );
-        return { ...r, watchers };
-      })
+      prev.map((r) => (r.id === requestId ? { ...r, watchers } : r))
+    );
+    showToast(
+      already
+        ? 'Stopped watching request (Sandbox).'
+        : 'Watching request — notifications enabled (Sandbox).'
     );
   };
 
@@ -698,54 +882,104 @@ export function usePortalState() {
     decision: Exclude<UnitImpactStatus, 'pending'>;
     note: string | null;
   }) => {
+    const validated = respondUnitImpactSchema.safeParse(input);
+    if (!validated.success) {
+      throw new Error(
+        validated.error.issues[0]?.message ?? 'Invalid unit impact response.'
+      );
+    }
+    const cleanInput = validated.data;
+
     if (isLive) {
-      await api.respondUnitImpact(input);
-      showToast(`${input.unit} unit check recorded.`);
+      await api.respondUnitImpact(cleanInput);
+      showToast(`${cleanInput.unit} unit check recorded.`);
       return;
     }
-    const nowIso = new Date().toISOString();
-    setSandboxRequests((prev) =>
-      prev.map((r) => {
-        if (r.id !== input.requestId) return r;
-        const updated = r.impactedUnits.map((u) =>
-          u.unit === input.unit
-            ? {
-                ...u,
-                status: input.decision,
-                leadName: persona.displayName,
-                leadUid: persona.uid,
-                note: input.note,
-                updatedAt: nowIso,
-              }
-            : u
-        );
-        setSandboxHistory((h) => ({
-          ...h,
-          [r.id]: [
-            {
-              id: `h-${Date.now()}`,
-              type: 'unit_impact',
-              actorUid: persona.uid,
-              actorName: persona.displayName,
-              actorRole: persona.role,
-              reason:
-                input.note ??
-                `${input.unit} Unit Lead ${input.decision} impact.`,
-              changes: [
-                {
-                  field: `unit:${input.unit}`,
-                  from: 'pending',
-                  to: input.decision,
-                },
-              ],
-              createdAt: nowIso,
-            },
-            ...(h[r.id] ?? []),
-          ],
-        }));
-        return { ...r, impactedUnits: updated, updatedAt: nowIso };
-      })
+
+    const existing = sandboxRequests.find((r) => r.id === cleanInput.requestId);
+    if (!existing) throw new Error('Request not found.');
+    if (!isOpenStatus(existing.status)) {
+      throw new Error(
+        `Unit impact checks cannot be modified on ${existing.status} requests.`
+      );
+    }
+    const existingUnit = existing.impactedUnits.find(
+      (u) => u.unit === cleanInput.unit
     );
+    if (!isAdmin && !existingUnit) {
+      throw new Error(
+        `${cleanInput.unit} is not listed as an impacted unit on this request.`
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const prevStatus = existingUnit?.status ?? 'none';
+    const updatedItem = {
+      unit: cleanInput.unit,
+      status: cleanInput.decision,
+      leadName: persona.displayName,
+      leadUid: persona.uid,
+      note: cleanInput.note,
+      updatedAt: nowIso,
+    };
+    const updatedUnits = existingUnit
+      ? existing.impactedUnits.map((u) =>
+          u.unit === cleanInput.unit ? updatedItem : u
+        )
+      : [...existing.impactedUnits, updatedItem].slice(0, MAX_IMPACTED_UNITS);
+    const reasonText =
+      cleanInput.note ?? `${cleanInput.unit} Unit Lead ${cleanInput.decision} impact.`;
+
+    const historyEntry: HistoryEntry = {
+      id: `h-${Date.now()}`,
+      type: 'unit_impact',
+      actorUid: persona.uid,
+      actorName: persona.displayName,
+      actorRole: persona.role,
+      reason: reasonText,
+      changes: [
+        {
+          field: `unit:${input.unit}`,
+          from: prevStatus,
+          to: input.decision,
+        },
+      ],
+      createdAt: nowIso,
+    };
+
+    const watcherNotifs: PortalNotification[] = existing.watchers
+      .filter((w) => w !== persona.uid)
+      .map((uid) => ({
+        id: `n-${Date.now()}-${uid}`,
+        recipientUid: uid,
+        type: 'unit_confirmed',
+        requestId: existing.id,
+        requestDisplayId: existing.displayId,
+        requestTitle: existing.title,
+        message: `${input.unit} Unit Lead ${input.decision} ${existing.displayId}: ${reasonText}`,
+        read: false,
+        createdAt: nowIso,
+      }));
+
+    setSandboxRequests((prev) =>
+      prev.map((r) =>
+        r.id === input.requestId
+          ? {
+              ...r,
+              impactedUnits: updatedUnits,
+              impactedUnitNames: updatedUnits.map((u) => u.unit),
+              updatedAt: nowIso,
+            }
+          : r
+      )
+    );
+    setSandboxHistory((h) => ({
+      ...h,
+      [existing.id]: [historyEntry, ...(h[existing.id] ?? [])],
+    }));
+    if (watcherNotifs.length > 0) {
+      setSandboxNotifications((n) => [...watcherNotifs, ...n]);
+    }
     showToast(`${input.unit} unit ${input.decision} (Sandbox).`);
   };
 
@@ -757,53 +991,59 @@ export function usePortalState() {
       );
       return;
     }
+
+    const existing = sandboxRequests.find((r) => r.id === requestId);
+    if (!existing) throw new Error('Request not found.');
     const nowIso = new Date().toISOString();
+    const nextAi = computeDeterministicAlignment(
+      {
+        title: existing.title,
+        problem: existing.problem,
+        team: existing.team as TeamName,
+        priority: existing.priority,
+        requestedImpactedUnits: existing.impactedUnitNames,
+      },
+      sandboxVision,
+      sandboxRoadmap,
+      sandboxFramework
+    );
+
+    const historyEntry: HistoryEntry = {
+      id: `h-${Date.now()}`,
+      type: 'ai_rescored',
+      actorUid: persona.uid,
+      actorName: persona.displayName,
+      actorRole: persona.role,
+      reason: `Re-scored against ${sandboxVision.quarterLabel} vision.`,
+      changes: [
+        {
+          field: 'aiScore',
+          from: String(existing.aiAssessment?.alignmentScore ?? '—'),
+          to: `${nextAi.alignmentScore}/100`,
+        },
+      ],
+      createdAt: nowIso,
+    };
+
     setSandboxRequests((prev) =>
-      prev.map((r) => {
-        if (r.id !== requestId) return r;
-        const nextAi = computeDeterministicAlignment(
-          {
-            title: r.title,
-            problem: r.problem,
-            team: r.team as TeamName,
-            priority: r.priority,
-            requestedImpactedUnits: r.impactedUnitNames,
-          },
-          sandboxVision,
-          sandboxRoadmap,
-          sandboxFramework
-        );
-        setSandboxHistory((h) => ({
-          ...h,
-          [r.id]: [
-            {
-              id: `h-${Date.now()}`,
-              type: 'ai_rescored',
-              actorUid: persona.uid,
-              actorName: persona.displayName,
-              actorRole: persona.role,
-              reason: `Re-scored against ${sandboxVision.quarterLabel} vision.`,
-              changes: [
-                {
-                  field: 'aiScore',
-                  from: String(r.aiAssessment?.alignmentScore ?? '—'),
-                  to: `${nextAi.alignmentScore}/100`,
-                },
-              ],
-              createdAt: nowIso,
-            },
-            ...(h[r.id] ?? []),
-          ],
-        }));
-        showToast(
-          `AI re-scored: ${nextAi.alignmentScore}/100 (${nextAi.alignmentTier})`
-        );
-        return { ...r, aiAssessment: nextAi, updatedAt: nowIso };
-      })
+      prev.map((r) =>
+        r.id === requestId
+          ? { ...r, aiAssessment: nextAi, updatedAt: nowIso }
+          : r
+      )
+    );
+    setSandboxHistory((h) => ({
+      ...h,
+      [existing.id]: [historyEntry, ...(h[existing.id] ?? [])],
+    }));
+    showToast(
+      `AI re-scored: ${nextAi.alignmentScore}/100 (${nextAi.alignmentTier})`
     );
   };
 
-  const updateVision = async (next: Omit<VisionConfig, 'id' | 'updatedAt' | 'updatedBy'>) => {
+  const updateVision = async (
+    next: Omit<VisionConfig, 'id' | 'updatedAt' | 'updatedBy'>
+  ) => {
     if (isLive) {
       await api.updateVisionConfig(next);
       showToast('Company vision & priorities updated.');
@@ -854,7 +1094,9 @@ export function usePortalState() {
     }
     const parsed = parseRoadmapText(rawText, sourceDoc);
     if (parsed.length === 0) {
-      throw new Error('Could not parse any roadmap items from the provided text.');
+      throw new Error(
+        'Could not parse any roadmap items from the provided text.'
+      );
     }
     const created: RoadmapItem[] = parsed.map((item, i) => ({
       ...item,
@@ -893,7 +1135,7 @@ export function usePortalState() {
     }
     setSandboxNotifications((prev) =>
       prev.map((n) => {
-        if (opts.markAll && n.recipientUid === persona.uid) {
+        if (opts.markAll && (isAdmin || n.recipientUid === persona.uid)) {
           return { ...n, read: true };
         }
         if (opts.notificationId && n.id === opts.notificationId) {
@@ -944,11 +1186,11 @@ export function usePortalState() {
     const fakeSecret = rotateSecret
       ? `vitara_sb_${Math.random().toString(36).slice(2, 14)}`
       : null;
-    setSandboxIntakeSettings({
+    setSandboxIntakeSettings((prev) => ({
       googleFormUrl,
-      hasSecret: true,
+      hasSecret: Boolean(rotateSecret || prev.hasSecret),
       updatedAt: new Date().toISOString(),
-    });
+    }));
     showToast('Intake settings updated (Sandbox).');
     return fakeSecret;
   };
@@ -956,7 +1198,13 @@ export function usePortalState() {
   const seedData = async (mode: 'seed' | 'reset') => {
     if (isLive) {
       const res = await api.seedPortalData(mode);
-      showToast(`Seeded ${res.count} Vitara sample requests into Firestore.`);
+      showToast(
+        mode === 'reset'
+          ? `Reset and seeded ${res.count} Vitara sample requests into Firestore.`
+          : res.count > 0
+            ? `Seeded ${res.count} missing Vitara sample requests into Firestore.`
+            : 'All Vitara sample records are already present in Firestore.'
+      );
       return;
     }
     setSandboxRequests(SEED_REQUESTS);
@@ -968,6 +1216,7 @@ export function usePortalState() {
     setSandboxNotifications(SEED_NOTIFICATIONS);
     setSandboxIntakeLogs(SEED_INTAKE_LOGS);
     setSandboxUsers(SEED_USERS);
+    setSandboxNextSeq(105);
     showToast('Sandbox data reset to Vitara defaults.');
   };
 
@@ -999,6 +1248,8 @@ export function usePortalState() {
     errorBanner,
     toast,
     showToast,
+    reportError,
+    clearError,
     createRequest,
     updateRequest,
     declineRequest,

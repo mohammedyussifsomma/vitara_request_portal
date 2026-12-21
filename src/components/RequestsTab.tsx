@@ -1,43 +1,65 @@
 'use client';
 
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
   BellOff,
+  Bookmark,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
   Flag,
   History,
+  LayoutGrid,
+  Plus,
   RefreshCw,
-  Search,
+  RotateCcw,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
+  Table2,
+  X,
 } from 'lucide-react';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import {
   REQUEST_STATUSES,
   ROLE_LABELS,
-  TEAMS,
   type HistoryEntry,
+  type PrdDocument,
   type RequestRecord,
   type RequestStatus,
   type TeamName,
   type UnitImpactStatus,
 } from '@/domain/types';
+import { sanitizeCsvCell } from '@/domain/validation';
 import type { ActivePersona } from '@/hooks/usePortalState';
 import { subscribeToHistory } from '@/lib/api';
 import { GlossaryFooter } from './GlossaryFooter';
+import { ModalFrame } from './ModalFrame';
 
 interface RequestsTabProps {
   requests: RequestRecord[];
+  prds: PrdDocument[];
   persona: ActivePersona;
   isAdmin: boolean;
   isLive: boolean;
+  openCount: number;
+  needsUpdateCount: number;
+  avgAlignment: number;
   sandboxHistory: Record<string, HistoryEntry[]>;
-  expandedId: string | null;
-  onToggleExpand: (id: string | null) => void;
+  selectedRequestId: string | null;
+  onSelectRequest: (id: string | null) => void;
+  search: string;
+  teamFilter: 'ALL' | string;
+  timingFilter: 'ALL' | 'committed' | 'provisional' | 'not_estimated';
+  statusFilter: 'ALL' | RequestStatus;
+  minAiScore: number;
+  onStatusFilterChange: (s: 'ALL' | RequestStatus) => void;
+  onResetTopFilters: () => void;
+  onOpenSubmitModal: () => void;
   onEdit: (req: RequestRecord) => void;
   onDecline: (req: RequestRecord) => void;
   onWithdraw: (req: RequestRecord) => void;
@@ -49,18 +71,28 @@ interface RequestsTabProps {
     note: string | null;
   }) => Promise<void>;
   onRescore: (requestId: string) => Promise<void>;
+  onError: (err: unknown) => void;
 }
 
 const STATUS_DOT: Record<RequestStatus, string> = {
-  Submitted: 'bg-zinc-400',
-  'Under review': 'bg-amber-400',
-  Backlog: 'bg-slate-400',
-  Planned: 'bg-violet-400',
-  'In progress': 'bg-sky-400',
-  Done: 'bg-emerald-400',
-  Declined: 'bg-red-400',
+  Submitted: 'bg-slate-400',
+  'Under review': 'bg-amber-500',
+  Backlog: 'bg-teal-500',
+  Planned: 'bg-emerald-500',
+  'In progress': 'bg-lime-500',
+  Done: 'bg-green-700',
+  Declined: 'bg-rose-500',
   Withdrawn: 'bg-stone-400',
 };
+
+type OpSignal =
+  | 'needs_update'
+  | 'unit_check'
+  | 'compliance'
+  | 'watching'
+  | 'mine';
+
+type SortMode = 'updated' | 'ai_score' | 'newest' | 'needs_update';
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -72,58 +104,93 @@ function formatDate(iso: string): string {
   });
 }
 
-function scoreColorClass(score: number): string {
-  if (score >= 75) return 'border-emerald-500/40 bg-emerald-500/12 text-emerald-400';
-  if (score >= 52) return 'border-sky-500/40 bg-sky-500/12 text-sky-400';
-  if (score >= 30) return 'border-amber-500/40 bg-amber-500/12 text-amber-400';
-  return 'border-red-500/40 bg-red-500/12 text-red-400';
+function scoreBadgeClass(score: number): string {
+  if (score >= 75) return 'badge-success';
+  if (score >= 52) return 'badge-info';
+  if (score >= 30) return 'badge-warning';
+  return 'badge-danger';
+}
+
+function hashTintIndex(id: string): number {
+  let sum = 0;
+  for (let i = 0; i < id.length; i++) {
+    sum = (sum + id.charCodeAt(i) * (i + 1)) % 6;
+  }
+  return sum;
 }
 
 export function RequestsTab({
   requests,
+  prds,
   persona,
   isAdmin,
   isLive,
+  openCount,
+  needsUpdateCount,
+  avgAlignment,
   sandboxHistory,
-  expandedId,
-  onToggleExpand,
+  selectedRequestId,
+  onSelectRequest,
+  search,
+  teamFilter,
+  timingFilter,
+  statusFilter,
+  minAiScore,
+  onStatusFilterChange,
+  onResetTopFilters,
+  onOpenSubmitModal,
   onEdit,
   onDecline,
   onWithdraw,
   onToggleWatch,
   onRespondUnit,
   onRescore,
+  onError,
 }: RequestsTabProps) {
-  const [statusFilter, setStatusFilter] = useState<'ALL' | RequestStatus>('ALL');
-  const [teamFilter, setTeamFilter] = useState<'ALL' | string>('ALL');
-  const [timingFilter, setTimingFilter] = useState<
-    'ALL' | 'committed' | 'provisional' | 'not_estimated'
-  >('ALL');
-  const [opFilter, setOpFilter] = useState<
-    'none' | 'needs_update' | 'compliance' | 'watching' | 'unit_check' | 'mine'
-  >('none');
-  const [search, setSearch] = useState('');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [sortBy, setSortBy] = useState<SortMode>('updated');
+  const [selectedSignals, setSelectedSignals] = useState<OpSignal[]>([]);
+  const [selectedStatuses, setSelectedStatuses] = useState<RequestStatus[]>([]);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
   const [liveHistory, setLiveHistory] = useState<HistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [unitNoteDraft, setUnitNoteDraft] = useState<Record<string, string>>({});
+  const [unitNoteDraft, setUnitNoteDraft] = useState<Record<string, string>>(
+    {}
+  );
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
+  const selectedRequest = useMemo(
+    () => requests.find((r) => r.id === selectedRequestId) ?? null,
+    [requests, selectedRequestId]
+  );
+
+  // Sync Tier-2 status dropdown if user picks one
+  const effectiveStatusSet = useMemo(() => {
+    if (statusFilter !== 'ALL') return new Set<RequestStatus>([statusFilter]);
+    if (selectedStatuses.length > 0) return new Set<RequestStatus>(selectedStatuses);
+    return null;
+  }, [statusFilter, selectedStatuses]);
+
   useEffect(() => {
-    if (!expandedId || !isLive) {
+    if (!selectedRequest || !isLive) {
       setLiveHistory([]);
       return;
     }
     setHistoryLoading(true);
     const unsub = subscribeToHistory(
-      expandedId,
+      selectedRequest.id,
       (entries) => {
         setLiveHistory(entries);
         setHistoryLoading(false);
       },
-      () => setHistoryLoading(false)
+      (msg) => {
+        setHistoryLoading(false);
+        onError(msg);
+      }
     );
     return () => unsub();
-  }, [expandedId, isLive]);
+  }, [selectedRequest, isLive, onError]);
 
   const counts = useMemo(() => {
     const byStatus: Record<string, number> = {};
@@ -160,47 +227,169 @@ export function RequestsTab({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return requests.filter((r) => {
-      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
-      if (teamFilter !== 'ALL' && r.team !== teamFilter) return false;
-      if (timingFilter !== 'ALL' && r.timingType !== timingFilter) return false;
-      if (opFilter === 'needs_update' && !computeNeedsUpdate(r).needed)
+    const list = requests.filter((r) => {
+      if (effectiveStatusSet && !effectiveStatusSet.has(r.status)) return false;
+
+      // PRD §3: Team filter matches BOTH requesting team AND impacted units
+      if (
+        teamFilter !== 'ALL' &&
+        r.team !== teamFilter &&
+        !r.impactedUnitNames.includes(teamFilter as TeamName)
+      ) {
         return false;
-      if (opFilter === 'compliance' && !r.complianceCheck) return false;
-      if (opFilter === 'watching' && !r.watchers.includes(persona.uid))
-        return false;
-      if (opFilter === 'mine' && r.requesterUid !== persona.uid) return false;
-      if (opFilter === 'unit_check') {
-        const pending =
-          persona.role === 'unit_lead' && persona.unit
-            ? r.impactedUnits.some(
-                (u) => u.unit === persona.unit && u.status === 'pending'
-              )
-            : r.impactedUnits.some((u) => u.status === 'pending');
-        if (!pending || !isOpenStatus(r.status)) return false;
       }
+
+      if (timingFilter !== 'ALL' && r.timingType !== timingFilter) return false;
+
+      if (minAiScore > 0 && (r.aiAssessment?.alignmentScore ?? 0) < minAiScore) {
+        return false;
+      }
+
+      for (const sig of selectedSignals) {
+        if (sig === 'needs_update' && !computeNeedsUpdate(r).needed)
+          return false;
+        if (sig === 'compliance' && !r.complianceCheck) return false;
+        if (sig === 'watching' && !r.watchers.includes(persona.uid))
+          return false;
+        if (sig === 'mine' && r.requesterUid !== persona.uid) return false;
+        if (sig === 'unit_check') {
+          const pending =
+            persona.role === 'unit_lead' && persona.unit
+              ? r.impactedUnits.some(
+                  (u) => u.unit === persona.unit && u.status === 'pending'
+                )
+              : r.impactedUnits.some((u) => u.status === 'pending');
+          if (!pending || !isOpenStatus(r.status)) return false;
+        }
+      }
+
       if (q) {
         const hay =
-          `${r.displayId} ${r.title} ${r.requesterName} ${r.team} ${r.problem}`.toLowerCase();
+          `${r.displayId} ${r.title} ${r.requesterName} ${r.team} ${r.impactedUnitNames.join(' ')} ${r.problem}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'ai_score') {
+        return (
+          (b.aiAssessment?.alignmentScore ?? -1) -
+          (a.aiAssessment?.alignmentScore ?? -1)
+        );
+      }
+      if (sortBy === 'newest') {
+        return b.createdAt.localeCompare(a.createdAt);
+      }
+      if (sortBy === 'needs_update') {
+        const aNeed = computeNeedsUpdate(a).needed ? 1 : 0;
+        const bNeed = computeNeedsUpdate(b).needed ? 1 : 0;
+        if (aNeed !== bNeed) return bNeed - aNeed;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      }
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
   }, [
     requests,
-    statusFilter,
+    effectiveStatusSet,
     teamFilter,
     timingFilter,
-    opFilter,
+    minAiScore,
+    selectedSignals,
     search,
     persona,
+    sortBy,
   ]);
+
+  const hasActiveFilters =
+    search.trim().length > 0 ||
+    teamFilter !== 'ALL' ||
+    timingFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    minAiScore > 0 ||
+    selectedSignals.length > 0 ||
+    selectedStatuses.length > 0;
+
+  const clearAllFilters = () => {
+    onResetTopFilters();
+    setSelectedSignals([]);
+    setSelectedStatuses([]);
+  };
+
+  const toggleSignal = (sig: OpSignal) => {
+    setSelectedSignals((prev) =>
+      prev.includes(sig) ? prev.filter((x) => x !== sig) : [...prev, sig]
+    );
+  };
+
+  // When user chooses a specific status in Tier-2 dropdown, clear multi-select sidebar overrides
+  useEffect(() => {
+    if (statusFilter !== 'ALL') {
+      setSelectedStatuses([]);
+    }
+  }, [statusFilter]);
+
+  const toggleSidebarStatus = (s: RequestStatus) => {
+    const base =
+      statusFilter !== 'ALL' ? [statusFilter] : selectedStatuses;
+    const next = base.includes(s)
+      ? base.filter((x) => x !== s)
+      : [...base, s];
+    if (statusFilter !== 'ALL') {
+      onStatusFilterChange('ALL');
+    }
+    setSelectedStatuses(next);
+  };
+
+  const safeToggleWatch = async (reqId: string) => {
+    setBusyAction(`watch-${reqId}`);
+    try {
+      await onToggleWatch(reqId);
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const safeRescore = async (reqId: string) => {
+    setBusyAction(`ai-${reqId}`);
+    try {
+      await onRescore(reqId);
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const safeRespondUnit = async (input: {
+    requestId: string;
+    unit: TeamName;
+    decision: Exclude<UnitImpactStatus, 'pending'>;
+    note: string | null;
+  }) => {
+    const key = `unit-${input.requestId}-${input.unit}`;
+    setBusyAction(key);
+    try {
+      await onRespondUnit(input);
+      setUnitNoteDraft((d) => ({
+        ...d,
+        [`${input.requestId}-${input.unit}`]: '',
+      }));
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const exportCsv = () => {
     const headers = [
       'ID',
       'Title',
       'Team',
+      'Impacted Units',
       'Requester',
       'Status',
       'Timing',
@@ -208,12 +397,12 @@ export function RequestsTab({
       'AI Score',
       'Latest Update',
     ];
-    const escape = (v: string) => `"${v.replace(/"/g, '""')}"`;
     const rows = filtered.map((r) =>
       [
         r.displayId,
         r.title,
         r.team,
+        r.impactedUnitNames.join('; '),
         r.requesterName,
         r.status,
         r.timingType === 'not_estimated'
@@ -223,10 +412,10 @@ export function RequestsTab({
         String(r.aiAssessment?.alignmentScore ?? ''),
         r.latestUpdate,
       ]
-        .map(escape)
+        .map(sanitizeCsvCell)
         .join(',')
     );
-    const csv = [headers.join(','), ...rows].join('\n');
+    const csv = [headers.map(sanitizeCsvCell).join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -236,731 +425,1124 @@ export function RequestsTab({
     URL.revokeObjectURL(url);
   };
 
+  const detailHistory = selectedRequest
+    ? isLive
+      ? liveHistory
+      : sandboxHistory[selectedRequest.id] ?? []
+    : [];
+
   return (
     <div className="space-y-4">
-      {/* Status Pills */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter('ALL');
-            setOpFilter('none');
-          }}
-          className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
-            statusFilter === 'ALL' && opFilter === 'none'
-              ? 'border-transparent bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-          }`}
-        >
-          All ({requests.length})
-        </button>
-
-        {REQUEST_STATUSES.map((s) => {
-          const active = statusFilter === s;
-          return (
-            <button
-              key={s}
-              type="button"
-              onClick={() =>
-                setStatusFilter((prev) => (prev === s ? 'ALL' : s))
-              }
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                active
-                  ? 'border-transparent bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-              }`}
-            >
-              <span className={`h-2 w-2 rounded-full ${STATUS_DOT[s]}`} />
-              {s} ({counts.byStatus[s] ?? 0})
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Team Pills + Operational Quick Filters */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          Teams:
-        </span>
-        <button
-          type="button"
-          onClick={() => setTeamFilter('ALL')}
-          className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-            teamFilter === 'ALL'
-              ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-strong)]'
-              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-          }`}
-        >
-          All teams
-        </button>
-        {TEAMS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTeamFilter((prev) => (prev === t ? 'ALL' : t))}
-            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-              teamFilter === t
-                ? 'bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/40'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-            }`}
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        {/* LEFT SIDEBAR: Dark Pine Geometric CTA Card + Checkbox Filters (Reference Layout) */}
+        <aside className="w-full shrink-0 space-y-5 lg:w-64">
+          {/* Dark Pine Geometric CTA Card */}
+          <div
+            className="relative overflow-hidden rounded-3xl p-5 shadow-md"
+            style={{
+              backgroundColor: 'var(--cta-bg)',
+              backgroundImage:
+                'linear-gradient(155deg, var(--cta-bg) 0%, var(--cta-bg-2) 100%)',
+              color: 'var(--cta-text)',
+            }}
           >
-            {t}
-          </button>
-        ))}
-      </div>
+            {/* Geometric botanical contour arcs */}
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full opacity-20"
+              viewBox="0 0 260 240"
+              fill="none"
+            >
+              <circle
+                cx="220"
+                cy="30"
+                r="105"
+                stroke="#86efac"
+                strokeWidth="1.2"
+              />
+              <circle
+                cx="220"
+                cy="30"
+                r="145"
+                stroke="#86efac"
+                strokeWidth="1"
+              />
+              <circle
+                cx="40"
+                cy="210"
+                r="95"
+                stroke="#86efac"
+                strokeWidth="1.2"
+              />
+              <line
+                x1="130"
+                y1="0"
+                x2="130"
+                y2="240"
+                stroke="#86efac"
+                strokeWidth="0.7"
+              />
+            </svg>
 
-      {/* Operational Filters + Search + Timing + Export */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {[
-            {
-              key: 'needs_update',
-              label: `Needs an update (${counts.needsUpdate})`,
-              tone: 'amber',
-            },
-            {
-              key: 'unit_check',
-              label: `Unit Lead check (${counts.unitCheck})`,
-              tone: 'sky',
-            },
-            {
-              key: 'compliance',
-              label: `Compliance (${counts.compliance})`,
-              tone: 'red',
-            },
-            {
-              key: 'watching',
-              label: `Watching (${counts.watching})`,
-              tone: 'emerald',
-            },
-            {
-              key: 'mine',
-              label: `My requests (${counts.mine})`,
-              tone: 'neutral',
-            },
-          ].map((pill) => {
-            const active = opFilter === pill.key;
-            return (
+            <div className="relative z-10 space-y-4">
+              <div className="flex items-center justify-between">
+                <img
+                  src="/brand/vitara-v-light.png"
+                  alt="Vitara V"
+                  className="h-7 w-auto"
+                />
+                <span
+                  className="rounded-full px-2.5 py-0.5 font-mono-tabular text-[10px] font-semibold"
+                  style={{
+                    backgroundColor: 'rgba(82, 229, 143, 0.16)',
+                    color: 'var(--cta-btn-bg)',
+                  }}
+                >
+                  AI Avg {avgAlignment}/100
+                </span>
+              </div>
+
+              <div>
+                <h2 className="font-serif-editorial text-xl font-medium leading-snug">
+                  Track every Vitara request honestly
+                </h2>
+                <p
+                  className="mt-1.5 text-xs leading-relaxed"
+                  style={{ color: 'var(--cta-muted)' }}
+                >
+                  {openCount} open · {needsUpdateCount} needing timing review
+                </p>
+              </div>
+
               <button
-                key={pill.key}
                 type="button"
-                onClick={() =>
-                  setOpFilter((prev) =>
-                    prev === pill.key
-                      ? 'none'
-                      : (pill.key as typeof opFilter)
-                  )
-                }
-                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-                }`}
+                onClick={onOpenSubmitModal}
+                className="flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-bold transition-transform hover:scale-[1.01] cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--cta-btn-bg)',
+                  color: 'var(--cta-btn-text)',
+                }}
               >
-                {pill.label}
+                <Plus className="h-4 w-4" />
+                Submit new request
               </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search ID, title, requester..."
-              className="w-60 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-            />
+            </div>
           </div>
 
-          <select
-            value={timingFilter}
-            onChange={(e) =>
-              setTimingFilter(e.target.value as typeof timingFilter)
-            }
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] outline-none"
-          >
-            <option value="ALL">All timing</option>
-            <option value="committed">Committed date</option>
-            <option value="provisional">Provisional estimate</option>
-            <option value="not_estimated">Not estimated</option>
-          </select>
+          {/* Filters Panel (Collapsible on mobile to keep 390px ergonomic) */}
+          <div className="rounded-3xl surface-card p-4">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setMobileFiltersOpen((v) => !v)}
+                className="flex flex-1 items-center justify-between text-left lg:cursor-default"
+              >
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  Filters
+                </span>
+                <span className="text-[var(--text-muted)] lg:hidden">
+                  {mobileFiltersOpen ? (
+                    <ChevronUp className="h-4 w-4" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" />
+                  )}
+                </span>
+              </button>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="ml-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset
+                </button>
+              )}
+            </div>
 
-          <button
-            type="button"
-            onClick={exportCsv}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
-          </button>
-        </div>
-      </div>
-
-      {/* Main Editorial Request Table */}
-      <div className="overflow-hidden rounded-2xl surface-card">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-[var(--border-subtle)] text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                <th className="w-24 px-4 py-3">ID</th>
-                <th className="min-w-[260px] px-4 py-3">Request</th>
-                <th className="w-44 px-4 py-3">Status &amp; Signals</th>
-                <th className="w-56 px-4 py-3">When to expect it</th>
-                <th className="min-w-[260px] px-4 py-3">AI &amp; Latest update</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="px-6 py-12 text-center text-xs text-[var(--text-muted)]"
-                  >
-                    No requests match the current filters.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((req) => {
-                  const isExpanded = expandedId === req.id;
-                  const staleness = computeNeedsUpdate(req);
-                  const isWatching = req.watchers.includes(persona.uid);
-                  const canWithdraw =
-                    req.requesterUid === persona.uid && isOpenStatus(req.status);
-                  const historyList = isLive
-                    ? liveHistory
-                    : sandboxHistory[req.id] ?? [];
-
-                  return (
-                    <Fragment key={req.id}>
-                      <tr
-                        onClick={() =>
-                          onToggleExpand(isExpanded ? null : req.id)
-                        }
-                        className={`cursor-pointer transition-colors ${
-                          isExpanded
-                            ? 'bg-[var(--bg-elevated)]'
-                            : 'hover:bg-[var(--bg-elevated)]/60'
-                        }`}
+            <div
+              className={`mt-4 space-y-5 ${
+                mobileFiltersOpen ? 'block' : 'hidden lg:block'
+              }`}
+            >
+              {/* Operational Signals Checkboxes */}
+              <div>
+                <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Operational Signals
+                </div>
+                <div className="space-y-2">
+                  {(
+                    [
+                      {
+                        key: 'needs_update',
+                        label: 'Needs an update',
+                        count: counts.needsUpdate,
+                      },
+                      {
+                        key: 'unit_check',
+                        label: 'Unit Lead check',
+                        count: counts.unitCheck,
+                      },
+                      {
+                        key: 'compliance',
+                        label: 'Compliance flag',
+                        count: counts.compliance,
+                      },
+                      {
+                        key: 'watching',
+                        label: 'Watching',
+                        count: counts.watching,
+                      },
+                      {
+                        key: 'mine',
+                        label: 'My requests',
+                        count: counts.mine,
+                      },
+                    ] as Array<{ key: OpSignal; label: string; count: number }>
+                  ).map((item) => {
+                    const checked = selectedSignals.includes(item.key);
+                    return (
+                      <label
+                        key={item.key}
+                        className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
-                        <td className="px-4 py-3.5 align-top font-mono-tabular text-xs font-medium text-[var(--text-secondary)]">
-                          {req.displayId}
-                        </td>
+                        <span className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSignal(item.key)}
+                            className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent)] cursor-pointer"
+                          />
+                          <span
+                            className={
+                              checked
+                                ? 'font-semibold text-[var(--text-primary)]'
+                                : ''
+                            }
+                          >
+                            {item.label}
+                          </span>
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                          {item.count}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
 
-                        <td className="px-4 py-3.5 align-top">
-                          <div className="font-medium text-[var(--text-primary)] leading-snug">
-                            {req.title}
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                            <span>{req.requesterName}</span>
-                            <span>·</span>
+              {/* Request Status Checkboxes */}
+              <div className="border-t border-[var(--border-subtle)] pt-4">
+                <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Lifecycle Status
+                </div>
+                <div className="space-y-2">
+                  {REQUEST_STATUSES.map((s) => {
+                    const checked =
+                      statusFilter === s || selectedStatuses.includes(s);
+                    return (
+                      <label
+                        key={s}
+                        className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSidebarStatus(s)}
+                            className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent)] cursor-pointer"
+                          />
+                          <span
+                            className={`h-2 w-2 rounded-full ${STATUS_DOT[s]}`}
+                          />
+                          <span
+                            className={
+                              checked
+                                ? 'font-semibold text-[var(--text-primary)]'
+                                : ''
+                            }
+                          >
+                            {s}
+                          </span>
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                          {counts.byStatus[s] ?? 0}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* RIGHT WORKSPACE: Header Bar + 3-Column Pastel Green Cards Grid OR Table View */}
+        <div className="min-w-0 flex-1 space-y-4">
+          {/* Header Row: Title + Count Pill + View Toggle + Sort + Export */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <h1 className="font-serif-editorial text-2xl font-medium tracking-tight text-[var(--text-primary)] sm:text-3xl">
+                Tracked requests
+              </h1>
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-0.5 font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                {filtered.length}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Cards / Table Switcher */}
+              <div className="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cards')}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition-colors cursor-pointer ${
+                    viewMode === 'cards'
+                      ? 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  Cards
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition-colors cursor-pointer ${
+                    viewMode === 'table'
+                      ? 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Table2 className="h-3.5 w-3.5" />
+                  Table
+                </button>
+              </div>
+
+              {/* Sort Dropdown */}
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs">
+                <span className="text-[var(--text-muted)]">Sort by:</span>
+                <select
+                  aria-label="Sort requests"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortMode)}
+                  className="bg-transparent font-semibold text-[var(--text-primary)] outline-none cursor-pointer"
+                >
+                  <option value="updated">Last updated</option>
+                  <option value="ai_score">Highest AI score</option>
+                  <option value="newest">Newest submitted</option>
+                  <option value="needs_update">Needs update first</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={exportCsv}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </button>
+            </div>
+          </div>
+
+          {/* Empty State with Clear All Filters CTA */}
+          {filtered.length === 0 ? (
+            <div className="rounded-3xl surface-card px-6 py-14 text-center">
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                No requests match the current filters.
+              </p>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                Try broadening your search, lowering the minimum AI alignment
+                slider, or clearing filters.
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Clear all filters
+                </button>
+              )}
+            </div>
+          ) : viewMode === 'cards' ? (
+            /* 3-COLUMN PASTEL GREEN CARD GRID (Reference Layout) */
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {filtered.map((req) => {
+                const staleness = computeNeedsUpdate(req);
+                const isWatching = req.watchers.includes(persona.uid);
+                const tintVar = `var(--card-tint-${hashTintIndex(req.id)})`;
+                const pendingUnits = req.impactedUnits.filter(
+                  (u) => u.status === 'pending'
+                ).length;
+
+                return (
+                  <article
+                    key={req.id}
+                    className="flex flex-col justify-between rounded-3xl surface-card p-1.5 shadow-sm transition-all hover:border-[var(--border-strong)] hover:shadow-md"
+                  >
+                    {/* Tinted Green-Family Pastel Upper Body */}
+                    <div
+                      className="flex flex-1 flex-col justify-between rounded-[20px] p-4"
+                      style={{ backgroundColor: tintVar }}
+                    >
+                      <div>
+                        {/* Card Top Row: Date + ID Pill & Bookmark Watch Icon */}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-surface)] px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-xs">
                             <span>{formatDate(req.createdAt)}</span>
-                            <span>·</span>
-                            <span className="font-medium text-[var(--text-secondary)]">
-                              {req.team}
+                            <span className="text-[var(--text-muted)]">·</span>
+                            <span className="font-mono-tabular text-[var(--accent)]">
+                              {req.displayId}
                             </span>
-                            {req.visibility === 'restricted' && (
-                              <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px]">
-                                Restricted
-                              </span>
-                            )}
+                          </span>
+
+                          <button
+                            type="button"
+                            disabled={busyAction === `watch-${req.id}`}
+                            aria-label={
+                              isWatching
+                                ? `Stop watching ${req.displayId}`
+                                : `Watch ${req.displayId}`
+                            }
+                            title={
+                              isWatching
+                                ? 'Watching (click to unwatch)'
+                                : 'Watch status updates'
+                            }
+                            onClick={() => void safeToggleWatch(req.id)}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs transition-transform hover:scale-105 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Bookmark
+                              className="h-3.5 w-3.5"
+                              fill={isWatching ? 'currentColor' : 'none'}
+                            />
+                          </button>
+                        </div>
+
+                        {/* Middle Row: Team Eyebrow + Title + Circular AI Score Badge */}
+                        <div className="mt-4 flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-semibold text-[var(--text-secondary)]">
+                              {req.team} · {req.requesterName}
+                            </div>
+                            <h2
+                              onClick={() => onSelectRequest(req.id)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  onSelectRequest(req.id);
+                                }
+                              }}
+                              tabIndex={0}
+                              role="button"
+                              className="mt-1 line-clamp-2 text-[15px] font-bold leading-snug text-[var(--text-primary)] hover:underline cursor-pointer"
+                            >
+                              {req.title}
+                            </h2>
                           </div>
-                        </td>
 
-                        <td className="px-4 py-3.5 align-top">
-                          <div className="flex flex-col items-start gap-1.5">
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-primary)]">
-                              <span
-                                className={`h-2 w-2 rounded-full ${STATUS_DOT[req.status]}`}
-                              />
-                              {req.status}
-                            </span>
-
-                            {staleness.needed && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-medium text-amber-400">
-                                Update needed
+                          {req.aiAssessment && (
+                            <div
+                              title={`AI Alignment: ${req.aiAssessment.alignmentScore}/100 (${req.aiAssessment.alignmentTier})`}
+                              className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-full font-mono-tabular shadow-xs ${scoreBadgeClass(
+                                req.aiAssessment.alignmentScore
+                              )}`}
+                            >
+                              <span className="text-xs font-bold leading-none">
+                                {req.aiAssessment.alignmentScore}
                               </span>
-                            )}
-
-                            {req.complianceCheck && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/12 px-2.5 py-0.5 text-[11px] font-medium text-red-400">
-                                Compliance check
+                              <span className="mt-0.5 text-[8px] font-semibold uppercase tracking-wider opacity-80">
+                                AI
                               </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-3.5 align-top">
-                          {req.timingType === 'committed' ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-400">
-                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                              Committed: {req.timingLabel}
-                            </span>
-                          ) : req.timingType === 'provisional' ? (
-                            <span className="inline-block rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)]">
-                              Estimate: {req.timingLabel}
-                            </span>
-                          ) : (
-                            <div className="space-y-1">
-                              <span className="inline-block rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
-                                Not estimated
-                              </span>
-                              {req.nextReview && (
-                                <div className="text-[11px] text-[var(--text-muted)]">
-                                  Next review: {req.nextReview}
-                                </div>
-                              )}
                             </div>
                           )}
-                        </td>
+                        </div>
+                      </div>
 
-                        <td className="px-4 py-3.5 align-top">
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="line-clamp-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-                              {req.latestUpdate}
-                            </p>
+                      {/* Pill Tags Row */}
+                      <div className="mt-4 flex flex-wrap gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-tag-border)] bg-[var(--card-tag-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[req.status]}`}
+                          />
+                          {req.status}
+                        </span>
+
+                        <span className="rounded-full border border-[var(--card-tag-border)] bg-[var(--card-tag-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
+                          {req.priority}
+                        </span>
+
+                        {staleness.needed && (
+                          <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-warning">
+                            Update needed
+                          </span>
+                        )}
+
+                        {req.complianceCheck && (
+                          <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-danger">
+                            Compliance
+                          </span>
+                        )}
+
+                        {pendingUnits > 0 && isOpenStatus(req.status) && (
+                          <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-info">
+                            {pendingUnits} unit check{pendingUnits > 1 ? 's' : ''}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Clean Surface Footer: Honest Timing + Details Pill Button */}
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-[var(--text-primary)]">
+                          {req.timingType === 'committed'
+                            ? `Committed: ${req.timingLabel}`
+                            : req.timingType === 'provisional'
+                              ? `Estimate: ${req.timingLabel}`
+                              : 'Not estimated'}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                          {req.timingType === 'not_estimated' && req.nextReview
+                            ? `Review: ${req.nextReview}`
+                            : `Updated ${formatDate(req.latestUpdateAt)}`}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onSelectRequest(req.id)}
+                        className="shrink-0 rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] transition-opacity hover:opacity-90 cursor-pointer"
+                      >
+                        Details
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            /* TABLE VIEW (Keyboard accessible, power-user scannable) */
+            <div className="overflow-hidden rounded-3xl surface-card">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      <th className="w-24 px-4 py-3">ID</th>
+                      <th className="min-w-[240px] px-4 py-3">Request</th>
+                      <th className="w-40 px-4 py-3">Status</th>
+                      <th className="w-52 px-4 py-3">When to expect it</th>
+                      <th className="w-28 px-4 py-3">AI Score</th>
+                      <th className="w-28 px-4 py-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {filtered.map((req) => {
+                      const staleness = computeNeedsUpdate(req);
+                      const isWatching = req.watchers.includes(persona.uid);
+                      return (
+                        <tr
+                          key={req.id}
+                          tabIndex={0}
+                          onClick={() => onSelectRequest(req.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onSelectRequest(req.id);
+                            }
+                          }}
+                          className="cursor-pointer transition-colors hover:bg-[var(--bg-elevated)] focus:bg-[var(--bg-elevated)] focus:outline-none"
+                        >
+                          <td className="px-4 py-3.5 align-top font-mono-tabular text-xs font-semibold text-[var(--accent)]">
+                            {req.displayId}
+                          </td>
+                          <td className="px-4 py-3.5 align-top">
+                            <div className="font-semibold text-[var(--text-primary)] leading-snug">
+                              {req.title}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                              <span>{req.requesterName}</span>
+                              <span>·</span>
+                              <span>{formatDate(req.createdAt)}</span>
+                              <span>·</span>
+                              <span className="font-medium text-[var(--text-secondary)]">
+                                {req.team}
+                              </span>
+                              {isWatching && (
+                                <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
+                                  · <Bell className="h-3 w-3" /> Watching
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 align-top">
+                            <div className="flex flex-col items-start gap-1.5">
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-primary)]">
+                                <span
+                                  className={`h-2 w-2 rounded-full ${STATUS_DOT[req.status]}`}
+                                />
+                                {req.status}
+                              </span>
+                              {staleness.needed && (
+                                <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-warning">
+                                  Update needed
+                                </span>
+                              )}
+                              {req.complianceCheck && (
+                                <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-danger">
+                                  Compliance
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 align-top">
+                            {req.timingType === 'committed' ? (
+                              <span className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold badge-success">
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                {req.timingLabel}
+                              </span>
+                            ) : req.timingType === 'provisional' ? (
+                              <span className="inline-block rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)]">
+                                Est: {req.timingLabel}
+                              </span>
+                            ) : (
+                              <div>
+                                <span className="inline-block rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
+                                  Not estimated
+                                </span>
+                                {req.nextReview && (
+                                  <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                                    Review: {req.nextReview}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 align-top">
                             {req.aiAssessment && (
                               <span
-                                title={`AI Alignment: ${req.aiAssessment.alignmentScore}/100 (${req.aiAssessment.alignmentTier})`}
-                                className={`shrink-0 rounded-lg border px-2 py-0.5 font-mono-tabular text-[11px] font-semibold ${scoreColorClass(
+                                className={`inline-block rounded-full px-2.5 py-0.5 font-mono-tabular text-xs font-semibold ${scoreBadgeClass(
                                   req.aiAssessment.alignmentScore
                                 )}`}
                               >
-                                AI {req.aiAssessment.alignmentScore}
+                                {req.aiAssessment.alignmentScore}/100
                               </span>
                             )}
-                          </div>
-                          <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                            <span>{formatDate(req.latestUpdateAt)}</span>
-                            {isWatching && (
-                              <span className="inline-flex items-center gap-1 text-[var(--accent)]">
-                                <Bell className="h-3 w-3" /> Watching
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-
-                      {isExpanded && (
-                        <tr className="bg-[var(--bg-elevated)]/90">
-                          <td colSpan={5} className="px-6 py-6">
-                            <div className="space-y-5">
-                              {/* Problem + Watch */}
-                              <div className="flex flex-wrap items-start justify-between gap-4">
-                                <div className="max-w-3xl flex-1">
-                                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    The Problem
-                                  </div>
-                                  <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-primary)]">
-                                    {req.problem}
-                                  </p>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={busyAction === `watch-${req.id}`}
-                                    onClick={async (e) => {
-                                      e.stopPropagation();
-                                      setBusyAction(`watch-${req.id}`);
-                                      try {
-                                        await onToggleWatch(req.id);
-                                      } finally {
-                                        setBusyAction(null);
-                                      }
-                                    }}
-                                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                                      isWatching
-                                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
-                                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-                                    }`}
-                                  >
-                                    {isWatching ? (
-                                      <>
-                                        <BellOff className="h-3.5 w-3.5" />
-                                        Watching ({req.watchers.length})
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Bell className="h-3.5 w-3.5" />
-                                        Watch updates ({req.watchers.length})
-                                      </>
-                                    )}
-                                  </button>
-
-                                  {isAdmin && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          onEdit(req);
-                                        }}
-                                        className="rounded-xl bg-[var(--pill-active-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
-                                      >
-                                        Update request
-                                      </button>
-                                      {isOpenStatus(req.status) && (
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            onDecline(req);
-                                          }}
-                                          className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/20 cursor-pointer"
-                                        >
-                                          Decline
-                                        </button>
-                                      )}
-                                    </>
-                                  )}
-
-                                  {canWithdraw && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onWithdraw(req);
-                                      }}
-                                      className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                                    >
-                                      Withdraw request
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* 4-Column Metadata */}
-                              <div className="grid gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
-                                <div>
-                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    Requested By
-                                  </div>
-                                  <div className="mt-1 text-[var(--text-primary)]">
-                                    {req.requesterName}, {formatDate(req.createdAt)} · {req.team}
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    Priority
-                                  </div>
-                                  <div className="mt-1 text-[var(--text-primary)]">
-                                    {req.priority}
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    Roadmap Link
-                                  </div>
-                                  <div className="mt-1 text-[var(--text-primary)]">
-                                    {req.roadmapLink || 'Not yet linked'}
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    Where It Came From
-                                  </div>
-                                  <div className="mt-1 text-[var(--text-primary)]">
-                                    {req.source}
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Compliance & Staleness Banners */}
-                              {req.complianceCheck && req.complianceNote && (
-                                <div className="rounded-xl border border-red-500/35 bg-red-500/10 p-3.5 text-xs">
-                                  <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-red-400">
-                                    <ShieldAlert className="h-3.5 w-3.5" />
-                                    Compliance Check
-                                  </div>
-                                  <p className="mt-1 text-[var(--text-primary)]">
-                                    {req.complianceNote}
-                                  </p>
-                                </div>
-                              )}
-
-                              {staleness.needed && staleness.reason && (
-                                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs">
-                                  <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-amber-400">
-                                    <AlertTriangle className="h-3.5 w-3.5" />
-                                    Needs an Update
-                                  </div>
-                                  <p className="mt-1 text-[var(--text-primary)]">
-                                    {staleness.reason}
-                                  </p>
-                                </div>
-                              )}
-
-                              {/* AI Auto-Score + Unit Lead Impact Grid */}
-                              <div className="grid gap-4 lg:grid-cols-2">
-                                {req.aiAssessment && (
-                                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-xs">
-                                    <div className="flex items-center justify-between gap-2">
-                                      <div className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[var(--accent)]">
-                                        <Sparkles className="h-3.5 w-3.5" />
-                                        AI Alignment &amp; Scoring ({req.aiAssessment.engine})
-                                      </div>
-                                      <div className="flex items-center gap-2">
-                                        <span
-                                          className={`rounded-lg border px-2 py-0.5 font-mono-tabular font-semibold ${scoreColorClass(
-                                            req.aiAssessment.alignmentScore
-                                          )}`}
-                                        >
-                                          {req.aiAssessment.alignmentScore}/100 ·{' '}
-                                          {req.aiAssessment.alignmentTier}
-                                        </span>
-                                        {isAdmin && (
-                                          <button
-                                            type="button"
-                                            disabled={busyAction === `ai-${req.id}`}
-                                            onClick={async (e) => {
-                                              e.stopPropagation();
-                                              setBusyAction(`ai-${req.id}`);
-                                              try {
-                                                await onRescore(req.id);
-                                              } finally {
-                                                setBusyAction(null);
-                                              }
-                                            }}
-                                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                                          >
-                                            <RefreshCw className="h-3 w-3" />
-                                            Re-score
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    <p className="mt-2 leading-relaxed text-[var(--text-secondary)]">
-                                      {req.aiAssessment.rationale}
-                                    </p>
-
-                                    <div className="mt-3 space-y-1.5">
-                                      {req.aiAssessment.frameworkBreakdown.map(
-                                        (fb) => (
-                                          <div key={fb.criterion}>
-                                            <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
-                                              <span>
-                                                {fb.criterion} ({fb.weight}%)
-                                              </span>
-                                              <span className="font-mono-tabular text-[var(--text-primary)]">
-                                                {fb.score}
-                                              </span>
-                                            </div>
-                                            <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
-                                              <div
-                                                className="h-full rounded-full bg-[var(--accent)]"
-                                                style={{
-                                                  width: `${Math.min(100, fb.score)}%`,
-                                                }}
-                                              />
-                                            </div>
-                                          </div>
-                                        )
-                                      )}
-                                    </div>
-                                  </div>
-                                )}
-
-                                {/* Unit Lead Impact Checks */}
-                                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-xs">
-                                  <div className="flex items-center justify-between">
-                                    <span className="font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                      Unit Lead Impact Confirmations
-                                    </span>
-                                    <span className="text-[11px] text-[var(--text-muted)]">
-                                      {req.impactedUnits.length} unit(s)
-                                    </span>
-                                  </div>
-
-                                  {req.impactedUnits.length === 0 ? (
-                                    <p className="mt-2 text-[var(--text-muted)]">
-                                      No cross-unit checks assigned.
-                                    </p>
-                                  ) : (
-                                    <div className="mt-3 space-y-2.5">
-                                      {req.impactedUnits.map((ui) => {
-                                        const canRespond =
-                                          isAdmin ||
-                                          (persona.role === 'unit_lead' &&
-                                            persona.unit === ui.unit);
-                                        const draftKey = `${req.id}-${ui.unit}`;
-                                        return (
-                                          <div
-                                            key={ui.unit}
-                                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5"
-                                          >
-                                            <div className="flex items-center justify-between gap-2">
-                                              <span className="font-medium text-[var(--text-primary)]">
-                                                {ui.unit} Unit
-                                              </span>
-                                              <span
-                                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                                                  ui.status === 'confirmed'
-                                                    ? 'bg-emerald-500/15 text-emerald-400'
-                                                    : ui.status === 'flagged'
-                                                      ? 'bg-red-500/15 text-red-400'
-                                                      : 'bg-amber-500/15 text-amber-400'
-                                                }`}
-                                              >
-                                                {ui.status === 'pending'
-                                                  ? 'Pending check'
-                                                  : ui.status}
-                                              </span>
-                                            </div>
-
-                                            {ui.note && (
-                                              <p className="mt-1 text-[var(--text-secondary)]">
-                                                {ui.note}{' '}
-                                                {ui.leadName && (
-                                                  <span className="text-[var(--text-muted)]">
-                                                    — {ui.leadName}
-                                                  </span>
-                                                )}
-                                              </p>
-                                            )}
-
-                                            {canRespond && (
-                                              <div
-                                                className="mt-2 flex flex-wrap items-center gap-1.5"
-                                                onClick={(e) =>
-                                                  e.stopPropagation()
-                                                }
-                                              >
-                                                <input
-                                                  type="text"
-                                                  value={
-                                                    unitNoteDraft[draftKey] ??
-                                                    ''
-                                                  }
-                                                  onChange={(e) =>
-                                                    setUnitNoteDraft((d) => ({
-                                                      ...d,
-                                                      [draftKey]:
-                                                        e.target.value,
-                                                    }))
-                                                  }
-                                                  placeholder="Optional note (required to flag)..."
-                                                  className="min-w-[160px] flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
-                                                />
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    onRespondUnit({
-                                                      requestId: req.id,
-                                                      unit: ui.unit,
-                                                      decision: 'confirmed',
-                                                      note:
-                                                        unitNoteDraft[
-                                                          draftKey
-                                                        ]?.trim() || null,
-                                                    })
-                                                  }
-                                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-400 hover:bg-emerald-500/30 cursor-pointer"
-                                                >
-                                                  <CheckCircle2 className="h-3 w-3" />
-                                                  Confirm
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    onRespondUnit({
-                                                      requestId: req.id,
-                                                      unit: ui.unit,
-                                                      decision: 'flagged',
-                                                      note:
-                                                        unitNoteDraft[
-                                                          draftKey
-                                                        ]?.trim() ||
-                                                        'Unit Lead flagged operational concern.',
-                                                    })
-                                                  }
-                                                  className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1 text-[11px] font-medium text-red-400 hover:bg-red-500/25 cursor-pointer"
-                                                >
-                                                  <Flag className="h-3 w-3" />
-                                                  Flag
-                                                </button>
-                                              </div>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Change History */}
-                              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-xs">
-                                <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                  <History className="h-3.5 w-3.5" />
-                                  Change History
-                                </div>
-
-                                {historyLoading ? (
-                                  <div className="mt-3 flex items-center gap-2 text-[var(--text-muted)]">
-                                    <Clock className="h-3.5 w-3.5 animate-spin" />
-                                    Loading audit timeline...
-                                  </div>
-                                ) : historyList.length === 0 ? (
-                                  <p className="mt-2 text-[var(--text-muted)]">
-                                    Initial submission recorded on{' '}
-                                    {formatDate(req.createdAt)}.
-                                  </p>
-                                ) : (
-                                  <div className="mt-3 space-y-3 border-l border-[var(--border-strong)] pl-4">
-                                    {historyList.map((entry) => (
-                                      <div key={entry.id} className="relative">
-                                        <span className="absolute -left-[21px] top-1 h-2 w-2 rounded-full bg-[var(--accent)]" />
-                                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                                          <span className="font-medium text-[var(--text-primary)]">
-                                            {entry.actorName}
-                                          </span>
-                                          <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px]">
-                                            {ROLE_LABELS[entry.actorRole] ??
-                                              entry.actorRole}
-                                          </span>
-                                          <span>·</span>
-                                          <span>
-                                            {formatDate(entry.createdAt)}
-                                          </span>
-                                        </div>
-                                        <p className="mt-1 text-[var(--text-secondary)]">
-                                          {entry.reason}
-                                        </p>
-                                        {entry.changes.length > 0 && (
-                                          <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                            {entry.changes.map((ch, idx) => (
-                                              <span
-                                                key={idx}
-                                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]"
-                                              >
-                                                {ch.field}: {ch.from} → {ch.to}
-                                              </span>
-                                            ))}
-                                          </div>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 align-top text-right">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectRequest(req.id);
+                              }}
+                              className="rounded-full bg-[var(--pill-active-bg)] px-3.5 py-1 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
+                            >
+                              Details
+                            </button>
                           </td>
                         </tr>
-                      )}
-                    </Fragment>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <GlossaryFooter />
         </div>
       </div>
 
-      <GlossaryFooter />
+      {/* ACCESSIBLE REQUEST DETAILS MODAL */}
+      <ModalFrame
+        open={Boolean(selectedRequest)}
+        onClose={() => onSelectRequest(null)}
+        labelledBy="request-detail-title"
+        maxWidthClass="max-w-4xl"
+      >
+        {selectedRequest &&
+          (() => {
+            const req = selectedRequest;
+            const staleness = computeNeedsUpdate(req);
+            const isWatching = req.watchers.includes(persona.uid);
+            const isOpen = isOpenStatus(req.status);
+            // Allow owner OR Product Admin (for Google Form submissions) to withdraw open requests
+            const canWithdraw =
+              isOpen &&
+              (req.requesterUid === persona.uid ||
+                (isAdmin && req.requesterUid === 'google-form-intake'));
+            // Hide Update request on Withdrawn rows (HIGH-4)
+            const canAdminUpdate = isAdmin && req.status !== 'Withdrawn';
+            const linkedPrdRecords = prds.filter(
+              (p) =>
+                req.linkedPrdIds.includes(p.id) ||
+                p.linkedRequestIds.includes(req.id)
+            );
+
+            return (
+              <div className="space-y-5">
+                {/* Modal Header */}
+                <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="rounded-full px-2.5 py-0.5 font-mono-tabular font-bold badge-accent">
+                        {req.displayId}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-semibold text-[var(--text-primary)]">
+                        <span
+                          className={`h-2 w-2 rounded-full ${STATUS_DOT[req.status]}`}
+                        />
+                        {req.status}
+                      </span>
+                      <span className="text-[var(--text-muted)]">
+                        {req.team} · {formatDate(req.createdAt)}
+                      </span>
+                      {req.visibility === 'restricted' && (
+                        <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-warning">
+                          Restricted
+                        </span>
+                      )}
+                    </div>
+                    <h2
+                      id="request-detail-title"
+                      className="mt-2 font-serif-editorial text-xl font-medium leading-snug text-[var(--text-primary)] sm:text-2xl"
+                    >
+                      {req.title}
+                    </h2>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelectRequest(null)}
+                    aria-label="Close request details"
+                    className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                {/* Action Bar */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyAction === `watch-${req.id}`}
+                    onClick={() => void safeToggleWatch(req.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                      isWatching
+                        ? 'badge-accent'
+                        : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {isWatching ? (
+                      <>
+                        <BellOff className="h-3.5 w-3.5" />
+                        Watching ({req.watchers.length})
+                      </>
+                    ) : (
+                      <>
+                        <Bell className="h-3.5 w-3.5" />
+                        Watch updates ({req.watchers.length})
+                      </>
+                    )}
+                  </button>
+
+                  {canAdminUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => onEdit(req)}
+                      className="rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
+                    >
+                      Update request
+                    </button>
+                  )}
+
+                  {isAdmin && isOpen && (
+                    <button
+                      type="button"
+                      onClick={() => onDecline(req)}
+                      className="rounded-full px-3.5 py-1.5 text-xs font-semibold badge-danger hover:opacity-90 cursor-pointer"
+                    >
+                      Decline
+                    </button>
+                  )}
+
+                  {canWithdraw && (
+                    <button
+                      type="button"
+                      onClick={() => onWithdraw(req)}
+                      className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      Withdraw request
+                    </button>
+                  )}
+                </div>
+
+                {/* Problem Statement & Latest Update */}
+                <div className="grid gap-4 md:grid-cols-3">
+                  <div className="rounded-2xl surface-elevated p-4 md:col-span-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      The Problem
+                    </div>
+                    <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-primary)]">
+                      {req.problem}
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl surface-elevated p-4 space-y-2.5 text-xs">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Honest Timing &amp; Update
+                    </div>
+                    <div>
+                      {req.timingType === 'committed' ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold badge-success">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Committed: {req.timingLabel}
+                        </span>
+                      ) : req.timingType === 'provisional' ? (
+                        <span className="inline-block rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--text-primary)]">
+                          Estimate: {req.timingLabel}
+                        </span>
+                      ) : (
+                        <div className="space-y-1">
+                          <span className="inline-block rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--text-secondary)]">
+                            Not estimated
+                          </span>
+                          {req.nextReview && (
+                            <div className="text-[11px] text-[var(--text-muted)]">
+                              Next review: {req.nextReview}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <p className="leading-relaxed text-[var(--text-secondary)]">
+                      {req.latestUpdate}
+                    </p>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Updated {formatDate(req.latestUpdateAt)} by{' '}
+                      {req.latestUpdateBy}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4-Column Metadata + Linked PRDs */}
+                <div className="grid gap-4 rounded-2xl surface-elevated p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Requested By
+                    </div>
+                    <div className="mt-1 font-medium text-[var(--text-primary)]">
+                      {req.requesterName} · {req.team}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Priority
+                    </div>
+                    <div className="mt-1 font-medium text-[var(--text-primary)]">
+                      {req.priority}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Roadmap Link
+                    </div>
+                    <div className="mt-1 font-medium text-[var(--text-primary)]">
+                      {req.roadmapLink || 'Not yet linked'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Source &amp; Linked PRDs
+                    </div>
+                    <div className="mt-1 font-medium text-[var(--text-primary)]">
+                      {req.source}
+                    </div>
+                    {linkedPrdRecords.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {linkedPrdRecords.map((p) => (
+                          <span
+                            key={p.id}
+                            title={p.title}
+                            className="rounded-full px-2 py-0.5 font-mono-tabular text-[10px] font-semibold badge-accent"
+                          >
+                            {p.code}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Compliance & Staleness Banners */}
+                {req.complianceCheck && req.complianceNote && (
+                  <div className="rounded-2xl p-3.5 text-xs badge-danger">
+                    <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider">
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                      Compliance Check
+                    </div>
+                    <p className="mt-1 text-[var(--text-primary)]">
+                      {req.complianceNote}
+                    </p>
+                  </div>
+                )}
+
+                {staleness.needed && staleness.reason && (
+                  <div className="rounded-2xl p-3.5 text-xs badge-warning">
+                    <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      Needs an Update
+                    </div>
+                    <p className="mt-1 text-[var(--text-primary)]">
+                      {staleness.reason}
+                    </p>
+                  </div>
+                )}
+
+                {/* AI Alignment + Unit Lead Impact Confirmations */}
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {req.aiAssessment && (
+                    <div className="rounded-2xl surface-elevated p-4 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[var(--accent)]">
+                          <Sparkles className="h-3.5 w-3.5" />
+                          AI Alignment ({req.aiAssessment.engine})
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 font-mono-tabular font-semibold ${scoreBadgeClass(
+                              req.aiAssessment.alignmentScore
+                            )}`}
+                          >
+                            {req.aiAssessment.alignmentScore}/100 ·{' '}
+                            {req.aiAssessment.alignmentTier}
+                          </span>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              disabled={busyAction === `ai-${req.id}`}
+                              onClick={() => void safeRescore(req.id)}
+                              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              Re-score
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <p className="mt-2 leading-relaxed text-[var(--text-secondary)]">
+                        {req.aiAssessment.rationale}
+                      </p>
+
+                      <div className="mt-3 space-y-2">
+                        {req.aiAssessment.frameworkBreakdown.map((fb) => (
+                          <div key={fb.criterion}>
+                            <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                              <span>
+                                {fb.criterion} ({fb.weight}%)
+                              </span>
+                              <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                                {fb.score}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
+                              <div
+                                className="h-full rounded-full bg-[var(--accent)]"
+                                style={{
+                                  width: `${Math.min(100, fb.score)}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Unit Lead Impact Checks */}
+                  <div className="rounded-2xl surface-elevated p-4 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        Unit Lead Impact Confirmations
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        {req.impactedUnits.length} unit(s)
+                      </span>
+                    </div>
+
+                    {req.impactedUnits.length === 0 ? (
+                      <p className="mt-2 text-[var(--text-muted)]">
+                        No cross-unit checks assigned.
+                      </p>
+                    ) : (
+                      <div className="mt-3 space-y-2.5">
+                        {req.impactedUnits.map((ui) => {
+                          const canRespond =
+                            isOpen &&
+                            (isAdmin ||
+                              (persona.role === 'unit_lead' &&
+                                persona.unit === ui.unit));
+                          const draftKey = `${req.id}-${ui.unit}`;
+                          const unitBusy =
+                            busyAction === `unit-${req.id}-${ui.unit}`;
+
+                          return (
+                            <div
+                              key={ui.unit}
+                              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-[var(--text-primary)]">
+                                  {ui.unit} Unit
+                                </span>
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase ${
+                                    ui.status === 'confirmed'
+                                      ? 'badge-success'
+                                      : ui.status === 'flagged'
+                                        ? 'badge-danger'
+                                        : 'badge-warning'
+                                  }`}
+                                >
+                                  {ui.status === 'pending'
+                                    ? 'Pending check'
+                                    : ui.status}
+                                </span>
+                              </div>
+
+                              {ui.note && (
+                                <p className="mt-1 text-[var(--text-secondary)]">
+                                  {ui.note}{' '}
+                                  {ui.leadName && (
+                                    <span className="text-[var(--text-muted)]">
+                                      — {ui.leadName}
+                                    </span>
+                                  )}
+                                </p>
+                              )}
+
+                              {canRespond && (
+                                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={unitNoteDraft[draftKey] ?? ''}
+                                    onChange={(e) =>
+                                      setUnitNoteDraft((d) => ({
+                                        ...d,
+                                        [draftKey]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Optional note (required to flag)..."
+                                    className="min-w-[140px] flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={unitBusy}
+                                    onClick={() =>
+                                      void safeRespondUnit({
+                                        requestId: req.id,
+                                        unit: ui.unit,
+                                        decision: 'confirmed',
+                                        note:
+                                          unitNoteDraft[draftKey]?.trim() ||
+                                          null,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold badge-success disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={unitBusy}
+                                    onClick={() =>
+                                      void safeRespondUnit({
+                                        requestId: req.id,
+                                        unit: ui.unit,
+                                        decision: 'flagged',
+                                        note:
+                                          unitNoteDraft[draftKey]?.trim() ||
+                                          null,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold badge-danger disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Flag className="h-3 w-3" />
+                                    Flag
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Change History */}
+                <div className="rounded-2xl surface-elevated p-4 text-xs">
+                  <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <History className="h-3.5 w-3.5" />
+                    Change History
+                  </div>
+
+                  {historyLoading ? (
+                    <div className="mt-3 flex items-center gap-2 text-[var(--text-muted)]">
+                      <Clock className="h-3.5 w-3.5 animate-spin" />
+                      Loading audit timeline...
+                    </div>
+                  ) : detailHistory.length === 0 ? (
+                    <p className="mt-2 text-[var(--text-muted)]">
+                      Initial submission recorded on {formatDate(req.createdAt)}.
+                    </p>
+                  ) : (
+                    <div className="mt-3 space-y-3 border-l-2 border-[var(--border-strong)] pl-4">
+                      {detailHistory.map((entry) => (
+                        <div key={entry.id} className="relative">
+                          <span className="absolute -left-[22px] top-1 h-2.5 w-2.5 rounded-full bg-[var(--accent)]" />
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {entry.actorName}
+                            </span>
+                            <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium">
+                              {ROLE_LABELS[entry.actorRole] ?? entry.actorRole}
+                            </span>
+                            <span>·</span>
+                            <span>{formatDate(entry.createdAt)}</span>
+                          </div>
+                          <p className="mt-1 text-[var(--text-secondary)]">
+                            {entry.reason}
+                          </p>
+                          {entry.changes.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {entry.changes.map((ch, idx) => (
+                                <span
+                                  key={idx}
+                                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]"
+                                >
+                                  {ch.field}: {ch.from} → {ch.to}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+      </ModalFrame>
     </div>
   );
 }

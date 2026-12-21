@@ -20,24 +20,35 @@ export interface ParsedRoadmapItem {
   updatedAt: string;
 }
 
+const TEAM_PATTERNS: Array<{ team: TeamName; pattern: RegExp }> = [
+  { team: 'Product Committee', pattern: /\bproduct\s+committee\b/i },
+  { team: 'Logistics', pattern: /\blogistics\b/i },
+  { team: 'Finance', pattern: /\bfinance\b/i },
+  { team: 'Ops', pattern: /\b(ops|operations)\b/i },
+  { team: 'BD', pattern: /\b(bd|business\s+development)\b/i },
+  { team: 'Conservation', pattern: /\bconservation\b/i },
+  { team: 'Engineering', pattern: /\bengineering\b/i },
+  { team: 'Other', pattern: /\bother\b/i },
+];
+
 function matchQuarter(raw: string): RoadmapQuarter {
   const upper = raw.toUpperCase();
   for (const q of ROADMAP_QUARTERS) {
     if (upper.includes(q.toUpperCase())) return q;
   }
-  if (upper.includes('Q4')) return 'Q4 2026';
-  if (upper.includes('Q1')) return 'Q1 2027';
-  if (upper.includes('Q2')) return 'Q2 2027';
+  if (/\bQ4\b/.test(upper)) return 'Q4 2026';
+  if (/\bQ1\b/.test(upper)) return 'Q1 2027';
+  if (/\bQ2\b/.test(upper)) return 'Q2 2027';
   return 'Later';
 }
 
 function matchTeam(raw: string): TeamName {
-  const lower = raw.toLowerCase();
-  for (const t of TEAMS) {
-    if (lower.includes(t.toLowerCase())) return t;
+  const trimmed = raw.trim();
+  const exact = TEAMS.find((t) => t.toLowerCase() === trimmed.toLowerCase());
+  if (exact) return exact;
+  for (const { team, pattern } of TEAM_PATTERNS) {
+    if (pattern.test(trimmed)) return team;
   }
-  if (lower.includes('operations')) return 'Ops';
-  if (lower.includes('business')) return 'BD';
   return 'Engineering';
 }
 
@@ -56,7 +67,12 @@ function parseCsvLine(line: string): string[] {
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
     if (ch === '"') {
-      inQuotes = !inQuotes;
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
     } else if (ch === ',' && !inQuotes) {
       result.push(current.trim());
       current = '';
@@ -67,6 +83,8 @@ function parseCsvLine(line: string): string[] {
   result.push(current.trim());
   return result;
 }
+
+const MARKDOWN_LIST_ITEM_REGEX = /^(?:[-*•]|\d+[.)])\s+(.+)$/;
 
 export function parseRoadmapText(
   rawText: string,
@@ -100,13 +118,13 @@ export function parseRoadmapText(
         getCol('code', 0).trim() ||
         `RM-${String(items.length + 1).padStart(2, '0')}`;
       items.push({
-        code,
-        title,
+        code: code.slice(0, 30),
+        title: title.slice(0, 160),
         quarter: matchQuarter(getCol('quarter', 2)),
         ownerTeam: matchTeam(getCol('team', 3)),
         status: matchStatus(getCol('status', 4)),
-        pillar: getCol('pillar', 5).trim() || 'Core Operations',
-        description: getCol('description', 6).trim() || title,
+        pillar: (getCol('pillar', 5).trim() || 'Core Operations').slice(0, 80),
+        description: (getCol('description', 6).trim() || title).slice(0, 600),
         sourceDoc,
         updatedAt: timestamp,
       });
@@ -120,15 +138,19 @@ export function parseRoadmapText(
   for (const line of lines) {
     if (line.startsWith('#')) {
       const heading = line.replace(/^#+\s*/, '');
-      if (/q[1-4]|202[67]|later/i.test(heading)) {
+      if (/\b(q[1-4]|202[67]|later)\b/i.test(heading)) {
         currentQuarter = matchQuarter(heading);
       } else if (heading.length > 2) {
-        currentPillar = heading;
+        currentPillar = heading.slice(0, 80);
       }
       continue;
     }
 
-    const bullet = line.replace(/^[-*•]\s*/, '').trim();
+    // Only parse explicit Markdown bullet or numbered list items (ignore plain prose paragraphs)
+    const listMatch = line.match(MARKDOWN_LIST_ITEM_REGEX);
+    if (!listMatch) continue;
+
+    const bullet = listMatch[1].trim();
     if (bullet.length < 4) continue;
 
     let code = `RM-${String(items.length + 1).padStart(2, '0')}`;
@@ -146,7 +168,7 @@ export function parseRoadmapText(
     const description = parts[3] || title;
 
     items.push({
-      code,
+      code: code.slice(0, 30),
       title: title.slice(0, 160),
       quarter: currentQuarter,
       ownerTeam,

@@ -36,6 +36,7 @@ import {
 import {
   buildSeedRequestsWithScores,
   SEED_FRAMEWORK_DOC,
+  SEED_HISTORY_MAP,
   SEED_PRDS,
   SEED_ROADMAP_ITEMS,
   SEED_VISION_DOC,
@@ -48,7 +49,17 @@ const db = getFirestore(adminApp, 'request-tracker');
 const auth = getAuth(adminApp);
 
 const DEFAULT_BOOTSTRAP_SUPER_ADMINS = ['mohammedyussif@vitara.ag'];
+const ALLOWED_ORG_DOMAINS = ['@vitara.ag', '@sommalife.com'];
 const TERMINAL_STATUSES = new Set(['Done', 'Declined', 'Withdrawn']);
+const MIN_REQUEST_SEQ = 105;
+const MAX_IMPACTED_UNITS = 6;
+
+const ROLE_RANK: Record<UserRole, number> = {
+  employee: 0,
+  unit_lead: 1,
+  admin: 2,
+  super_admin: 3,
+};
 
 function getBootstrapEmails(): Set<string> {
   const fromEnv = (process.env.BOOTSTRAP_ADMIN_EMAILS ?? '')
@@ -61,21 +72,39 @@ function getBootstrapEmails(): Set<string> {
   ]);
 }
 
-function getCallerRole(token: Record<string, unknown>): UserRole {
-  const raw = token.rtRole;
+function getRoleFromClaims(claims: Record<string, unknown> | undefined): UserRole {
+  const raw = claims?.rtRole;
   if (typeof raw === 'string' && (USER_ROLES as readonly string[]).includes(raw)) {
     return raw as UserRole;
   }
   return 'employee';
 }
 
-function getCallerUnit(token: Record<string, unknown>): TeamName | null {
-  const raw = token.rtUnit;
+function getUnitFromClaims(claims: Record<string, unknown> | undefined): TeamName | null {
+  const raw = claims?.rtUnit;
   return typeof raw === 'string' && raw.length > 0 ? (raw as TeamName) : null;
+}
+
+function hasExplicitPortalClaim(claims: Record<string, unknown> | undefined): boolean {
+  const raw = claims?.rtRole;
+  return (
+    typeof raw === 'string' &&
+    (raw === 'unit_lead' || raw === 'admin' || raw === 'super_admin')
+  );
+}
+
+function isAllowedOrgEmail(email: string | null): boolean {
+  if (!email) return false;
+  const lower = email.toLowerCase();
+  return ALLOWED_ORG_DOMAINS.some((domain) => lower.endsWith(domain));
 }
 
 function isAdminRole(role: UserRole): boolean {
   return role === 'admin' || role === 'super_admin';
+}
+
+function isSyntheticUid(uid: string): boolean {
+  return !uid || uid === 'google-form-intake' || uid.startsWith('seed-');
 }
 
 function requireAuth(request: CallableRequest<unknown>) {
@@ -83,20 +112,39 @@ function requireAuth(request: CallableRequest<unknown>) {
     throw new HttpsError('unauthenticated', 'Sign in to continue.');
   }
   const token = request.auth.token as Record<string, unknown>;
-  const role = getCallerRole(token);
-  const unit = getCallerUnit(token);
+  const email =
+    typeof token.email === 'string' ? token.email.trim().toLowerCase() : null;
+  const emailVerified = token.email_verified === true;
+  const role = getRoleFromClaims(token);
+  const unit = getUnitFromClaims(token);
+
+  if (!emailVerified) {
+    throw new HttpsError(
+      'permission-denied',
+      'Verify your work email address before accessing VitaraRequestPortal.'
+    );
+  }
+
+  if (!isAllowedOrgEmail(email) && !hasExplicitPortalClaim(token)) {
+    throw new HttpsError(
+      'permission-denied',
+      'Access is restricted to verified @vitara.ag / @sommalife.com accounts or Super Admin invited users.'
+    );
+  }
+
   const displayName =
     (typeof token.name === 'string' && token.name.trim()) ||
-    (typeof token.email === 'string' && token.email.split('@')[0]) ||
+    (email ? email.split('@')[0] : null) ||
     'Vitara User';
 
   return {
     uid: request.auth.uid,
-    email: typeof token.email === 'string' ? token.email.toLowerCase() : null,
-    emailVerified: token.email_verified === true,
+    email,
+    emailVerified,
     displayName: displayName.slice(0, 80),
     role,
     unit,
+    tokenClaims: token,
   };
 }
 
@@ -123,7 +171,13 @@ function requireSuperAdmin(request: CallableRequest<unknown>) {
 }
 
 function parseOrThrow<T>(
-  schema: { safeParse: (data: unknown) => { success: true; data: T } | { success: false; error: { issues: Array<{ message: string }> } } },
+  schema: {
+    safeParse: (
+      data: unknown
+    ) =>
+      | { success: true; data: T }
+      | { success: false; error: { issues: Array<{ message: string }> } };
+  },
   data: unknown
 ): T {
   const parsed = schema.safeParse(data);
@@ -176,7 +230,12 @@ async function notifyUnitLeads(
 
   for (const doc of snap.docs) {
     const data = doc.data() as { uid?: string; unit?: TeamName | null };
-    if (data.unit && impactedUnits.includes(data.unit) && data.uid) {
+    if (
+      data.unit &&
+      impactedUnits.includes(data.unit) &&
+      data.uid &&
+      !isSyntheticUid(data.uid)
+    ) {
       const ref = db.collection('notifications').doc();
       batch.set(ref, {
         recipientUid: data.uid,
@@ -200,14 +259,19 @@ async function notifyUnitLeads(
 async function notifyWatchers(
   recipients: string[],
   actorUid: string,
-  type: 'status_evolution' | 'timing_changed' | 'declined' | 'withdrawn' | 'unit_confirmed',
+  type:
+    | 'status_evolution'
+    | 'timing_changed'
+    | 'declined'
+    | 'withdrawn'
+    | 'unit_confirmed',
   requestId: string,
   displayId: string,
   title: string,
   message: string
 ) {
   const unique = Array.from(new Set(recipients)).filter(
-    (uid) => uid && uid !== actorUid
+    (uid) => uid && uid !== actorUid && !isSyntheticUid(uid)
   );
   if (unique.length === 0) return;
 
@@ -229,36 +293,66 @@ async function notifyWatchers(
 }
 
 export const vrpSyncUserProfile = onCall(async (request) => {
-  const caller = requireAuth(request);
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  }
+  const token = request.auth.token as Record<string, unknown>;
+  const tokenRole = getRoleFromClaims(token);
+  const tokenUnit = getUnitFromClaims(token);
+
+  // Always fetch authoritative Auth record so freshly assigned roles are NEVER overwritten by stale JWT claims
+  const userRecord = await auth.getUser(request.auth.uid);
+  const authClaims = (userRecord.customClaims ?? {}) as Record<string, unknown>;
+  const email = userRecord.email ? userRecord.email.trim().toLowerCase() : null;
+  const emailVerified = userRecord.emailVerified === true;
+
+  if (!emailVerified) {
+    throw new HttpsError(
+      'permission-denied',
+      'Verify your work email address before accessing VitaraRequestPortal.'
+    );
+  }
+
+  let effectiveRole = getRoleFromClaims(authClaims);
+  const effectiveUnit = getUnitFromClaims(authClaims);
   const bootstrapEmails = getBootstrapEmails();
 
-  let effectiveRole = caller.role;
-  let effectiveUnit = caller.unit;
-  let claimUpdated = false;
-
   if (
-    caller.email &&
-    caller.emailVerified &&
-    bootstrapEmails.has(caller.email) &&
-    caller.role !== 'super_admin'
+    !isAllowedOrgEmail(email) &&
+    !hasExplicitPortalClaim(authClaims) &&
+    !(email && bootstrapEmails.has(email))
   ) {
-    const userRecord = await auth.getUser(caller.uid);
-    const existingClaims = userRecord.customClaims ?? {};
-    await auth.setCustomUserClaims(caller.uid, {
-      ...existingClaims,
+    throw new HttpsError(
+      'permission-denied',
+      'Access is restricted to verified @vitara.ag / @sommalife.com accounts or Super Admin invited users.'
+    );
+  }
+
+  let claimUpdated =
+    effectiveRole !== tokenRole || effectiveUnit !== tokenUnit;
+
+  if (email && bootstrapEmails.has(email) && effectiveRole !== 'super_admin') {
+    await auth.setCustomUserClaims(userRecord.uid, {
+      ...authClaims,
       rtRole: 'super_admin',
     });
     effectiveRole = 'super_admin';
     claimUpdated = true;
   }
 
+  const displayName = (
+    userRecord.displayName?.trim() ||
+    (typeof token.name === 'string' && token.name.trim()) ||
+    (email ? email.split('@')[0] : 'Vitara User')
+  ).slice(0, 80);
+
   await db
     .collection('user_profiles')
-    .doc(caller.uid)
+    .doc(userRecord.uid)
     .set(
       {
-        uid: caller.uid,
-        displayName: caller.displayName,
+        uid: userRecord.uid,
+        displayName,
         role: effectiveRole,
         unit: effectiveUnit,
         updatedAt: FieldValue.serverTimestamp(),
@@ -292,8 +386,12 @@ export const vrpCreateRequest = onCall(async (request) => {
   );
 
   const impactedUnitNames = Array.from(
-    new Set<TeamName>([input.team, ...input.impactedUnits, ...aiAssessment.impactedUnits])
-  ).slice(0, 5);
+    new Set<TeamName>([
+      input.team,
+      ...input.impactedUnits,
+      ...aiAssessment.impactedUnits,
+    ])
+  ).slice(0, MAX_IMPACTED_UNITS);
 
   const impactedUnits = impactedUnitNames.map((unit) => ({
     unit,
@@ -312,15 +410,20 @@ export const vrpCreateRequest = onCall(async (request) => {
   const created = await db.runTransaction(async (tx) => {
     const counterSnap = await tx.get(counterRef);
     const currentNext = counterSnap.exists
-      ? Number(counterSnap.data()?.nextRequestNumber ?? 16)
-      : 16;
-    const seq = Number.isFinite(currentNext) && currentNext >= 16 ? currentNext : 16;
+      ? Number(counterSnap.data()?.nextRequestNumber ?? MIN_REQUEST_SEQ)
+      : MIN_REQUEST_SEQ;
+    const seq =
+      Number.isFinite(currentNext) && currentNext >= MIN_REQUEST_SEQ
+        ? currentNext
+        : MIN_REQUEST_SEQ;
     const displayId = `REQ-${String(seq).padStart(3, '0')}`;
 
     tx.set(counterRef, { nextRequestNumber: seq + 1 }, { merge: true });
 
     const nowTs = FieldValue.serverTimestamp();
-    const initialUpdate = `Submitted via ${input.source}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`;
+    // Live portal submissions are always attributed to VitaraRequestPortal (Google Forms must arrive via authenticated webhook)
+    const canonicalSource = 'VitaraRequestPortal';
+    const initialUpdate = `Submitted via ${canonicalSource}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`;
 
     tx.set(reqRef, {
       displayId,
@@ -329,7 +432,7 @@ export const vrpCreateRequest = onCall(async (request) => {
       team: input.team,
       requesterUid: caller.uid,
       requesterName: caller.displayName,
-      source: input.source,
+      source: canonicalSource,
       status: 'Submitted',
       priority: input.priority,
       roadmapLink: aiAssessment.roadmapOverlap,
@@ -358,7 +461,7 @@ export const vrpCreateRequest = onCall(async (request) => {
       actorUid: caller.uid,
       actorName: caller.displayName,
       actorRole: caller.role,
-      reason: `Submitted via ${input.source}`,
+      reason: `Submitted via ${canonicalSource}`,
       changes: [{ field: 'status', from: '—', to: 'Submitted' }],
       createdAt: nowTs,
     });
@@ -404,6 +507,26 @@ export const vrpUpdateRequest = onCall(async (request) => {
       throw new HttpsError('not-found', 'Request not found.');
     }
     const existing = snap.data()!;
+
+    if (existing.status === 'Withdrawn') {
+      throw new HttpsError(
+        'failed-precondition',
+        'Withdrawn requests are closed and cannot be modified.'
+      );
+    }
+
+    // Normalize timing & nextReview consistently for Declined or dated items
+    const effectiveTimingType =
+      input.status === 'Declined' ? 'not_estimated' : input.timingType;
+    const effectiveTimingLabel =
+      effectiveTimingType === 'not_estimated' ? null : input.timingLabel;
+    const effectiveTimingEndDate =
+      effectiveTimingType === 'not_estimated' ? null : input.timingEndDate;
+    const effectiveNextReview =
+      input.status === 'Declined' || effectiveTimingType !== 'not_estimated'
+        ? null
+        : input.nextReview;
+
     const changes: Array<{ field: string; from: string; to: string }> = [];
 
     if (existing.status !== input.status) {
@@ -419,18 +542,18 @@ export const vrpUpdateRequest = onCall(async (request) => {
         ? 'Not estimated'
         : `${existing.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${existing.timingLabel ?? ''}`;
     const newTiming =
-      input.timingType === 'not_estimated'
+      effectiveTimingType === 'not_estimated'
         ? 'Not estimated'
-        : `${input.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${input.timingLabel ?? ''}`;
+        : `${effectiveTimingType === 'committed' ? 'Committed' : 'Estimate'}: ${effectiveTimingLabel ?? ''}`;
     if (oldTiming !== newTiming) {
       changes.push({ field: 'timing', from: oldTiming, to: newTiming });
     }
 
-    if ((existing.nextReview ?? null) !== (input.nextReview ?? null)) {
+    if ((existing.nextReview ?? null) !== (effectiveNextReview ?? null)) {
       changes.push({
         field: 'nextReview',
         from: existing.nextReview ?? '—',
-        to: input.nextReview ?? '—',
+        to: effectiveNextReview ?? '—',
       });
     }
 
@@ -458,6 +581,17 @@ export const vrpUpdateRequest = onCall(async (request) => {
       });
     }
 
+    const effectiveComplianceNote = input.complianceCheck
+      ? input.complianceNote
+      : null;
+    if ((existing.complianceNote ?? null) !== effectiveComplianceNote) {
+      changes.push({
+        field: 'complianceNote',
+        from: existing.complianceNote ?? '—',
+        to: effectiveComplianceNote ?? '—',
+      });
+    }
+
     if (existing.visibility !== input.visibility) {
       changes.push({
         field: 'visibility',
@@ -466,14 +600,24 @@ export const vrpUpdateRequest = onCall(async (request) => {
       });
     }
 
+    const prevImpactedNames: TeamName[] = Array.isArray(existing.impactedUnitNames)
+      ? (existing.impactedUnitNames as TeamName[])
+      : [];
     let nextImpactedUnits = existing.impactedUnits ?? [];
-    let nextImpactedNames: TeamName[] = existing.impactedUnitNames ?? [];
+    let nextImpactedNames: TeamName[] = prevImpactedNames;
+    let newlyAddedUnits: TeamName[] = [];
 
     if (input.impactedUnits) {
       const existingMap = new Map(
         (nextImpactedUnits as Array<{ unit: TeamName }>).map((u) => [u.unit, u])
       );
-      nextImpactedNames = Array.from(new Set(input.impactedUnits));
+      nextImpactedNames = Array.from(new Set(input.impactedUnits)).slice(
+        0,
+        MAX_IMPACTED_UNITS
+      );
+      newlyAddedUnits = nextImpactedNames.filter(
+        (u) => !prevImpactedNames.includes(u)
+      );
       nextImpactedUnits = nextImpactedNames.map(
         (unit) =>
           existingMap.get(unit) ?? {
@@ -485,6 +629,44 @@ export const vrpUpdateRequest = onCall(async (request) => {
             updatedAt: null,
           }
       );
+
+      const prevSorted = [...prevImpactedNames].sort().join(', ') || '—';
+      const nextSorted = [...nextImpactedNames].sort().join(', ') || '—';
+      if (prevSorted !== nextSorted) {
+        changes.push({
+          field: 'impactedUnits',
+          from: prevSorted,
+          to: nextSorted,
+        });
+      }
+    }
+
+    const prevLinkedPrds: string[] = Array.isArray(existing.linkedPrdIds)
+      ? (existing.linkedPrdIds as string[])
+      : [];
+    const nextLinkedPrds = input.linkedPrdIds ?? prevLinkedPrds;
+    if (
+      [...prevLinkedPrds].sort().join(',') !==
+      [...nextLinkedPrds].sort().join(',')
+    ) {
+      changes.push({
+        field: 'linkedPrdIds',
+        from: prevLinkedPrds.join(', ') || '—',
+        to: nextLinkedPrds.join(', ') || '—',
+      });
+    }
+
+    const prevLinkedRoadmap = (existing.linkedRoadmapId as string | null) ?? null;
+    const nextLinkedRoadmap =
+      input.linkedRoadmapId !== undefined
+        ? input.linkedRoadmapId
+        : prevLinkedRoadmap;
+    if (prevLinkedRoadmap !== nextLinkedRoadmap) {
+      changes.push({
+        field: 'linkedRoadmapId',
+        from: prevLinkedRoadmap ?? '—',
+        to: nextLinkedRoadmap ?? '—',
+      });
     }
 
     if (changes.length === 0 && input.reason.trim().length < 5) {
@@ -499,23 +681,19 @@ export const vrpUpdateRequest = onCall(async (request) => {
 
     tx.update(reqRef, {
       status: input.status,
-      timingType: input.timingType,
-      timingLabel: input.timingType === 'not_estimated' ? null : input.timingLabel,
-      timingEndDate:
-        input.timingType === 'not_estimated' ? null : input.timingEndDate,
-      nextReview: input.nextReview,
+      timingType: effectiveTimingType,
+      timingLabel: effectiveTimingLabel,
+      timingEndDate: effectiveTimingEndDate,
+      nextReview: effectiveNextReview,
       priority: input.priority,
       roadmapLink: input.roadmapLink,
       complianceCheck: input.complianceCheck,
-      complianceNote: input.complianceCheck ? input.complianceNote : null,
+      complianceNote: effectiveComplianceNote,
       visibility: input.visibility,
       impactedUnits: nextImpactedUnits,
       impactedUnitNames: nextImpactedNames,
-      linkedPrdIds: input.linkedPrdIds ?? existing.linkedPrdIds ?? [],
-      linkedRoadmapId:
-        input.linkedRoadmapId !== undefined
-          ? input.linkedRoadmapId
-          : existing.linkedRoadmapId ?? null,
+      linkedPrdIds: nextLinkedPrds,
+      linkedRoadmapId: nextLinkedRoadmap,
       latestUpdate: input.reason,
       latestUpdateAt: nowTs,
       latestUpdateBy: caller.displayName,
@@ -535,10 +713,10 @@ export const vrpUpdateRequest = onCall(async (request) => {
     return {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
-      watchers: [
-        ...(Array.isArray(existing.watchers) ? existing.watchers : []),
-        String(existing.requesterUid ?? ''),
-      ],
+      watchers: Array.isArray(existing.watchers)
+        ? (existing.watchers as string[])
+        : [],
+      newlyAddedUnits,
       notifType:
         input.status === 'Declined'
           ? ('declined' as const)
@@ -548,15 +726,25 @@ export const vrpUpdateRequest = onCall(async (request) => {
     };
   });
 
-  await notifyWatchers(
-    result.watchers,
-    caller.uid,
-    result.notifType,
-    input.requestId,
-    result.displayId,
-    result.title,
-    `${result.displayId} updated (${input.status}): ${input.reason}`
-  );
+  await Promise.all([
+    notifyWatchers(
+      result.watchers,
+      caller.uid,
+      result.notifType,
+      input.requestId,
+      result.displayId,
+      result.title,
+      `${result.displayId} updated (${input.status}): ${input.reason}`
+    ),
+    result.newlyAddedUnits.length > 0
+      ? notifyUnitLeads(
+          result.newlyAddedUnits,
+          input.requestId,
+          result.displayId,
+          result.title
+        )
+      : Promise.resolve(),
+  ]);
 
   return { ok: true };
 });
@@ -572,10 +760,10 @@ export const vrpDeclineRequest = onCall(async (request) => {
     const snap = await tx.get(reqRef);
     if (!snap.exists) throw new HttpsError('not-found', 'Request not found.');
     const existing = snap.data()!;
-    if (existing.status === 'Withdrawn') {
+    if (TERMINAL_STATUSES.has(String(existing.status))) {
       throw new HttpsError(
         'failed-precondition',
-        'Withdrawn requests cannot be declined.'
+        `Requests in ${existing.status} status cannot be declined.`
       );
     }
 
@@ -618,10 +806,9 @@ export const vrpDeclineRequest = onCall(async (request) => {
     return {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
-      watchers: [
-        ...(Array.isArray(existing.watchers) ? existing.watchers : []),
-        String(existing.requesterUid ?? ''),
-      ],
+      watchers: Array.isArray(existing.watchers)
+        ? (existing.watchers as string[])
+        : [],
     };
   });
 
@@ -650,10 +837,14 @@ export const vrpWithdrawRequest = onCall(async (request) => {
     if (!snap.exists) throw new HttpsError('not-found', 'Request not found.');
     const existing = snap.data()!;
 
-    if (existing.requesterUid !== caller.uid) {
+    const isOwner = existing.requesterUid === caller.uid;
+    const isAdminWithdrawingGoogleForm =
+      isAdminRole(caller.role) && existing.requesterUid === 'google-form-intake';
+
+    if (!isOwner && !isAdminWithdrawingGoogleForm) {
       throw new HttpsError(
         'permission-denied',
-        'Only the original requester can withdraw this request.'
+        'Only the original requester (or a Product Admin for Google Form submissions) can withdraw this request.'
       );
     }
 
@@ -665,7 +856,10 @@ export const vrpWithdrawRequest = onCall(async (request) => {
     }
 
     const reasonText =
-      input.reason ?? 'Requester confirmed this work is no longer needed.';
+      input.reason ??
+      (isAdminWithdrawingGoogleForm && !isOwner
+        ? 'Withdrawn on behalf of Google Form requester.'
+        : 'Requester confirmed this work is no longer needed.');
     const nowTs = FieldValue.serverTimestamp();
 
     tx.update(reqRef, {
@@ -674,7 +868,9 @@ export const vrpWithdrawRequest = onCall(async (request) => {
       timingLabel: null,
       timingEndDate: null,
       nextReview: null,
-      latestUpdate: `Withdrawn by requester: ${reasonText}`,
+      latestUpdate: isAdminWithdrawingGoogleForm && !isOwner
+        ? `Withdrawn (on behalf of requester): ${reasonText}`
+        : `Withdrawn by requester: ${reasonText}`,
       latestUpdateAt: nowTs,
       latestUpdateBy: caller.displayName,
       updatedAt: nowTs,
@@ -699,7 +895,9 @@ export const vrpWithdrawRequest = onCall(async (request) => {
     return {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
-      watchers: Array.isArray(existing.watchers) ? existing.watchers : [],
+      watchers: Array.isArray(existing.watchers)
+        ? (existing.watchers as string[])
+        : [],
       reasonText,
     };
   });
@@ -711,7 +909,7 @@ export const vrpWithdrawRequest = onCall(async (request) => {
     input.requestId,
     info.displayId,
     info.title,
-    `${info.displayId} was withdrawn by requester: ${info.reasonText}`
+    `${info.displayId} was withdrawn: ${info.reasonText}`
   );
 
   return { ok: true };
@@ -765,9 +963,9 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
   const caller = requireAuth(request);
   const input = parseOrThrow(respondUnitImpactSchema, request.data);
 
+  const isAdmin = isAdminRole(caller.role);
   const allowed =
-    isAdminRole(caller.role) ||
-    (caller.role === 'unit_lead' && caller.unit === input.unit);
+    isAdmin || (caller.role === 'unit_lead' && caller.unit === input.unit);
 
   if (!allowed) {
     throw new HttpsError(
@@ -784,6 +982,17 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
     if (!snap.exists) throw new HttpsError('not-found', 'Request not found.');
     const existing = snap.data()!;
 
+    if (TERMINAL_STATUSES.has(String(existing.status))) {
+      throw new HttpsError(
+        'failed-precondition',
+        `Unit impact checks cannot be modified on ${existing.status} requests.`
+      );
+    }
+
+    const existingUnitNames = Array.isArray(existing.impactedUnitNames)
+      ? (existing.impactedUnitNames as TeamName[])
+      : [];
+
     const list = Array.isArray(existing.impactedUnits)
       ? ([...existing.impactedUnits] as Array<{
           unit: TeamName;
@@ -795,8 +1004,24 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
         }>)
       : [];
 
-    const nowIso = new Date().toISOString();
     const idx = list.findIndex((item) => item.unit === input.unit);
+
+    // Non-admin Unit Leads can ONLY respond to requests where their unit is already listed as impacted
+    if (!isAdmin && (!existingUnitNames.includes(input.unit) || idx < 0)) {
+      throw new HttpsError(
+        'permission-denied',
+        `${input.unit} is not listed as an impacted unit on this request.`
+      );
+    }
+
+    if (idx < 0 && list.length >= MAX_IMPACTED_UNITS) {
+      throw new HttpsError(
+        'failed-precondition',
+        `A request can track at most ${MAX_IMPACTED_UNITS} impacted units.`
+      );
+    }
+
+    const nowIso = new Date().toISOString();
     const updatedItem = {
       unit: input.unit,
       status: input.decision,
@@ -806,6 +1031,8 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
       updatedAt: nowIso,
     };
 
+    const prevStatus = idx >= 0 ? String(list[idx].status) : 'none';
+
     if (idx >= 0) {
       list[idx] = updatedItem;
     } else {
@@ -813,13 +1040,8 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
     }
 
     const unitNames = Array.from(
-      new Set<TeamName>([
-        ...(Array.isArray(existing.impactedUnitNames)
-          ? (existing.impactedUnitNames as TeamName[])
-          : []),
-        input.unit,
-      ])
-    );
+      new Set<TeamName>([...existingUnitNames, input.unit])
+    ).slice(0, MAX_IMPACTED_UNITS);
 
     const nowTs = FieldValue.serverTimestamp();
     const reasonText =
@@ -841,7 +1063,7 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
       changes: [
         {
           field: `unit:${input.unit}`,
-          from: idx >= 0 ? String(existing.impactedUnits[idx].status) : 'none',
+          from: prevStatus,
           to: input.decision,
         },
       ],
@@ -851,10 +1073,9 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
     return {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
-      watchers: [
-        ...(Array.isArray(existing.watchers) ? existing.watchers : []),
-        String(existing.requesterUid ?? ''),
-      ],
+      watchers: Array.isArray(existing.watchers)
+        ? (existing.watchers as string[])
+        : [],
       reasonText,
     };
   });
@@ -1040,7 +1261,10 @@ export const vrpMarkNotificationsRead = onCall(async (request) => {
       throw new HttpsError('not-found', 'Notification not found.');
     }
     if (snap.data()?.recipientUid !== caller.uid) {
-      throw new HttpsError('permission-denied', 'Cannot modify another user notification.');
+      throw new HttpsError(
+        'permission-denied',
+        'Cannot modify another user notification.'
+      );
     }
     await ref.update({ read: true });
     return { updated: 1 };
@@ -1078,12 +1302,23 @@ export const vrpSetUserRole = onCall(async (request) => {
     );
   }
 
-  const existingClaims = targetUser.customClaims ?? {};
+  const existingClaims = (targetUser.customClaims ?? {}) as Record<string, unknown>;
+  const prevRole = getRoleFromClaims(existingClaims);
+  const prevUnit = getUnitFromClaims(existingClaims);
+
   await auth.setCustomUserClaims(targetUser.uid, {
     ...existingClaims,
     rtRole: input.role,
     rtUnit: unit,
   });
+
+  // Immediately revoke refresh tokens on role demotion or Unit Lead unit reassignment
+  const isDemotion =
+    ROLE_RANK[input.role] < ROLE_RANK[prevRole] ||
+    (prevRole === 'unit_lead' && input.role === 'unit_lead' && prevUnit !== unit);
+  if (isDemotion) {
+    await auth.revokeRefreshTokens(targetUser.uid);
+  }
 
   await db
     .collection('user_profiles')
@@ -1112,9 +1347,18 @@ export const vrpConfigureIntakeSettings = onCall(async (request) => {
   requireSuperAdmin(request);
   const input = parseOrThrow(configureIntakeSettingsSchema, request.data);
 
+  const metaRef = db.collection('meta').doc('intake_config');
+  const existingMetaSnap = await metaRef.get();
+  const existingMeta = existingMetaSnap.exists ? existingMetaSnap.data() : null;
+
   let plainSecret: string | null = null;
+  const hasSecret = Boolean(
+    input.rotateSecret || existingMeta?.webhookSecretHash
+  );
+
   const updatePayload: Record<string, unknown> = {
     googleFormUrl: input.googleFormUrl,
+    hasSecret,
     updatedAt: FieldValue.serverTimestamp(),
   };
 
@@ -1122,13 +1366,9 @@ export const vrpConfigureIntakeSettings = onCall(async (request) => {
     plainSecret = crypto.randomBytes(24).toString('hex');
     const hash = crypto.createHash('sha256').update(plainSecret).digest('hex');
     updatePayload.webhookSecretHash = hash;
-    updatePayload.hasSecret = true;
   }
 
-  await db
-    .collection('meta')
-    .doc('intake_config')
-    .set(updatePayload, { merge: true });
+  await metaRef.set(updatePayload, { merge: true });
 
   await db
     .collection('vision_config')
@@ -1136,7 +1376,7 @@ export const vrpConfigureIntakeSettings = onCall(async (request) => {
     .set(
       {
         googleFormUrl: input.googleFormUrl,
-        hasSecret: Boolean(input.rotateSecret || true),
+        hasSecret,
         updatedAt: new Date().toISOString(),
       },
       { merge: true }
@@ -1149,10 +1389,11 @@ export const vrpConfigureIntakeSettings = onCall(async (request) => {
 });
 
 export const vrpSeedPortalData = onCall(async (request) => {
-  requireAdmin(request);
+  requireSuperAdmin(request);
   const input = parseOrThrow(seedPortalSchema, request.data);
+  const isReset = input.mode === 'reset';
 
-  if (input.mode === 'reset') {
+  if (isReset) {
     const existingSeeds = await db
       .collection('requests')
       .where('__name__', '>=', 'seed-')
@@ -1169,45 +1410,90 @@ export const vrpSeedPortalData = onCall(async (request) => {
   }
 
   const batch = db.batch();
-  batch.set(db.collection('vision_config').doc('active'), SEED_VISION_DOC);
-  batch.set(db.collection('decision_framework').doc('active'), SEED_FRAMEWORK_DOC);
+  let seededCount = 0;
+
+  // In 'seed' mode, ONLY create missing docs — never overwrite live Vision, Framework, PRDs, Roadmap, or Requests
+  const visionRef = db.collection('vision_config').doc('active');
+  const frameworkRef = db.collection('decision_framework').doc('active');
+  const [visionSnap, frameworkSnap] = await Promise.all([
+    visionRef.get(),
+    frameworkRef.get(),
+  ]);
+
+  if (isReset || !visionSnap.exists) {
+    batch.set(visionRef, SEED_VISION_DOC);
+  }
+  if (isReset || !frameworkSnap.exists) {
+    batch.set(frameworkRef, SEED_FRAMEWORK_DOC);
+  }
 
   for (const rm of SEED_ROADMAP_ITEMS) {
-    batch.set(db.collection('roadmap_items').doc(rm.id), rm);
+    const ref = db.collection('roadmap_items').doc(rm.id);
+    if (isReset || !(await ref.get()).exists) {
+      batch.set(ref, rm);
+    }
   }
+
   for (const prd of SEED_PRDS) {
-    batch.set(db.collection('product_prds').doc(prd.id), prd);
+    const ref = db.collection('product_prds').doc(prd.id);
+    if (isReset || !(await ref.get()).exists) {
+      batch.set(ref, prd);
+    }
   }
 
   const seedRequests = buildSeedRequestsWithScores();
   for (const req of seedRequests) {
     const { id, ...rest } = req;
     const reqRef = db.collection('requests').doc(id);
+    if (!isReset && (await reqRef.get()).exists) {
+      continue;
+    }
+
+    seededCount += 1;
     batch.set(reqRef, {
       ...rest,
       createdAt: Timestamp.fromDate(new Date(rest.createdAt)),
       updatedAt: Timestamp.fromDate(new Date(rest.updatedAt)),
       latestUpdateAt: Timestamp.fromDate(new Date(rest.latestUpdateAt)),
     });
-    batch.set(reqRef.collection('history').doc('h-1'), {
-      type: 'created',
-      actorUid: rest.requesterUid,
-      actorName: rest.requesterName,
-      actorRole: 'employee',
-      reason: `Logged via ${rest.source}`,
-      changes: [{ field: 'status', from: '—', to: 'Submitted' }],
-      createdAt: Timestamp.fromDate(new Date(rest.createdAt)),
-    });
+
+    const richHistory = SEED_HISTORY_MAP[id];
+    if (richHistory && richHistory.length > 0) {
+      for (const h of richHistory) {
+        batch.set(reqRef.collection('history').doc(h.id), {
+          type: h.type,
+          actorUid: h.actorUid,
+          actorName: h.actorName,
+          actorRole: h.actorRole,
+          reason: h.reason,
+          changes: h.changes,
+          createdAt: Timestamp.fromDate(new Date(h.createdAt)),
+        });
+      }
+    } else {
+      batch.set(reqRef.collection('history').doc('h-1'), {
+        type: 'created',
+        actorUid: rest.requesterUid,
+        actorName: rest.requesterName,
+        actorRole: 'employee',
+        reason: `Logged via ${rest.source}`,
+        changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+        createdAt: Timestamp.fromDate(new Date(rest.createdAt)),
+      });
+    }
   }
 
   const counterRef = db.collection('meta').doc('counters');
   const counterSnap = await counterRef.get();
-  if (!counterSnap.exists || Number(counterSnap.data()?.nextRequestNumber ?? 0) < 16) {
-    batch.set(counterRef, { nextRequestNumber: 16 }, { merge: true });
+  if (
+    !counterSnap.exists ||
+    Number(counterSnap.data()?.nextRequestNumber ?? 0) < MIN_REQUEST_SEQ
+  ) {
+    batch.set(counterRef, { nextRequestNumber: MIN_REQUEST_SEQ }, { merge: true });
   }
 
   await batch.commit();
-  return { ok: true, count: seedRequests.length };
+  return { ok: true, count: seededCount };
 });
 
 export const vrpGoogleFormWebhook = onRequest(async (req, res) => {
@@ -1290,8 +1576,12 @@ export const vrpGoogleFormWebhook = onRequest(async (req, res) => {
   );
 
   const impactedUnitNames = Array.from(
-    new Set<TeamName>([input.team, ...input.impactedUnits, ...aiAssessment.impactedUnits])
-  ).slice(0, 5);
+    new Set<TeamName>([
+      input.team,
+      ...input.impactedUnits,
+      ...aiAssessment.impactedUnits,
+    ])
+  ).slice(0, MAX_IMPACTED_UNITS);
 
   const impactedUnits = impactedUnitNames.map((unit) => ({
     unit,
@@ -1308,9 +1598,12 @@ export const vrpGoogleFormWebhook = onRequest(async (req, res) => {
   const created = await db.runTransaction(async (tx) => {
     const counterSnap = await tx.get(counterRef);
     const currentNext = counterSnap.exists
-      ? Number(counterSnap.data()?.nextRequestNumber ?? 16)
-      : 16;
-    const seq = Number.isFinite(currentNext) && currentNext >= 16 ? currentNext : 16;
+      ? Number(counterSnap.data()?.nextRequestNumber ?? MIN_REQUEST_SEQ)
+      : MIN_REQUEST_SEQ;
+    const seq =
+      Number.isFinite(currentNext) && currentNext >= MIN_REQUEST_SEQ
+        ? currentNext
+        : MIN_REQUEST_SEQ;
     const displayId = `REQ-${String(seq).padStart(3, '0')}`;
 
     tx.set(counterRef, { nextRequestNumber: seq + 1 }, { merge: true });

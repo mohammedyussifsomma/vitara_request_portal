@@ -6,18 +6,24 @@ import type { PortalNotification } from '@/domain/types';
 
 interface NotificationsTabProps {
   notifications: PortalNotification[];
-  onMarkRead: (opts: { notificationId?: string; markAll?: boolean }) => Promise<void>;
+  onMarkRead: (opts: {
+    notificationId?: string;
+    markAll?: boolean;
+  }) => Promise<void>;
   onJumpToRequest: (requestId: string) => void;
+  onError: (err: unknown) => void;
 }
 
 export function NotificationsTab({
   notifications,
   onMarkRead,
   onJumpToRequest,
+  onError,
 }: NotificationsTabProps) {
   const [filter, setFilter] = useState<'all' | 'unread' | 'unit' | 'watch'>(
     'all'
   );
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const visible = notifications.filter((n) => {
     if (filter === 'unread') return !n.read;
@@ -27,6 +33,21 @@ export function NotificationsTab({
   });
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const safeMarkRead = async (opts: {
+    notificationId?: string;
+    markAll?: boolean;
+  }) => {
+    const key = opts.markAll ? 'all' : opts.notificationId ?? 'single';
+    setBusyId(key);
+    try {
+      await onMarkRead(opts);
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -42,7 +63,7 @@ export function NotificationsTab({
               key={tab.key}
               type="button"
               onClick={() => setFilter(tab.key as typeof filter)}
-              className={`rounded-full border px-3 py-1 text-xs font-medium cursor-pointer ${
+              className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${
                 filter === tab.key
                   ? 'border-transparent bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
@@ -56,8 +77,9 @@ export function NotificationsTab({
         {unreadCount > 0 && (
           <button
             type="button"
-            onClick={() => onMarkRead({ markAll: true })}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            disabled={busyId === 'all'}
+            onClick={() => void safeMarkRead({ markAll: true })}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-50 cursor-pointer"
           >
             <CheckCheck className="h-3.5 w-3.5" />
             Mark all read
@@ -67,42 +89,43 @@ export function NotificationsTab({
 
       <div className="space-y-2.5">
         {visible.length === 0 ? (
-          <div className="rounded-2xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
-            No notifications in this view. Watch a request or switch to the Unit Lead persona in Sandbox to inspect alerts.
+          <div className="rounded-3xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
+            No notifications in this view. Watch a request or switch to the Unit
+            Lead persona in Sandbox to inspect alerts.
           </div>
         ) : (
           visible.map((n) => (
             <div
               key={n.id}
-              className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 transition-colors ${
+              className={`flex flex-wrap items-center justify-between gap-4 rounded-3xl border p-4 transition-colors ${
                 n.read
                   ? 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
-                  : 'border-[var(--accent)]/40 bg-[var(--accent)]/5'
+                  : 'border-[var(--accent-border)] bg-[var(--accent-soft)]'
               }`}
             >
-              <div className="flex items-start gap-3">
-                <div className="mt-0.5 rounded-xl bg-[var(--bg-elevated)] p-2">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <div className="mt-0.5 shrink-0 rounded-2xl bg-[var(--bg-surface)] p-2.5 border border-[var(--border-subtle)]">
                   {n.type === 'unit_lead_review' ? (
-                    <Flag className="h-4 w-4 text-amber-400" />
+                    <Flag className="h-4 w-4 text-[var(--status-warning-text)]" />
                   ) : (
                     <Bell className="h-4 w-4 text-[var(--accent)]" />
                   )}
                 </div>
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
                       {n.requestDisplayId}
                     </span>
-                    <span className="text-[var(--text-secondary)]">
+                    <span className="font-medium text-[var(--text-secondary)]">
                       {n.requestTitle}
                     </span>
                     {!n.read && (
-                      <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-contrast)]">
+                      <span className="rounded-full bg-[var(--pill-active-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--pill-active-text)]">
                         NEW
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 text-xs text-[var(--text-primary)]">
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-primary)]">
                     {n.message}
                   </p>
                   <div className="mt-1 text-[11px] text-[var(--text-muted)]">
@@ -111,12 +134,13 @@ export function NotificationsTab({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {!n.read && (
                   <button
                     type="button"
-                    onClick={() => onMarkRead({ notificationId: n.id })}
-                    className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    disabled={busyId === n.id}
+                    onClick={() => void safeMarkRead({ notificationId: n.id })}
+                    className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
                   >
                     Mark read
                   </button>
@@ -124,10 +148,10 @@ export function NotificationsTab({
                 <button
                   type="button"
                   onClick={() => {
-                    if (!n.read) void onMarkRead({ notificationId: n.id });
+                    if (!n.read) void safeMarkRead({ notificationId: n.id });
                     onJumpToRequest(n.requestId);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--bg-elevated)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--pill-active-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                 >
                   Open request
                   <ExternalLink className="h-3 w-3" />

@@ -21,7 +21,11 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: 'VitaraRequestPortal · Request Tracker & Product Alignment',
   description:
-    'Every request, where it stands, AI alignment score, unit impact checks, and when to expect an update.',
+    'Every Vitara request, where it stands, AI alignment score, unit impact checks, and honest timing updates.',
+  icons: {
+    icon: '/brand/vitara-app-icon.png',
+    apple: '/brand/vitara-app-icon.png',
+  },
 };
 
 export default function RootLayout({
@@ -32,7 +36,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      data-theme="dark"
+      data-theme="vitara-light"
       className={`${inter.variable} ${newsreader.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >

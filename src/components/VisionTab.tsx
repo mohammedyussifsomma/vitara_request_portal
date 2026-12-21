@@ -1,7 +1,14 @@
 'use client';
 
 import { useState } from 'react';
-import { Compass, Edit3, FileText, Upload } from 'lucide-react';
+import {
+  Compass,
+  Edit3,
+  ExternalLink,
+  FileText,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   TEAMS,
   type RequestRecord,
@@ -9,7 +16,7 @@ import {
   type VisionConfig,
   type VisionPriority,
 } from '@/domain/types';
-import { updateVisionConfigSchema } from '@/domain/validation';
+import { isValidHttpsUrl, updateVisionConfigSchema } from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
 
 interface VisionTabProps {
@@ -19,6 +26,19 @@ interface VisionTabProps {
   onSaveVision: (
     next: Omit<VisionConfig, 'id' | 'updatedAt' | 'updatedBy'>
   ) => Promise<void>;
+}
+
+const MAX_PRIORITIES = 8;
+
+function parseKeywordsString(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 2)
+    )
+  ).slice(0, 15);
 }
 
 export function VisionTab({
@@ -39,6 +59,10 @@ export function VisionTab({
   const [priorities, setPriorities] = useState<VisionPriority[]>(
     vision.topPriorities
   );
+  // Keep raw comma-separated keyword text while typing so commas/spaces never fight the cursor
+  const [keywordDrafts, setKeywordDrafts] = useState<Record<string, string>>(
+    {}
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,6 +74,11 @@ export function VisionTab({
     setDocumentContent(vision.documentContent);
     setExternalDocUrl(vision.externalDocUrl ?? '');
     setPriorities(vision.topPriorities);
+    const drafts: Record<string, string> = {};
+    for (const p of vision.topPriorities) {
+      drafts[p.id] = p.keywords.join(', ');
+    }
+    setKeywordDrafts(drafts);
     setError(null);
     setEditing(true);
   };
@@ -62,17 +91,63 @@ export function VisionTab({
     setDocumentContent(text.slice(0, 20000));
   };
 
+  const addPriority = () => {
+    if (priorities.length >= MAX_PRIORITIES) return;
+    const newId = `vp-${Date.now()}`;
+    const defaultKeywords = ['treesyt', 'workflow'];
+    setPriorities((p) => [
+      ...p,
+      {
+        id: newId,
+        title: 'New Strategic Priority',
+        description: 'Describe target operational outcome...',
+        ownerTeam: 'Ops',
+        weight: 15,
+        keywords: defaultKeywords,
+      },
+    ]);
+    setKeywordDrafts((d) => ({ ...d, [newId]: defaultKeywords.join(', ') }));
+  };
+
+  const removePriority = (id: string) => {
+    if (priorities.length <= 1) return;
+    setPriorities((prev) => prev.filter((item) => item.id !== id));
+    setKeywordDrafts((prev) => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+  };
+
+  const commitKeywordDraft = (id: string) => {
+    const raw = keywordDrafts[id] ?? '';
+    const parsed = parseKeywordsString(raw);
+    setPriorities((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, keywords: parsed } : item))
+    );
+    setKeywordDrafts((prev) => ({ ...prev, [id]: parsed.join(', ') }));
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const normalizedPriorities = priorities.map((p) => ({
+      ...p,
+      keywords:
+        keywordDrafts[p.id] !== undefined
+          ? parseKeywordsString(keywordDrafts[p.id])
+          : p.keywords,
+    }));
+
     const parsed = updateVisionConfigSchema.safeParse({
       visionStatement,
       missionSummary,
       quarterLabel,
-      topPriorities: priorities,
+      topPriorities: normalizedPriorities,
       documentTitle,
       documentContent,
-      externalDocUrl: externalDocUrl || null,
+      externalDocUrl: externalDocUrl.trim() || null,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Invalid vision fields.');
@@ -90,12 +165,17 @@ export function VisionTab({
     }
   };
 
+  const safeExternalUrl =
+    vision.externalDocUrl && isValidHttpsUrl(vision.externalDocUrl)
+      ? vision.externalDocUrl
+      : null;
+
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl surface-card p-6">
+      <div className="rounded-3xl surface-card p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-3xl">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)]/15 px-3 py-0.5 text-xs font-medium text-[var(--accent)]">
+            <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold badge-accent">
               <Compass className="h-3.5 w-3.5" />
               {vision.quarterLabel}
             </span>
@@ -105,13 +185,24 @@ export function VisionTab({
             <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
               {vision.missionSummary}
             </p>
+            {safeExternalUrl && !editing && (
+              <a
+                href={safeExternalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
+              >
+                Open external Vision Charter document
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
           </div>
 
           {isAdmin && !editing && (
             <button
               type="button"
               onClick={startEdit}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
             >
               <Edit3 className="h-3.5 w-3.5" />
               Edit Vision &amp; Top Priorities
@@ -123,7 +214,7 @@ export function VisionTab({
       {editing ? (
         <form
           onSubmit={handleSave}
-          className="space-y-4 rounded-2xl surface-card p-6"
+          className="space-y-5 rounded-3xl surface-card p-5 sm:p-6"
         >
           <div className="grid gap-4 sm:grid-cols-3">
             <div>
@@ -139,7 +230,7 @@ export function VisionTab({
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                External Vision Doc URL (optional)
+                External Vision Doc URL (https:// only, optional)
               </label>
               <input
                 type="url"
@@ -176,26 +267,16 @@ export function VisionTab({
           </div>
 
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Top Priorities (Used by AI Alignment Engine)
+                Top Priorities ({priorities.length}/{MAX_PRIORITIES} · Used by AI
+                Alignment Engine)
               </span>
               <button
                 type="button"
-                onClick={() =>
-                  setPriorities((p) => [
-                    ...p,
-                    {
-                      id: `vp-${Date.now()}`,
-                      title: 'New Strategic Priority',
-                      description: 'Describe target operational outcome...',
-                      ownerTeam: 'Ops',
-                      weight: 15,
-                      keywords: ['treesyt', 'workflow'],
-                    },
-                  ])
-                }
-                className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] cursor-pointer"
+                disabled={priorities.length >= MAX_PRIORITIES}
+                onClick={addPriority}
+                className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 + Add Priority
               </button>
@@ -204,102 +285,145 @@ export function VisionTab({
             {priorities.map((p, idx) => (
               <div
                 key={p.id}
-                className="grid gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 sm:grid-cols-4"
+                className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4"
               >
-                <input
-                  type="text"
-                  value={p.title}
-                  onChange={(e) =>
-                    setPriorities((prev) =>
-                      prev.map((item, i) =>
-                        i === idx ? { ...item, title: e.target.value } : item
-                      )
-                    )
-                  }
-                  placeholder="Priority title"
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:col-span-2"
-                />
-                <select
-                  value={p.ownerTeam}
-                  onChange={(e) =>
-                    setPriorities((prev) =>
-                      prev.map((item, i) =>
-                        i === idx
-                          ? { ...item, ownerTeam: e.target.value as TeamName }
-                          : item
-                      )
-                    )
-                  }
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-                >
-                  {TEAMS.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min={5}
-                  max={100}
-                  value={p.weight}
-                  onChange={(e) =>
-                    setPriorities((prev) =>
-                      prev.map((item, i) =>
-                        i === idx
-                          ? { ...item, weight: Number(e.target.value) }
-                          : item
-                      )
-                    )
-                  }
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-                />
-                <input
-                  type="text"
-                  value={p.description}
-                  onChange={(e) =>
-                    setPriorities((prev) =>
-                      prev.map((item, i) =>
-                        i === idx
-                          ? { ...item, description: e.target.value }
-                          : item
-                      )
-                    )
-                  }
-                  placeholder="Description"
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:col-span-2"
-                />
-                <input
-                  type="text"
-                  value={p.keywords.join(', ')}
-                  onChange={(e) =>
-                    setPriorities((prev) =>
-                      prev.map((item, i) =>
-                        i === idx
-                          ? {
-                              ...item,
-                              keywords: e.target.value
-                                .split(',')
-                                .map((s) => s.trim())
-                                .filter((s) => s.length >= 2),
-                            }
-                          : item
-                      )
-                    )
-                  }
-                  placeholder="AI keywords (comma-separated)"
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:col-span-2"
-                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-tabular text-[11px] font-semibold uppercase text-[var(--accent)]">
+                    Priority #{idx + 1}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={priorities.length <= 1}
+                    onClick={() => removePriority(p.id)}
+                    aria-label={`Remove priority ${p.title}`}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Remove
+                  </button>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Priority Title
+                    </label>
+                    <input
+                      type="text"
+                      value={p.title}
+                      onChange={(e) =>
+                        setPriorities((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? { ...item, title: e.target.value }
+                              : item
+                          )
+                        )
+                      }
+                      placeholder="Priority title"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Owner Team
+                    </label>
+                    <select
+                      value={p.ownerTeam}
+                      onChange={(e) =>
+                        setPriorities((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? {
+                                  ...item,
+                                  ownerTeam: e.target.value as TeamName,
+                                }
+                              : item
+                          )
+                        )
+                      }
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                    >
+                      {TEAMS.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Weight (5–100)
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={100}
+                      value={p.weight}
+                      onChange={(e) =>
+                        setPriorities((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? { ...item, weight: Number(e.target.value) }
+                              : item
+                          )
+                        )
+                      }
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Description
+                    </label>
+                    <input
+                      type="text"
+                      value={p.description}
+                      onChange={(e) =>
+                        setPriorities((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? { ...item, description: e.target.value }
+                              : item
+                          )
+                        )
+                      }
+                      placeholder="Operational outcome description"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      AI Keywords (comma-separated, min 2 chars each)
+                    </label>
+                    <input
+                      type="text"
+                      value={keywordDrafts[p.id] ?? p.keywords.join(', ')}
+                      onChange={(e) =>
+                        setKeywordDrafts((prev) => ({
+                          ...prev,
+                          [p.id]: e.target.value,
+                        }))
+                      }
+                      onBlur={() => commitKeywordDraft(p.id)}
+                      placeholder="inventory, treesyt, qr, warehouse"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
               </div>
             ))}
           </div>
 
           <div>
-            <div className="mb-1 flex items-center justify-between">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-medium text-[var(--text-secondary)]">
                 Vision Document Content ({documentTitle})
               </label>
-              <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)]">
+              <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-xs text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)]">
                 <Upload className="h-3 w-3" />
                 Upload .md / .txt
                 <input
@@ -319,7 +443,7 @@ export function VisionTab({
           </div>
 
           {error && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+            <div className="rounded-xl px-3 py-2 text-xs badge-danger">
               {error}
             </div>
           )}
@@ -328,14 +452,14 @@ export function VisionTab({
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
+              className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
+              className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
             >
               {saving ? 'Saving...' : 'Save Vision & Priorities'}
             </button>
@@ -348,34 +472,43 @@ export function VisionTab({
               const alignedCount = requests.filter((r) =>
                 r.aiAssessment?.matchedPriorities.includes(p.title)
               ).length;
+              const tintVar = `var(--card-tint-${idx % 6})`;
               return (
-                <div key={p.id} className="rounded-2xl surface-card p-5">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-mono-tabular text-xs text-[var(--accent)]">
-                      PRIORITY #{idx + 1} · {p.weight}% WEIGHT
-                    </span>
-                    <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                      {p.ownerTeam}
-                    </span>
+                <div
+                  key={p.id}
+                  className="rounded-3xl surface-card p-1.5 shadow-sm"
+                >
+                  <div
+                    className="rounded-[20px] p-4"
+                    style={{ backgroundColor: tintVar }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="rounded-full bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-[var(--accent)]">
+                        PRIORITY #{idx + 1} · {p.weight}% WEIGHT
+                      </span>
+                      <span className="rounded-full border border-[var(--card-tag-border)] bg-[var(--card-tag-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
+                        {p.ownerTeam}
+                      </span>
+                    </div>
+                    <h4 className="mt-3 text-base font-semibold text-[var(--text-primary)]">
+                      {p.title}
+                    </h4>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {p.description}
+                    </p>
                   </div>
-                  <h4 className="mt-2 text-base font-semibold text-[var(--text-primary)]">
-                    {p.title}
-                  </h4>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {p.description}
-                  </p>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[11px] text-[var(--text-muted)]">
                     <div className="flex flex-wrap gap-1">
-                      {p.keywords.slice(0, 5).map((kw) => (
+                      {p.keywords.slice(0, 6).map((kw) => (
                         <span
                           key={kw}
-                          className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5"
+                          className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[var(--text-secondary)]"
                         >
                           {kw}
                         </span>
                       ))}
                     </div>
-                    <span className="font-medium text-[var(--text-primary)]">
+                    <span className="font-semibold text-[var(--text-primary)]">
                       {alignedCount} aligned request(s)
                     </span>
                   </div>
@@ -384,8 +517,8 @@ export function VisionTab({
             })}
           </div>
 
-          <div className="rounded-2xl surface-card p-5">
-            <div className="flex items-center justify-between">
+          <div className="min-w-0 rounded-3xl surface-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <FileText className="h-4 w-4 text-[var(--accent)]" />
                 {vision.documentTitle}
@@ -394,7 +527,7 @@ export function VisionTab({
                 Updated by {vision.updatedBy}
               </span>
             </div>
-            <pre className="mt-3 whitespace-pre-wrap rounded-xl bg-[var(--bg-elevated)] p-4 font-mono-tabular text-xs leading-relaxed text-[var(--text-secondary)]">
+            <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words rounded-2xl bg-[var(--bg-elevated)] p-4 font-mono-tabular text-xs leading-relaxed text-[var(--text-secondary)]">
               {vision.documentContent}
             </pre>
           </div>

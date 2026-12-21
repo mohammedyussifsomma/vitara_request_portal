@@ -9,6 +9,16 @@ import {
   VISIBILITIES,
 } from './types';
 
+export const DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,80}$/;
+
+const docIdSchema = z
+  .string()
+  .trim()
+  .regex(
+    DOC_ID_REGEX,
+    'Document ID must be 1–80 alphanumeric, underscore, or hyphen characters.'
+  );
+
 function isValidCalendarDate(val: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
   const [y, m, d] = val.split('-').map(Number);
@@ -20,6 +30,15 @@ function isValidCalendarDate(val: string): boolean {
   );
 }
 
+export function isValidHttpsUrl(val: string): boolean {
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 const optionalTrimmedString = (max: number) =>
   z
     .string()
@@ -28,6 +47,28 @@ const optionalTrimmedString = (max: number) =>
     .nullable()
     .optional()
     .transform((v) => (v && v.length > 0 ? v : null));
+
+const optionalDocId = z
+  .string()
+  .trim()
+  .nullable()
+  .optional()
+  .transform((v) => (v && v.length > 0 ? v : null))
+  .refine((v) => v === null || DOC_ID_REGEX.test(v), {
+    message: 'Document ID must contain only letters, numbers, underscores, or hyphens.',
+  });
+
+const optionalHttpsUrl = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine((v) => v === null || isValidHttpsUrl(v), {
+      message: 'URL must be a valid https:// address.',
+    });
 
 const optionalCalendarDate = z
   .string()
@@ -78,7 +119,7 @@ export const PRODUCT_EDITABLE_STATUSES = [
 
 export const updateRequestSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
     status: z.enum(PRODUCT_EDITABLE_STATUSES),
     timingType: z.enum(TIMING_TYPES),
     timingLabel: optionalTrimmedString(120),
@@ -90,8 +131,8 @@ export const updateRequestSchema = z
     complianceNote: optionalTrimmedString(500),
     visibility: z.enum(VISIBILITIES),
     impactedUnits: z.array(z.enum(TEAMS)).max(6).optional(),
-    linkedPrdIds: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
-    linkedRoadmapId: optionalTrimmedString(80),
+    linkedPrdIds: z.array(docIdSchema).max(10).optional(),
+    linkedRoadmapId: optionalDocId,
     reason: z
       .string()
       .trim()
@@ -101,6 +142,7 @@ export const updateRequestSchema = z
   .strict()
   .superRefine((data, ctx) => {
     if (
+      data.status !== 'Declined' &&
       data.timingType !== 'not_estimated' &&
       (!data.timingLabel || data.timingLabel.length < 2)
     ) {
@@ -136,7 +178,7 @@ export type UpdateRequestInput = z.infer<typeof updateRequestSchema>;
 
 export const declineRequestSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
     reason: z
       .string()
       .trim()
@@ -151,7 +193,7 @@ export type DeclineRequestInput = z.infer<typeof declineRequestSchema>;
 
 export const withdrawRequestSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
     reason: optionalTrimmedString(500),
   })
   .strict();
@@ -160,7 +202,7 @@ export type WithdrawRequestInput = z.infer<typeof withdrawRequestSchema>;
 
 export const respondUnitImpactSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
     unit: z.enum(TEAMS),
     decision: z.enum(['confirmed', 'flagged']),
     note: optionalTrimmedString(500),
@@ -195,21 +237,21 @@ export const updateVisionConfigSchema = z
     topPriorities: z.array(visionPrioritySchema).min(1).max(8),
     documentTitle: z.string().trim().min(2).max(120),
     documentContent: z.string().trim().min(10).max(20000),
-    externalDocUrl: optionalTrimmedString(300),
+    externalDocUrl: optionalHttpsUrl(300),
   })
   .strict();
 
 export const upsertPrdSchema = z
   .object({
-    id: z.string().trim().max(80).optional(),
+    id: docIdSchema.optional(),
     code: z.string().trim().min(2).max(30),
     title: z.string().trim().min(4).max(160),
     ownerTeam: z.enum(TEAMS),
     status: z.enum(['Draft', 'In Review', 'Approved', 'Archived']),
     summary: z.string().trim().min(10).max(600),
     content: z.string().trim().min(10).max(25000),
-    externalUrl: optionalTrimmedString(300),
-    linkedRequestIds: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+    externalUrl: optionalHttpsUrl(300),
+    linkedRequestIds: z.array(docIdSchema).max(20).default([]),
   })
   .strict();
 
@@ -277,6 +319,20 @@ export const updateDecisionFrameworkSchema = z
     }
   });
 
+export const configureIntakeSettingsSchema = z
+  .object({
+    googleFormUrl: z
+      .string()
+      .trim()
+      .max(400)
+      .default('')
+      .refine((v) => v === '' || isValidHttpsUrl(v), {
+        message: 'Google Form URL must start with https://',
+      }),
+    rotateSecret: z.boolean().optional().default(false),
+  })
+  .strict();
+
 export const setUserRoleSchema = z
   .object({
     email: z.string().trim().email('Enter a valid email address.').max(200),
@@ -298,3 +354,11 @@ export const googleFormWebhookSchema = z
     impactedUnits: z.array(z.enum(TEAMS)).max(6).optional().default([]),
   })
   .strict();
+
+/**
+ * Neutralizes CSV formula injection (Excel/Sheets cells starting with =, +, -, @, tab, CR).
+ */
+export function sanitizeCsvCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}

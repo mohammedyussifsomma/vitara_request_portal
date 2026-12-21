@@ -62,6 +62,16 @@ export const ROADMAP_ITEM_STATUSES = [
   'Exploring',
 ] as const;
 
+export const DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,80}$/;
+
+const docIdSchema = z
+  .string()
+  .trim()
+  .regex(
+    DOC_ID_REGEX,
+    'Document ID must be 1–80 alphanumeric, underscore, or hyphen characters.'
+  );
+
 function isValidCalendarDate(val: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
   const [y, m, d] = val.split('-').map(Number);
@@ -73,6 +83,15 @@ function isValidCalendarDate(val: string): boolean {
   );
 }
 
+export function isValidHttpsUrl(val: string): boolean {
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 const optionalTrimmedString = (max: number) =>
   z
     .string()
@@ -81,6 +100,28 @@ const optionalTrimmedString = (max: number) =>
     .nullable()
     .optional()
     .transform((v) => (v && v.length > 0 ? v : null));
+
+const optionalDocId = z
+  .string()
+  .trim()
+  .nullable()
+  .optional()
+  .transform((v) => (v && v.length > 0 ? v : null))
+  .refine((v) => v === null || DOC_ID_REGEX.test(v), {
+    message: 'Document ID must contain only letters, numbers, underscores, or hyphens.',
+  });
+
+const optionalHttpsUrl = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine((v) => v === null || isValidHttpsUrl(v), {
+      message: 'URL must be a valid https:// address.',
+    });
 
 const optionalCalendarDate = z
   .string()
@@ -106,7 +147,7 @@ export const createRequestSchema = z
 
 export const updateRequestSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
     status: z.enum(PRODUCT_EDITABLE_STATUSES),
     timingType: z.enum(TIMING_TYPES),
     timingLabel: optionalTrimmedString(120),
@@ -118,13 +159,14 @@ export const updateRequestSchema = z
     complianceNote: optionalTrimmedString(500),
     visibility: z.enum(VISIBILITIES),
     impactedUnits: z.array(z.enum(TEAMS)).max(6).optional(),
-    linkedPrdIds: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
-    linkedRoadmapId: optionalTrimmedString(80),
+    linkedPrdIds: z.array(docIdSchema).max(10).optional(),
+    linkedRoadmapId: optionalDocId,
     reason: z.string().trim().min(5).max(1000),
   })
   .strict()
   .superRefine((data, ctx) => {
     if (
+      data.status !== 'Declined' &&
       data.timingType !== 'not_estimated' &&
       (!data.timingLabel || data.timingLabel.length < 2)
     ) {
@@ -155,7 +197,7 @@ export const updateRequestSchema = z
 
 export const declineRequestSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
     reason: z.string().trim().min(10).max(1000),
     complianceCheck: z.boolean().optional(),
     complianceNote: optionalTrimmedString(500),
@@ -164,20 +206,20 @@ export const declineRequestSchema = z
 
 export const withdrawRequestSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
     reason: optionalTrimmedString(500),
   })
   .strict();
 
 export const toggleWatchSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
   })
   .strict();
 
 export const respondUnitImpactSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
     unit: z.enum(TEAMS),
     decision: z.enum(['confirmed', 'flagged']),
     note: optionalTrimmedString(500),
@@ -195,7 +237,7 @@ export const respondUnitImpactSchema = z
 
 export const rescoreRequestSchema = z
   .object({
-    requestId: z.string().trim().min(1).max(120),
+    requestId: docIdSchema,
   })
   .strict();
 
@@ -218,21 +260,21 @@ export const updateVisionConfigSchema = z
     topPriorities: z.array(visionPrioritySchema).min(1).max(8),
     documentTitle: z.string().trim().min(2).max(120),
     documentContent: z.string().trim().min(10).max(20000),
-    externalDocUrl: optionalTrimmedString(300),
+    externalDocUrl: optionalHttpsUrl(300),
   })
   .strict();
 
 export const upsertPrdSchema = z
   .object({
-    id: z.string().trim().max(80).optional(),
+    id: docIdSchema.optional(),
     code: z.string().trim().min(2).max(30),
     title: z.string().trim().min(4).max(160),
     ownerTeam: z.enum(TEAMS),
     status: z.enum(['Draft', 'In Review', 'Approved', 'Archived']),
     summary: z.string().trim().min(10).max(600),
     content: z.string().trim().min(10).max(25000),
-    externalUrl: optionalTrimmedString(300),
-    linkedRequestIds: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+    externalUrl: optionalHttpsUrl(300),
+    linkedRequestIds: z.array(docIdSchema).max(20).default([]),
   })
   .strict();
 
@@ -302,7 +344,7 @@ export const updateDecisionFrameworkSchema = z
 
 export const markNotificationsReadSchema = z
   .object({
-    notificationId: z.string().trim().min(1).max(120).optional(),
+    notificationId: docIdSchema.optional(),
     markAll: z.boolean().optional().default(false),
   })
   .strict();
@@ -317,7 +359,14 @@ export const setUserRoleSchema = z
 
 export const configureIntakeSettingsSchema = z
   .object({
-    googleFormUrl: z.string().trim().max(400).default(''),
+    googleFormUrl: z
+      .string()
+      .trim()
+      .max(400)
+      .default('')
+      .refine((v) => v === '' || isValidHttpsUrl(v), {
+        message: 'Google Form URL must start with https://',
+      }),
     rotateSecret: z.boolean().optional().default(false),
   })
   .strict();
@@ -328,14 +377,37 @@ export const seedPortalSchema = z
   })
   .strict();
 
+function normalizeWebhookTeam(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw;
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'operations') return 'Ops';
+  if (lower === 'business development') return 'BD';
+  const matched = TEAMS.find((t) => t.toLowerCase() === lower);
+  return matched ?? trimmed;
+}
+
+function normalizeWebhookPriority(raw: unknown): unknown {
+  if (raw === undefined || raw === null) return 'Not yet assigned';
+  if (typeof raw === 'string' && raw.trim() === '') return 'Not yet assigned';
+  return typeof raw === 'string' ? raw.trim() : raw;
+}
+
 export const googleFormWebhookSchema = z
   .object({
     formResponseId: z.string().trim().min(2).max(120).optional(),
     title: z.string().trim().min(5).max(160),
     problem: z.string().trim().min(10).max(3000),
-    team: z.enum(TEAMS),
+    team: z.preprocess(normalizeWebhookTeam, z.enum(TEAMS)),
     requesterName: z.string().trim().min(2).max(80),
-    priority: z.enum(REQUESTER_PRIORITIES).default('Not yet assigned'),
-    impactedUnits: z.array(z.enum(TEAMS)).max(6).optional().default([]),
+    priority: z.preprocess(
+      normalizeWebhookPriority,
+      z.enum(REQUESTER_PRIORITIES).default('Not yet assigned')
+    ),
+    impactedUnits: z
+      .array(z.preprocess(normalizeWebhookTeam, z.enum(TEAMS)))
+      .max(6)
+      .optional()
+      .default([]),
   })
   .strict();

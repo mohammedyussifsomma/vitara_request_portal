@@ -1,55 +1,204 @@
 @import "tailwindcss";
 
+/* ==========================================================================
+   VitaraRequestPortal — Green & Shades of Green Theme System (WCAG AA >= 4.5:1)
+   1. vitara-light (Default): Deep Pine 2-tier header + crisp botanical off-white
+      canvas + curated pastel green/sage/mint/pistachio/celadon/eucalyptus cards
+   2. forest-dark: Deep evergreen surfaces with luminous emerald accents
+   3. moss-dark: Calm moss-slate dark workspace with soft pistachio accents
+   ========================================================================== */
+
 :root,
-[data-theme='dark'] {
-  --bg-page: #0f1115;
-  --bg-surface: #161920;
-  --bg-elevated: #1d212a;
-  --bg-subtle: #242936;
-  --border-subtle: #282d39;
-  --border-strong: #3a4152;
-  --text-primary: #f3f4f6;
-  --text-secondary: #a1a8b8;
-  --text-muted: #707787;
-  --accent: #34d399;
-  --accent-contrast: #071912;
-  --pill-active-bg: #f3f4f6;
-  --pill-active-text: #0f1115;
+[data-theme='vitara-light'] {
+  color-scheme: light;
+  --bg-page: #f5f8f5;
+  --bg-surface: #ffffff;
+  --bg-elevated: #edf4ee;
+  --bg-subtle: #e1ede3;
+  --border-subtle: #d4e3d7;
+  --border-strong: #9ebea8;
+
+  --text-primary: #0f241a;
+  --text-secondary: #345243;
+  --text-muted: #4b6859;
+
+  /* Deep Pine two-tier header (inspired by reference dark top chrome, in Vitara Pine) */
+  --header-bg: #0c2419;
+  --header-tier2-bg: #113022;
+  --header-surface: #183d2c;
+  --header-border: #234f3b;
+  --header-text: #f3faf5;
+  --header-muted: #a4c7b5;
+  --header-accent: #52e58f;
+
+  /* Dark Pine CTA sidebar card */
+  --cta-bg: #0d271c;
+  --cta-bg-2: #153c2a;
+  --cta-text: #f4fbf6;
+  --cta-muted: #b1d3c0;
+  --cta-btn-bg: #52e58f;
+  --cta-btn-text: #092016;
+
+  /* Primary interactive accents (WCAG AA >= 4.5:1 on white) */
+  --accent: #157347;
+  --accent-soft: #e3f5eb;
+  --accent-border: #9bd6b5;
+  --accent-contrast: #ffffff;
+  --pill-active-bg: #123927;
+  --pill-active-text: #ffffff;
+
+  /* Semantic Status Tokens (WCAG AA >= 4.5:1) */
+  --status-success-bg: #e2f6eb;
+  --status-success-border: #8fd4b0;
+  --status-success-text: #0e5c36;
+
+  --status-warning-bg: #fef3dc;
+  --status-warning-border: #e9c173;
+  --status-warning-text: #7c4308;
+
+  --status-danger-bg: #fee8ea;
+  --status-danger-border: #eb9da5;
+  --status-danger-text: #991b26;
+
+  --status-info-bg: #e3f4f6;
+  --status-info-border: #8ec9d2;
+  --status-info-text: #0e5461;
+
+  /* Curated Green & Shades-of-Green Pastel Card Tints */
+  --card-tint-0: #dff4e7; /* Mint Dew */
+  --card-tint-1: #ebf5e4; /* Soft Sage */
+  --card-tint-2: #f1f6dc; /* Pistachio Mist */
+  --card-tint-3: #ddf2ee; /* Celadon Breeze */
+  --card-tint-4: #e4f1e9; /* Eucalyptus */
+  --card-tint-5: #e9f2e6; /* Meadow Cream */
+  --card-tag-bg: rgba(255, 255, 255, 0.72);
+  --card-tag-border: rgba(15, 36, 26, 0.14);
+
   --font-sans: var(--font-inter), system-ui, -apple-system, sans-serif;
   --font-serif: var(--font-newsreader), Georgia, serif;
   --font-mono: var(--font-jetbrains), ui-monospace, monospace;
 }
 
-[data-theme='light'] {
-  --bg-page: #f7f6f2;
-  --bg-surface: #ffffff;
-  --bg-elevated: #f2f1ec;
-  --bg-subtle: #e9e7e0;
-  --border-subtle: #e2dfd7;
-  --border-strong: #c9c4b8;
-  --text-primary: #18181b;
-  --text-secondary: #52525b;
-  --text-muted: #71717a;
-  --accent: #0f766e;
-  --accent-contrast: #ffffff;
-  --pill-active-bg: #18181b;
-  --pill-active-text: #ffffff;
+[data-theme='forest-dark'] {
+  color-scheme: dark;
+  --bg-page: #08130e;
+  --bg-surface: #0f1f18;
+  --bg-elevated: #152b21;
+  --bg-subtle: #1d382c;
+  --border-subtle: #214032;
+  --border-strong: #34604c;
+
+  --text-primary: #eef7f1;
+  --text-secondary: #a8c7b6;
+  --text-muted: #7fa390;
+
+  --header-bg: #050d09;
+  --header-tier2-bg: #0a1812;
+  --header-surface: #13281f;
+  --header-border: #1e3b2e;
+  --header-text: #f2faf5;
+  --header-muted: #98bcae;
+  --header-accent: #4ade80;
+
+  --cta-bg: #0c2218;
+  --cta-bg-2: #163b2a;
+  --cta-text: #f2faf5;
+  --cta-muted: #a4c7b5;
+  --cta-btn-bg: #4ade80;
+  --cta-btn-text: #061b12;
+
+  --accent: #4ade80;
+  --accent-soft: rgba(74, 222, 128, 0.14);
+  --accent-border: rgba(74, 222, 128, 0.38);
+  --accent-contrast: #061b12;
+  --pill-active-bg: #4ade80;
+  --pill-active-text: #061b12;
+
+  --status-success-bg: rgba(52, 211, 153, 0.14);
+  --status-success-border: rgba(52, 211, 153, 0.4);
+  --status-success-text: #6ee7b7;
+
+  --status-warning-bg: rgba(251, 191, 36, 0.14);
+  --status-warning-border: rgba(251, 191, 36, 0.42);
+  --status-warning-text: #fcd34d;
+
+  --status-danger-bg: rgba(248, 113, 113, 0.15);
+  --status-danger-border: rgba(248, 113, 113, 0.42);
+  --status-danger-text: #fca5a5;
+
+  --status-info-bg: rgba(56, 189, 248, 0.14);
+  --status-info-border: rgba(56, 189, 248, 0.4);
+  --status-info-text: #7dd3fc;
+
+  --card-tint-0: #11291f;
+  --card-tint-1: #162b1d;
+  --card-tint-2: #1d2d1b;
+  --card-tint-3: #102a27;
+  --card-tint-4: #142821;
+  --card-tint-5: #182920;
+  --card-tag-bg: rgba(8, 19, 14, 0.55);
+  --card-tag-border: rgba(168, 199, 182, 0.22);
 }
 
-[data-theme='forest'] {
-  --bg-page: #0b1411;
-  --bg-surface: #111e19;
-  --bg-elevated: #162822;
-  --bg-subtle: #1d332c;
-  --border-subtle: #213a32;
-  --border-strong: #315347;
-  --text-primary: #eef5f1;
-  --text-secondary: #9bb8ac;
-  --text-muted: #6c8b7e;
-  --accent: #4ade80;
-  --accent-contrast: #061b12;
+[data-theme='moss-dark'] {
+  color-scheme: dark;
+  --bg-page: #111714;
+  --bg-surface: #18201c;
+  --bg-elevated: #202b25;
+  --bg-subtle: #293830;
+  --border-subtle: #2e3f36;
+  --border-strong: #466052;
+
+  --text-primary: #f1f5f2;
+  --text-secondary: #b4c7bc;
+  --text-muted: #8ea598;
+
+  --header-bg: #0c120f;
+  --header-tier2-bg: #121b17;
+  --header-surface: #1c2822;
+  --header-border: #2a3c33;
+  --header-text: #f3f7f4;
+  --header-muted: #a6bdb0;
+  --header-accent: #a3e635;
+
+  --cta-bg: #14241c;
+  --cta-bg-2: #1e3528;
+  --cta-text: #f3f7f4;
+  --cta-muted: #b4c7bc;
+  --cta-btn-bg: #bef264;
+  --cta-btn-text: #101d14;
+
+  --accent: #a3e635;
+  --accent-soft: rgba(163, 230, 53, 0.14);
+  --accent-border: rgba(163, 230, 53, 0.4);
+  --accent-contrast: #101d14;
   --pill-active-bg: #d9f99d;
-  --pill-active-text: #0b1411;
+  --pill-active-text: #101d14;
+
+  --status-success-bg: rgba(74, 222, 128, 0.14);
+  --status-success-border: rgba(74, 222, 128, 0.4);
+  --status-success-text: #86efac;
+
+  --status-warning-bg: rgba(251, 191, 36, 0.14);
+  --status-warning-border: rgba(251, 191, 36, 0.42);
+  --status-warning-text: #fde047;
+
+  --status-danger-bg: rgba(248, 113, 113, 0.15);
+  --status-danger-border: rgba(248, 113, 113, 0.42);
+  --status-danger-text: #fca5a5;
+
+  --status-info-bg: rgba(56, 189, 248, 0.14);
+  --status-info-border: rgba(56, 189, 248, 0.4);
+  --status-info-text: #7dd3fc;
+
+  --card-tint-0: #1b2a22;
+  --card-tint-1: #202c20;
+  --card-tint-2: #262e1e;
+  --card-tint-3: #192a28;
+  --card-tint-4: #1d2923;
+  --card-tint-5: #222b22;
+  --card-tag-bg: rgba(17, 23, 20, 0.55);
+  --card-tag-border: rgba(180, 199, 188, 0.22);
 }
 
 html,
@@ -58,6 +207,7 @@ body {
   color: var(--text-primary);
   font-family: var(--font-sans);
   min-height: 100vh;
+  overflow-x: clip;
 }
 
 .font-serif-editorial {
@@ -77,4 +227,65 @@ body {
 .surface-elevated {
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
+}
+
+/* Status semantic utility classes (WCAG AA across all 3 green themes) */
+.badge-success {
+  background-color: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
+  color: var(--status-success-text);
+}
+
+.badge-warning {
+  background-color: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning-text);
+}
+
+.badge-danger {
+  background-color: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  color: var(--status-danger-text);
+}
+
+.badge-info {
+  background-color: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
+  color: var(--status-info-text);
+}
+
+.badge-accent {
+  background-color: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+}
+
+/* Custom sleek green range slider for AI Alignment Score in Tier-2 header */
+input[type='range'].vitara-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(164, 199, 181, 0.35);
+  outline: none;
+}
+
+input[type='range'].vitara-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--header-accent);
+  border: 2px solid var(--header-bg);
+  cursor: pointer;
+}
+
+input[type='range'].vitara-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--header-accent);
+  border: 2px solid var(--header-bg);
+  cursor: pointer;
 }

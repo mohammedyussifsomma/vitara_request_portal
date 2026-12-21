@@ -1,16 +1,19 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  Edit3,
+  ExternalLink,
   FilePlus2,
   GitBranch,
   Layers,
+  Plus,
   Scale,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { parseRoadmapText } from '@/domain/roadmapParser';
-import { isOpenStatus } from '@/domain/staleness';
 import {
   ROADMAP_QUARTERS,
   TEAMS,
@@ -19,10 +22,15 @@ import {
   type PrdDocument,
   type PrdStatus,
   type RequestRecord,
+  type RequestStatus,
   type RoadmapItem,
   type TeamName,
 } from '@/domain/types';
-import { updateDecisionFrameworkSchema, upsertPrdSchema } from '@/domain/validation';
+import {
+  isValidHttpsUrl,
+  updateDecisionFrameworkSchema,
+  upsertPrdSchema,
+} from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
 
 interface ProductHubTabProps {
@@ -41,6 +49,14 @@ interface ProductHubTabProps {
   onJumpToRequest: (requestId: string) => void;
 }
 
+// Exclude 'In progress', 'Done', 'Declined', and 'Withdrawn' from Sprint Planning Candidates
+const SPRINT_CANDIDATE_STATUSES = new Set<RequestStatus>([
+  'Submitted',
+  'Under review',
+  'Backlog',
+  'Planned',
+]);
+
 export function ProductHubTab({
   prds,
   roadmap,
@@ -52,19 +68,40 @@ export function ProductHubTab({
   onUpdateFramework,
   onJumpToRequest,
 }: ProductHubTabProps) {
-  const [subTab, setSubTab] = useState<'prds' | 'roadmap' | 'framework'>('prds');
-  const [selectedPrd, setSelectedPrd] = useState<PrdDocument | null>(
-    prds[0] ?? null
+  const [subTab, setSubTab] = useState<'prds' | 'roadmap' | 'framework'>(
+    'prds'
+  );
+  const [selectedPrdId, setSelectedPrdId] = useState<string | null>(
+    prds[0]?.id ?? null
   );
 
-  // PRD form state
+  useEffect(() => {
+    if (prds.length === 0) {
+      setSelectedPrdId(null);
+    } else if (!selectedPrdId || !prds.some((p) => p.id === selectedPrdId)) {
+      setSelectedPrdId(prds[0].id);
+    }
+  }, [prds, selectedPrdId]);
+
+  const selectedPrd = useMemo(
+    () => prds.find((p) => p.id === selectedPrdId) ?? null,
+    [prds, selectedPrdId]
+  );
+
+  // PRD form state (supports both Create & Edit)
   const [showPrdForm, setShowPrdForm] = useState(false);
+  const [editingPrdId, setEditingPrdId] = useState<string | undefined>(
+    undefined
+  );
   const [prdCode, setPrdCode] = useState('PRD-005');
   const [prdTitle, setPrdTitle] = useState('');
   const [prdTeam, setPrdTeam] = useState<TeamName>('Ops');
   const [prdStatus, setPrdStatus] = useState<PrdStatus>('Draft');
   const [prdSummary, setPrdSummary] = useState('');
   const [prdContent, setPrdContent] = useState('');
+  const [prdExternalUrl, setPrdExternalUrl] = useState('');
+  const [prdLinkedRequestIds, setPrdLinkedRequestIds] = useState<string[]>([]);
+  const [prdSaving, setPrdSaving] = useState(false);
   const [prdError, setPrdError] = useState<string | null>(null);
 
   // Roadmap ingestion state
@@ -83,7 +120,17 @@ export function ProductHubTab({
   const [fwCriteria, setFwCriteria] = useState<DecisionCriterion[]>(
     framework.criteria
   );
+  const [fwSaving, setFwSaving] = useState(false);
   const [fwError, setFwError] = useState<string | null>(null);
+
+  const fwWeightTotal = useMemo(
+    () =>
+      fwCriteria.reduce(
+        (acc, c) => acc + (Number.isFinite(c.weight) ? c.weight : 0),
+        0
+      ),
+    [fwCriteria]
+  );
 
   const parsedPreview = useMemo(
     () => parseRoadmapText(rawRoadmap, sourceDoc),
@@ -92,13 +139,47 @@ export function ProductHubTab({
 
   const sprintRanking = useMemo(() => {
     return requests
-      .filter((r) => isOpenStatus(r.status))
+      .filter((r) => SPRINT_CANDIDATE_STATUSES.has(r.status))
       .sort(
         (a, b) =>
           (b.aiAssessment?.alignmentScore ?? 0) -
           (a.aiAssessment?.alignmentScore ?? 0)
       );
   }, [requests]);
+
+  const openNewPrdForm = () => {
+    setEditingPrdId(undefined);
+    setPrdCode(`PRD-${String(prds.length + 1).padStart(3, '0')}`);
+    setPrdTitle('');
+    setPrdTeam('Ops');
+    setPrdStatus('Draft');
+    setPrdSummary('');
+    setPrdContent('');
+    setPrdExternalUrl('');
+    setPrdLinkedRequestIds([]);
+    setPrdError(null);
+    setShowPrdForm(true);
+  };
+
+  const openEditPrdForm = (prd: PrdDocument) => {
+    setEditingPrdId(prd.id);
+    setPrdCode(prd.code);
+    setPrdTitle(prd.title);
+    setPrdTeam(prd.ownerTeam);
+    setPrdStatus(prd.status);
+    setPrdSummary(prd.summary);
+    setPrdContent(prd.content);
+    setPrdExternalUrl(prd.externalUrl ?? '');
+    setPrdLinkedRequestIds(prd.linkedRequestIds ?? []);
+    setPrdError(null);
+    setShowPrdForm(true);
+  };
+
+  const togglePrdLinkedReq = (reqId: string) => {
+    setPrdLinkedRequestIds((prev) =>
+      prev.includes(reqId) ? prev.filter((x) => x !== reqId) : [...prev, reqId]
+    );
+  };
 
   const handlePrdFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -120,30 +201,32 @@ export function ProductHubTab({
     e.preventDefault();
     setPrdError(null);
     const parsed = upsertPrdSchema.safeParse({
+      id: editingPrdId,
       code: prdCode,
       title: prdTitle,
       ownerTeam: prdTeam,
       status: prdStatus,
       summary: prdSummary,
       content: prdContent,
-      externalUrl: null,
-      linkedRequestIds: [],
+      externalUrl: prdExternalUrl.trim() || null,
+      linkedRequestIds: prdLinkedRequestIds,
     });
     if (!parsed.success) {
       setPrdError(parsed.error.issues[0]?.message ?? 'Invalid PRD fields.');
       return;
     }
+    setPrdSaving(true);
     try {
       await onUpsertPrd({
         ...parsed.data,
         externalUrl: parsed.data.externalUrl ?? null,
       });
       setShowPrdForm(false);
-      setPrdTitle('');
-      setPrdSummary('');
-      setPrdContent('');
+      setEditingPrdId(undefined);
     } catch (err) {
       setPrdError(extractErrorMessage(err));
+    } finally {
+      setPrdSaving(false);
     }
   };
 
@@ -173,11 +256,14 @@ export function ProductHubTab({
       setFwError(parsed.error.issues[0]?.message ?? 'Invalid framework.');
       return;
     }
+    setFwSaving(true);
     try {
       await onUpdateFramework(parsed.data);
       setEditingFw(false);
     } catch (err) {
       setFwError(extractErrorMessage(err));
+    } finally {
+      setFwSaving(false);
     }
   };
 
@@ -209,7 +295,7 @@ export function ProductHubTab({
               key={item.key}
               type="button"
               onClick={() => setSubTab(item.key as typeof subTab)}
-              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                 active
                   ? 'border-transparent bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
@@ -229,8 +315,10 @@ export function ProductHubTab({
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => setShowPrdForm((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
+                onClick={() =>
+                  showPrdForm ? setShowPrdForm(false) : openNewPrdForm()
+                }
+                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
               >
                 <FilePlus2 className="h-3.5 w-3.5" />
                 {showPrdForm ? 'Close PRD Editor' : 'Add / Upload PRD'}
@@ -241,13 +329,15 @@ export function ProductHubTab({
           {showPrdForm && isAdmin && (
             <form
               onSubmit={submitPrd}
-              className="space-y-3 rounded-2xl surface-card p-5"
+              className="space-y-3 rounded-3xl surface-card p-5"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                  New PRD in Product Bucket
+                  {editingPrdId
+                    ? `Edit PRD (${prdCode})`
+                    : 'New PRD in Product Bucket'}
                 </h3>
-                <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-xs text-[var(--text-secondary)] cursor-pointer">
                   <Upload className="h-3 w-3" />
                   Import .md / .txt
                   <input
@@ -310,6 +400,46 @@ export function ProductHubTab({
                 />
               </div>
 
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                  External PRD URL (https:// only, optional)
+                </label>
+                <input
+                  type="url"
+                  value={prdExternalUrl}
+                  onChange={(e) => setPrdExternalUrl(e.target.value)}
+                  placeholder="https://docs.google.com/document/..."
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+
+              {requests.length > 0 && (
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
+                    Linked Requests ({prdLinkedRequestIds.length} selected)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {requests.slice(0, 20).map((r) => {
+                      const active = prdLinkedRequestIds.includes(r.id);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => togglePrdLinkedReq(r.id)}
+                          className={`rounded-full border px-2.5 py-0.5 font-mono-tabular text-[11px] cursor-pointer ${
+                            active
+                              ? 'badge-accent'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {r.displayId}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <textarea
                 rows={5}
                 required
@@ -320,94 +450,141 @@ export function ProductHubTab({
               />
 
               {prdError && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+                <div className="rounded-xl px-3 py-2 text-xs badge-danger">
                   {prdError}
                 </div>
               )}
 
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPrdForm(false)}
+                  className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancel
+                </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
+                  disabled={prdSaving}
+                  className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
                 >
-                  Save PRD to Bucket
+                  {prdSaving
+                    ? 'Saving...'
+                    : editingPrdId
+                      ? 'Update PRD'
+                      : 'Save PRD to Bucket'}
                 </button>
               </div>
             </form>
           )}
 
           <div className="grid gap-4 lg:grid-cols-5">
-            <div className="space-y-2.5 lg:col-span-2">
-              {prds.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setSelectedPrd(p)}
-                  className={`w-full rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                    selectedPrd?.id === p.id
-                      ? 'border-[var(--accent)] bg-[var(--bg-elevated)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-mono-tabular font-semibold text-[var(--accent)]">
-                      {p.code}
-                    </span>
-                    <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                      {p.status} · {p.ownerTeam}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 text-sm font-medium text-[var(--text-primary)]">
-                    {p.title}
-                  </div>
-                  <p className="mt-1 line-clamp-2 text-xs text-[var(--text-secondary)]">
-                    {p.summary}
-                  </p>
-                </button>
-              ))}
+            <div className="min-w-0 space-y-2.5 lg:col-span-2">
+              {prds.length === 0 ? (
+                <div className="rounded-3xl surface-card p-8 text-center text-xs text-[var(--text-muted)]">
+                  No PRDs in the bucket yet.
+                </div>
+              ) : (
+                prds.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setSelectedPrdId(p.id)}
+                    className={`w-full rounded-3xl border p-4 text-left transition-colors cursor-pointer ${
+                      selectedPrd?.id === p.id
+                        ? 'border-[var(--accent)] bg-[var(--bg-elevated)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-mono-tabular font-semibold text-[var(--accent)]">
+                        {p.code}
+                      </span>
+                      <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                        {p.status} · {p.ownerTeam}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-sm font-semibold text-[var(--text-primary)]">
+                      {p.title}
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-xs text-[var(--text-secondary)]">
+                      {p.summary}
+                    </p>
+                  </button>
+                ))
+              )}
             </div>
 
-            <div className="rounded-2xl surface-card p-5 lg:col-span-3">
+            <div className="min-w-0 rounded-3xl surface-card p-5 lg:col-span-3">
               {selectedPrd ? (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono-tabular text-xs font-semibold text-[var(--accent)]">
-                      {selectedPrd.code} · {selectedPrd.ownerTeam}
+                      {selectedPrd.code} · {selectedPrd.ownerTeam} ·{' '}
+                      {selectedPrd.status}
                     </span>
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      Updated by {selectedPrd.updatedBy}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        Updated by {selectedPrd.updatedBy}
+                      </span>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => openEditPrdForm(selectedPrd)}
+                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          Edit PRD
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
                     {selectedPrd.title}
                   </h3>
-                  <p className="text-xs text-[var(--text-secondary)]">
+                  <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
                     {selectedPrd.summary}
                   </p>
-                  <pre className="whitespace-pre-wrap rounded-xl bg-[var(--bg-elevated)] p-4 font-mono-tabular text-xs leading-relaxed text-[var(--text-primary)]">
+                  {selectedPrd.externalUrl &&
+                    isValidHttpsUrl(selectedPrd.externalUrl) && (
+                      <a
+                        href={selectedPrd.externalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
+                      >
+                        Open external PRD document
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    )}
+                  <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-2xl bg-[var(--bg-elevated)] p-4 font-mono-tabular text-xs leading-relaxed text-[var(--text-primary)]">
                     {selectedPrd.content}
                   </pre>
-                  {selectedPrd.linkedRequestIds.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 pt-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Linked Requests:
-                      </span>
-                      {selectedPrd.linkedRequestIds.map((rid) => {
-                        const found = requests.find((r) => r.id === rid);
-                        if (!found) return null;
-                        return (
+                  {(() => {
+                    const prdLinkedReqs = requests.filter(
+                      (r) =>
+                        selectedPrd.linkedRequestIds.includes(r.id) ||
+                        r.linkedPrdIds.includes(selectedPrd.id)
+                    );
+                    if (prdLinkedReqs.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 pt-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          Linked Requests:
+                        </span>
+                        {prdLinkedReqs.map((found) => (
                           <button
-                            key={rid}
+                            key={found.id}
                             type="button"
                             onClick={() => onJumpToRequest(found.id)}
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono-tabular text-[11px] text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer"
+                            className="rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-[var(--accent)] hover:opacity-80 cursor-pointer"
                           >
                             {found.displayId}
                           </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="py-12 text-center text-xs text-[var(--text-muted)]">
@@ -425,18 +602,20 @@ export function ProductHubTab({
           {isAdmin && (
             <form
               onSubmit={submitRoadmapIngest}
-              className="space-y-3 rounded-2xl surface-card p-5"
+              className="space-y-3 rounded-3xl surface-card p-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                    Ingest Existing Roadmap Document (.md, .csv, or pasted outline)
+                    Ingest Existing Roadmap Document (.md, .csv, or bulleted
+                    outline)
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Parsed items feed the quarterly roadmap lanes and the AI Alignment Engine&apos;s overlap check.
+                    Parsed bullet items or CSV rows feed the quarterly roadmap
+                    lanes and the AI Alignment Engine&apos;s overlap check.
                   </p>
                 </div>
-                <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)]">
+                <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)]">
                   <Upload className="h-3.5 w-3.5" />
                   Upload .md / .csv / .txt
                   <input
@@ -474,7 +653,7 @@ export function ProductHubTab({
               />
 
               {rmError && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+                <div className="rounded-xl px-3 py-2 text-xs badge-danger">
                   {rmError}
                 </div>
               )}
@@ -483,7 +662,7 @@ export function ProductHubTab({
                 <button
                   type="submit"
                   disabled={ingesting || parsedPreview.length === 0}
-                  className="rounded-xl bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
+                  className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
                 >
                   {ingesting
                     ? 'Ingesting...'
@@ -497,12 +676,12 @@ export function ProductHubTab({
             {ROADMAP_QUARTERS.map((q) => {
               const items = roadmap.filter((r) => r.quarter === q);
               return (
-                <div key={q} className="rounded-2xl surface-card p-4">
+                <div key={q} className="rounded-3xl surface-card p-4">
                   <div className="mb-3 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-                    <span className="font-semibold text-xs uppercase tracking-wider text-[var(--text-primary)]">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
                       {q}
                     </span>
-                    <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
+                    <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-[var(--text-secondary)]">
                       {items.length}
                     </span>
                   </div>
@@ -512,27 +691,54 @@ export function ProductHubTab({
                         No items ingested for {q}.
                       </p>
                     ) : (
-                      items.map((item) => (
-                        <div
-                          key={item.id}
-                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-mono-tabular font-semibold text-[var(--accent)]">
-                              {item.code}
-                            </span>
-                            <span className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                              {item.status}
-                            </span>
+                      items.map((item) => {
+                        const linkedReqs = requests.filter(
+                          (req) =>
+                            item.linkedRequestIds.includes(req.id) ||
+                            req.linkedRoadmapId === item.id
+                        );
+                        return (
+                          <div
+                            key={item.id}
+                            className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-mono-tabular font-semibold text-[var(--accent)]">
+                                {item.code}
+                              </span>
+                              <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                                {item.status}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 font-semibold text-[var(--text-primary)]">
+                              {item.title}
+                            </div>
+                            {item.description &&
+                              item.description !== item.title && (
+                                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                                  {item.description}
+                                </p>
+                              )}
+                            <div className="mt-2 text-[11px] text-[var(--text-muted)]">
+                              {item.ownerTeam} · {item.sourceDoc}
+                            </div>
+                            {linkedReqs.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1 border-t border-[var(--border-subtle)] pt-2">
+                                {linkedReqs.map((lr) => (
+                                  <button
+                                    key={lr.id}
+                                    type="button"
+                                    onClick={() => onJumpToRequest(lr.id)}
+                                    className="rounded-full px-2 py-0.5 font-mono-tabular text-[10px] font-semibold badge-accent cursor-pointer"
+                                  >
+                                    {lr.displayId}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
-                          <div className="mt-1 font-medium text-[var(--text-primary)]">
-                            {item.title}
-                          </div>
-                          <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                            {item.ownerTeam} · {item.sourceDoc}
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -545,8 +751,8 @@ export function ProductHubTab({
       {/* 3. DECISION FRAMEWORK & SPRINT RANKING */}
       {subTab === 'framework' && (
         <div className="grid gap-5 lg:grid-cols-2">
-          <div className="rounded-2xl surface-card p-5 space-y-4">
-            <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 space-y-4 rounded-3xl surface-card p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
                   <Layers className="h-3.5 w-3.5" />
@@ -567,92 +773,192 @@ export function ProductHubTab({
                     setFwDesc(framework.description);
                     setFwCap(framework.sprintCapacityPoints);
                     setFwCriteria(framework.criteria);
+                    setFwError(null);
                     setEditingFw(true);
                   }}
-                  className="rounded-xl border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                 >
-                  Edit Weights
+                  Edit Framework
                 </button>
               )}
             </div>
 
             {editingFw ? (
               <form onSubmit={submitFramework} className="space-y-3">
-                <div className="grid gap-2 sm:grid-cols-3">
-                  <input
-                    type="text"
-                    value={fwName}
-                    onChange={(e) => setFwName(e.target.value)}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs sm:col-span-2"
-                  />
-                  <input
-                    type="number"
-                    min={5}
-                    max={200}
-                    value={fwCap}
-                    onChange={(e) => setFwCap(Number(e.target.value))}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-                <textarea
-                  rows={2}
-                  value={fwDesc}
-                  onChange={(e) => setFwDesc(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2 text-xs"
-                />
-                {fwCriteria.map((c, idx) => (
-                  <div
-                    key={c.id}
-                    className="grid gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 sm:grid-cols-4"
-                  >
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Framework Name
+                    </label>
                     <input
                       type="text"
-                      value={c.name}
-                      onChange={(e) =>
-                        setFwCriteria((prev) =>
-                          prev.map((x, i) =>
-                            i === idx ? { ...x, name: e.target.value } : x
-                          )
-                        )
-                      }
-                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs sm:col-span-3"
+                      value={fwName}
+                      onChange={(e) => setFwName(e.target.value)}
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
                     />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Capacity (pts)
+                    </label>
                     <input
                       type="number"
                       min={5}
-                      max={90}
-                      value={c.weight}
+                      max={200}
+                      value={fwCap}
+                      onChange={(e) => setFwCap(Number(e.target.value))}
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                    Description
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={fwDesc}
+                    onChange={(e) => setFwDesc(e.target.value)}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span
+                    className={`rounded-full px-3 py-1 font-mono-tabular text-xs font-semibold ${
+                      fwWeightTotal === 100 ? 'badge-success' : 'badge-warning'
+                    }`}
+                  >
+                    Weight Total: {fwWeightTotal}% / 100%
+                  </span>
+                  <button
+                    type="button"
+                    disabled={fwCriteria.length >= 8}
+                    onClick={() =>
+                      setFwCriteria((prev) => [
+                        ...prev,
+                        {
+                          id: `crit-${Date.now()}`,
+                          name: 'New Criterion',
+                          weight: 10,
+                          description: 'Describe how this criterion is scored.',
+                          scaleGuide: '90 High · 50 Medium · 20 Low',
+                        },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add Criterion ({fwCriteria.length}/8)
+                  </button>
+                </div>
+
+                {fwCriteria.map((c, idx) => (
+                  <div
+                    key={c.id}
+                    className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                        Criterion #{idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={fwCriteria.length <= 2}
+                        onClick={() =>
+                          setFwCriteria((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] disabled:opacity-40 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Remove
+                      </button>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-4">
+                      <input
+                        type="text"
+                        value={c.name}
+                        placeholder="Criterion name"
+                        onChange={(e) =>
+                          setFwCriteria((prev) =>
+                            prev.map((x, i) =>
+                              i === idx ? { ...x, name: e.target.value } : x
+                            )
+                          )
+                        }
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:col-span-3"
+                      />
+                      <input
+                        type="number"
+                        min={5}
+                        max={90}
+                        value={c.weight}
+                        onChange={(e) =>
+                          setFwCriteria((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? { ...x, weight: Number(e.target.value) }
+                                : x
+                            )
+                          )
+                        }
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={c.description}
+                      placeholder="Criterion description"
                       onChange={(e) =>
                         setFwCriteria((prev) =>
                           prev.map((x, i) =>
                             i === idx
-                              ? { ...x, weight: Number(e.target.value) }
+                              ? { ...x, description: e.target.value }
                               : x
                           )
                         )
                       }
-                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                    />
+                    <input
+                      type="text"
+                      value={c.scaleGuide}
+                      placeholder="Scoring guide (e.g., 90+ High · 50 Moderate)"
+                      onChange={(e) =>
+                        setFwCriteria((prev) =>
+                          prev.map((x, i) =>
+                            i === idx ? { ...x, scaleGuide: e.target.value } : x
+                          )
+                        )
+                      }
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
                     />
                   </div>
                 ))}
+
                 {fwError && (
-                  <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+                  <div className="rounded-xl px-3 py-2 text-xs badge-danger">
                     {fwError}
                   </div>
                 )}
+
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setEditingFw(false)}
-                    className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs cursor-pointer"
+                    className="rounded-full border border-[var(--border-subtle)] px-4 py-1.5 text-xs cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="rounded-lg bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
+                    disabled={fwSaving || fwWeightTotal !== 100}
+                    className="rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-45 cursor-pointer"
                   >
-                    Save Framework
+                    {fwSaving ? 'Saving...' : 'Save Framework'}
                   </button>
                 </div>
               </form>
@@ -661,13 +967,13 @@ export function ProductHubTab({
                 {framework.criteria.map((c) => (
                   <div
                     key={c.id}
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs"
+                    className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-xs"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-[var(--text-primary)]">
                         {c.name}
                       </span>
-                      <span className="font-mono-tabular font-semibold text-[var(--accent)]">
+                      <span className="rounded-full px-2.5 py-0.5 font-mono-tabular font-semibold badge-accent">
                         {c.weight}%
                       </span>
                     </div>
@@ -683,50 +989,58 @@ export function ProductHubTab({
             )}
           </div>
 
-          <div className="rounded-2xl surface-card p-5 space-y-3">
+          <div className="min-w-0 space-y-3 rounded-3xl surface-card p-5">
             <div>
               <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
                 Sprint Planning Candidate Ranking
               </h3>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                Open requests ranked automatically by weighted AI alignment &amp; framework score. Click any row to inspect or schedule.
+                Submitted, Under review, Backlog &amp; Planned requests ranked
+                automatically by AI alignment score (excludes In progress, Done,
+                Declined &amp; Withdrawn).
               </p>
             </div>
 
             <div className="space-y-2">
-              {sprintRanking.slice(0, 10).map((r, idx) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => onJumpToRequest(r.id)}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-left text-xs hover:border-[var(--accent)] cursor-pointer"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-tabular text-[var(--text-muted)]">
-                        #{idx + 1}
-                      </span>
-                      <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                        {r.displayId}
-                      </span>
-                      <span className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                        {r.team} · {r.status}
-                      </span>
+              {sprintRanking.length === 0 ? (
+                <p className="py-8 text-center text-xs text-[var(--text-muted)]">
+                  No candidate requests waiting for sprint selection.
+                </p>
+              ) : (
+                sprintRanking.slice(0, 10).map((r, idx) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => onJumpToRequest(r.id)}
+                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-left text-xs hover:border-[var(--accent)] cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-tabular text-[var(--text-muted)]">
+                          #{idx + 1}
+                        </span>
+                        <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                          {r.displayId}
+                        </span>
+                        <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                          {r.team} · {r.status}
+                        </span>
+                      </div>
+                      <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
+                        {r.title}
+                      </div>
                     </div>
-                    <div className="mt-1 truncate font-medium text-[var(--text-primary)]">
-                      {r.title}
+                    <div className="shrink-0 text-right">
+                      <div className="font-mono-tabular text-sm font-bold text-[var(--accent)]">
+                        {r.aiAssessment?.alignmentScore ?? 0}/100
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        {r.aiAssessment?.suggestedPriority ?? 'Unscored'}
+                      </div>
                     </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="font-mono-tabular text-sm font-semibold text-[var(--accent)]">
-                      {r.aiAssessment?.alignmentScore ?? 0}/100
-                    </div>
-                    <div className="text-[10px] text-[var(--text-muted)]">
-                      {r.aiAssessment?.suggestedPriority ?? 'Unscored'}
-                    </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                ))
+              )}
             </div>
           </div>
         </div>

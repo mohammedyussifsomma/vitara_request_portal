@@ -1,19 +1,29 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signOut,
   updateProfile,
 } from 'firebase/auth';
-import { ShieldCheck, X } from 'lucide-react';
+import { MailCheck, ShieldCheck, X } from 'lucide-react';
 import { extractErrorMessage } from '@/lib/api';
 import { firebaseAuth, googleProvider, hasFirebaseConfig } from '@/lib/firebase';
+import { ModalFrame } from './ModalFrame';
 
 interface AuthModalProps {
   open: boolean;
   onClose: () => void;
+}
+
+const ALLOWED_DOMAINS = ['@vitara.ag', '@sommalife.com'];
+
+function isAllowedWorkEmail(email: string): boolean {
+  const lower = email.trim().toLowerCase();
+  return ALLOWED_DOMAINS.some((domain) => lower.endsWith(domain));
 }
 
 export function AuthModal({ open, onClose }: AuthModalProps) {
@@ -23,8 +33,19 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [verificationSent, setVerificationSent] = useState(false);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!open) {
+      setMode('signin');
+      setName('');
+      setEmail('');
+      setPassword('');
+      setError(null);
+      setVerificationSent(false);
+      setLoading(false);
+    }
+  }, [open]);
 
   const handleGoogle = async () => {
     if (!firebaseAuth) return;
@@ -43,22 +64,52 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseAuth) return;
-    setLoading(true);
     setError(null);
+    setVerificationSent(false);
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (mode === 'signup' && !isAllowedWorkEmail(normalizedEmail)) {
+      setError(
+        'Self-registration requires a verified @vitara.ag or @sommalife.com work email.'
+      );
+      return;
+    }
+
+    setLoading(true);
     try {
       if (mode === 'signup') {
         const cred = await createUserWithEmailAndPassword(
           firebaseAuth,
-          email.trim(),
+          normalizedEmail,
           password
         );
         if (name.trim()) {
           await updateProfile(cred.user, { displayName: name.trim() });
+          await cred.user.reload();
         }
+        await sendEmailVerification(cred.user);
+        // Sign out unverified session so portal stays cleanly in Sandbox until verified
+        await signOut(firebaseAuth);
+        setVerificationSent(true);
       } else {
-        await signInWithEmailAndPassword(firebaseAuth, email.trim(), password);
+        const cred = await signInWithEmailAndPassword(
+          firebaseAuth,
+          normalizedEmail,
+          password
+        );
+        if (!cred.user.emailVerified) {
+          try {
+            await sendEmailVerification(cred.user);
+          } catch {
+            // Verification email may have been sent recently (rate-limited)
+          }
+          await signOut(firebaseAuth);
+          setVerificationSent(true);
+          return;
+        }
+        onClose();
       }
-      onClose();
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -67,151 +118,192 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl surface-card p-6 shadow-2xl">
-        <div className="flex items-start justify-between">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Hardened Firebase Auth
-            </div>
-            <h2 className="mt-2 font-serif-editorial text-2xl font-medium text-[var(--text-primary)]">
-              Sign in to VitaraRequestPortal
+    <ModalFrame
+      open={open}
+      onClose={onClose}
+      labelledBy="auth-modal-title"
+      maxWidthClass="max-w-md"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-success">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Verified Vitara Auth
+          </div>
+          <div className="mt-3 flex items-center gap-2.5">
+            <img
+              src="/brand/vitara-app-icon.png"
+              alt="Vitara icon"
+              className="h-8 w-8 rounded-lg"
+            />
+            <h2
+              id="auth-modal-title"
+              className="font-serif-editorial text-2xl font-medium text-[var(--text-primary)]"
+            >
+              Sign in to Vitara
             </h2>
-            <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Real data writes are enforced by server-verified Firebase Auth &amp; Custom Claims RBAC.
+          </div>
+          <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
+            Live data access requires a verified @vitara.ag / @sommalife.com
+            account or a Super Admin role assignment.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close sign in dialog"
+          className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {!hasFirebaseConfig ? (
+        <div className="mt-4 rounded-xl p-3 text-xs badge-warning">
+          Firebase config missing. Continue using Interactive Sandbox Mode.
+        </div>
+      ) : verificationSent ? (
+        <div className="mt-5 space-y-4">
+          <div className="rounded-2xl p-4 text-xs badge-success space-y-2">
+            <div className="flex items-center gap-2 font-semibold">
+              <MailCheck className="h-4 w-4 shrink-0" />
+              Verification email sent to {email.trim()}
+            </div>
+            <p className="leading-relaxed">
+              Click the verification link in your inbox, then sign in again to
+              activate live Firestore access.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="w-full rounded-full bg-[var(--pill-active-bg)] px-4 py-2.5 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
           >
-            <X className="h-4 w-4" />
+            Done
           </button>
         </div>
-
-        {!hasFirebaseConfig ? (
-          <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
-            Firebase config missing. Continue using Interactive Sandbox Mode.
-          </div>
-        ) : (
-          <div className="mt-5 space-y-4">
-            <button
-              type="button"
-              disabled={loading}
-              onClick={handleGoogle}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--pill-active-bg)] px-4 py-2.5 text-sm font-medium text-[var(--pill-active-text)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
-            >
-              Continue with Google (@vitara.ag / Google)
-            </button>
-
-            <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
-              <div className="h-px flex-1 bg-[var(--border-subtle)]" />
-              <span>or use email &amp; password</span>
-              <div className="h-px flex-1 bg-[var(--border-subtle)]" />
-            </div>
-
-            <div className="flex rounded-lg bg-[var(--bg-elevated)] p-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setMode('signin')}
-                className={`flex-1 rounded-md py-1.5 font-medium transition-colors cursor-pointer ${
-                  mode === 'signin'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                    : 'text-[var(--text-muted)]'
-                }`}
-              >
-                Sign in
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('signup')}
-                className={`flex-1 rounded-md py-1.5 font-medium transition-colors cursor-pointer ${
-                  mode === 'signup'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                    : 'text-[var(--text-muted)]'
-                }`}
-              >
-                Create account
-              </button>
-            </div>
-
-            <form onSubmit={handleEmailSubmit} className="space-y-3">
-              {mode === 'signup' && (
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    Full name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Mohammed Yussif"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                  />
-                </div>
-              )}
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Work email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@vitara.ag"
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-
-              {error && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
-                  {error}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
-              >
-                {loading
-                  ? 'Authenticating...'
-                  : mode === 'signin'
-                    ? 'Sign in with Email'
-                    : 'Create Account'}
-              </button>
-            </form>
-          </div>
-        )}
-
-        <div className="mt-4 border-t border-[var(--border-subtle)] pt-3 text-center">
+      ) : (
+        <div className="mt-5 space-y-4">
           <button
             type="button"
-            onClick={onClose}
-            className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            disabled={loading}
+            onClick={handleGoogle}
+            className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--pill-active-bg)] px-4 py-2.5 text-sm font-semibold text-[var(--pill-active-text)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
-            Stay in isolated Interactive Sandbox Mode
+            Continue with Google (@vitara.ag)
           </button>
+
+          <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+            <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+            <span>or use work email &amp; password</span>
+            <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+          </div>
+
+          <div className="flex rounded-xl bg-[var(--bg-elevated)] p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signin');
+                setError(null);
+              }}
+              className={`flex-1 rounded-lg py-1.5 font-semibold transition-colors cursor-pointer ${
+                mode === 'signin'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-muted)]'
+              }`}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signup');
+                setError(null);
+              }}
+              className={`flex-1 rounded-lg py-1.5 font-semibold transition-colors cursor-pointer ${
+                mode === 'signup'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-muted)]'
+              }`}
+            >
+              Create account
+            </button>
+          </div>
+
+          <form onSubmit={handleEmailSubmit} className="space-y-3">
+            {mode === 'signup' && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                  Full name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Mohammed Yussif"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            )}
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                Work email (@vitara.ag or @sommalife.com)
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@vitara.ag"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                Password
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+
+            {error && (
+              <div className="rounded-xl px-3 py-2 text-xs badge-danger">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+            >
+              {loading
+                ? 'Authenticating...'
+                : mode === 'signin'
+                  ? 'Sign in with Email'
+                  : 'Create Verified Account'}
+            </button>
+          </form>
         </div>
+      )}
+
+      <div className="mt-4 border-t border-[var(--border-subtle)] pt-3 text-center">
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          Stay in isolated Interactive Sandbox Mode
+        </button>
       </div>
-    </div>
+    </ModalFrame>
   );
 }
