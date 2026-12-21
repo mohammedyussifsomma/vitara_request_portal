@@ -260,6 +260,26 @@ body {
   color: var(--accent);
 }
 
+.badge-neutral {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.toast-success {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--status-success-border);
+  border-left: 4px solid var(--accent);
+  color: var(--status-success-text);
+}
+
+.toast-danger {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--status-danger-border);
+  border-left: 4px solid var(--status-danger-text);
+  color: var(--status-danger-text);
+}
+
 /* Custom sleek green range slider for AI Alignment Score in Tier-2 header */
 input[type='range'].vitara-range {
   -webkit-appearance: none;
@@ -288,4 +308,161 @@ input[type='range'].vitara-range::-moz-range-thumb {
   background: var(--header-accent);
   border: 2px solid var(--header-bg);
   cursor: pointer;
+}
+
+/* ==========================================================================
+   Motion & Micro-Animations (Hardware-accelerated, Reduced-motion safe)
+   ========================================================================== */
+
+@keyframes vitara-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vitara-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes vitara-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes vitara-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) translateY(0);
+  }
+}
+
+@keyframes vitara-tooltip-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes vitara-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vitara-pulse-soft {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(82, 229, 143, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(82, 229, 143, 0);
+  }
+}
+
+.animate-tab-enter {
+  animation: vitara-fade-up 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-modal-backdrop {
+  animation: vitara-backdrop-in 180ms ease-out both;
+}
+
+.animate-modal-panel {
+  animation: vitara-scale-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-drawer-in {
+  animation: vitara-drawer-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tooltip-pop {
+  animation: vitara-tooltip-pop 140ms ease-out both;
+}
+
+.animate-toast-in {
+  animation: vitara-toast-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-pulse-soft {
+  animation: vitara-pulse-soft 2.6s ease-in-out infinite;
+}
+
+.card-interactive {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+
+.card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-border);
+  box-shadow: 0 12px 26px -14px rgba(10, 40, 24, 0.32);
+}
+
+.btn-tactile {
+  transition:
+    transform 140ms ease,
+    opacity 140ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.btn-tactile:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.bar-fill-transition {
+  transition:
+    width 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 200ms ease,
+    opacity 160ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-tab-enter,
+  .animate-modal-backdrop,
+  .animate-modal-panel,
+  .animate-drawer-in,
+  .animate-tooltip-pop,
+  .animate-toast-in,
+  .animate-pulse-soft {
+    animation: none !important;
+  }
+
+  .card-interactive,
+  .btn-tactile,
+  .bar-fill-transition {
+    transition: none !important;
+  }
 }

@@ -149,8 +149,8 @@ export function OnboardingChecklist({
                   You&rsquo;re all set up as {roleLabel}!
                 </p>
                 <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                  You can replay the interactive tour anytime from the ? icon in
-                  the top header.
+                  You can replay the interactive tour anytime from the account
+                  menu in the top-right header.
                 </p>
               </div>
               <div className="flex items-center gap-2">

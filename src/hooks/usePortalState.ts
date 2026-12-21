@@ -449,7 +449,6 @@ export function usePortalState() {
         liveUnit,
         (items) => {
           setLiveRequests(items);
-          setErrorBanner(null);
         },
         onSubErr
       ),
@@ -542,7 +541,7 @@ export function usePortalState() {
     const id = `sandbox-${Date.now()}`;
     const displayId = `REQ-${String(seq).padStart(3, '0')}`;
     const requesterName = input.requesterNameOverride || persona.displayName;
-    const aiAssessment = computeDeterministicAlignment(
+    const rawAiAssessment = computeDeterministicAlignment(
       {
         title: input.title,
         problem: input.problem,
@@ -556,11 +555,41 @@ export function usePortalState() {
       now
     );
 
+    const detectedUnits = sandboxAiSettings.autoDetectImpactedUnits
+      ? rawAiAssessment.impactedUnits
+      : [];
+    const complianceRisk = sandboxAiSettings.autoFlagCompliance
+      ? rawAiAssessment.complianceRisk
+      : false;
+    const complianceHint = sandboxAiSettings.autoFlagCompliance
+      ? rawAiAssessment.complianceHint
+      : null;
+
+    const aiAssessment = sandboxAiSettings.autoScoreOnSubmit
+      ? {
+          ...rawAiAssessment,
+          impactedUnits: detectedUnits,
+          complianceRisk,
+          complianceHint,
+        }
+      : {
+          ...rawAiAssessment,
+          alignmentScore: 50,
+          alignmentTier: 'Moderate' as const,
+          matchedPriorities: [],
+          suggestedPriority: 'Not yet assigned',
+          impactedUnits: detectedUnits,
+          complianceRisk,
+          complianceHint,
+          rationale: 'Auto-scoring disabled in AI Assistant settings.',
+          engine: 'Manual Intake',
+        };
+
     const impactedUnitNames = Array.from(
       new Set<TeamName>([
         input.team,
         ...input.impactedUnits,
-        ...aiAssessment.impactedUnits,
+        ...detectedUnits,
       ])
     ).slice(0, MAX_IMPACTED_UNITS);
 
@@ -937,7 +966,9 @@ export function usePortalState() {
     if (!existing) throw new Error('Request not found.');
     const canWithdraw =
       existing.requesterUid === persona.uid ||
-      (isAdmin && existing.requesterUid === 'google-form-intake');
+      (isAdmin &&
+        (existing.requesterUid === 'google-form-intake' ||
+          existing.requesterUid === 'google-chat-intake'));
     if (!canWithdraw) {
       throw new Error('Only the original requester can withdraw this request.');
     }
@@ -1647,6 +1678,7 @@ export function usePortalState() {
       setSandboxVision((prev) => ({
         ...prev,
         documentTitle: title,
+        documentContent: `# ${title}\n\nImported from Google Docs in Preview mode.\nSource: ${input.docUrl}`,
         externalDocUrl: input.docUrl,
         updatedAt: nowIso,
         updatedBy: persona.displayName,
@@ -1744,22 +1776,25 @@ export function usePortalState() {
     };
   };
 
-  const analyzeReportedIssues = async (input: {
-    env: IssuesEnvironment;
-    days: number;
-    limit?: number;
-    includeStorageAudit?: boolean;
-  }): Promise<IssuesAnalysisReport> => {
-    if (!canViewFieldIssues) {
-      throw new Error(
-        'Access denied: Field Issues is restricted to Admins or team members granted access.'
-      );
-    }
-    if (isLive) {
-      return api.analyzeReportedIssues(input);
-    }
-    return buildSandboxIssuesReport(input.env, input.days);
-  };
+  const analyzeReportedIssues = useCallback(
+    async (input: {
+      env: IssuesEnvironment;
+      days: number;
+      limit?: number;
+      includeStorageAudit?: boolean;
+    }): Promise<IssuesAnalysisReport> => {
+      if (!canViewFieldIssues) {
+        throw new Error(
+          'Access denied: Field Issues is restricted to Admins or team members granted access.'
+        );
+      }
+      if (isLive) {
+        return api.analyzeReportedIssues(input);
+      }
+      return buildSandboxIssuesReport(input.env, input.days);
+    },
+    [canViewFieldIssues, isLive]
+  );
 
   const signOutUser = async () => {
     if (firebaseAuth) {

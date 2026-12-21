@@ -73,7 +73,7 @@ export function ModalFrame({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm animate-modal-backdrop sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -86,7 +86,7 @@ export function ModalFrame({
         aria-modal="true"
         aria-labelledby={labelledBy}
         tabIndex={-1}
-        className={`max-h-[90vh] w-full ${maxWidthClass} overflow-y-auto rounded-3xl surface-card p-5 shadow-2xl outline-none sm:p-6`}
+        className={`max-h-[90vh] w-full ${maxWidthClass} overflow-y-auto rounded-3xl surface-card p-5 shadow-2xl outline-none animate-modal-panel sm:p-6`}
       >
         {children}
       </div>

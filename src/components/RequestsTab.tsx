@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Bell,
   BellOff,
   Bookmark,
@@ -25,10 +26,24 @@ import {
   X,
 } from 'lucide-react';
 import { exportPortalWorkbook } from '@/domain/excelUtils';
+import {
+  getAlignmentTierExplanation,
+  getConceptExplanation,
+  getSignalExplanation,
+  getStatusExplanation,
+  getTimingExplanation,
+} from '@/domain/explanations';
+import {
+  translatePriority,
+  translateStatus,
+  translateTeam,
+  translateTier,
+} from '@/domain/i18n';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import {
   REQUEST_STATUSES,
   ROLE_LABELS,
+  TEAMS,
   type AiSettings,
   type HistoryEntry,
   type PrdDocument,
@@ -44,7 +59,16 @@ import type { ActivePersona } from '@/hooks/usePortalState';
 import { subscribeToHistory } from '@/lib/api';
 import { draftPrdWithFirebaseAi } from '@/lib/firebaseAi';
 import { GlossaryFooter } from './GlossaryFooter';
+import { HelpTooltip, InfoHint } from './HelpTooltip';
+import { useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
+import {
+  DonutChart,
+  RequestLifecycleDiagram,
+  SegmentedPillSummaryGrid,
+  StackedCapsuleChart,
+  VITARA_CHART_GRADIENTS,
+} from './PortalCharts';
 
 interface RequestsTabProps {
   requests: RequestRecord[];
@@ -68,6 +92,7 @@ interface RequestsTabProps {
   statusFilter: 'ALL' | RequestStatus;
   minAiScore: number;
   onStatusFilterChange: (s: 'ALL' | RequestStatus) => void;
+  onTeamFilterChange?: (team: 'ALL' | string) => void;
   onResetTopFilters: () => void;
   onOpenSubmitModal: () => void;
   requestedSignal?: {
@@ -112,16 +137,6 @@ type OpSignal =
 
 type SortMode = 'updated' | 'ai_score' | 'newest' | 'needs_update';
 
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
 function scoreBadgeClass(score: number): string {
   if (score >= 75) return 'badge-success';
   if (score >= 52) return 'badge-info';
@@ -159,6 +174,7 @@ export function RequestsTab({
   statusFilter,
   minAiScore,
   onStatusFilterChange,
+  onTeamFilterChange,
   onResetTopFilters,
   onOpenSubmitModal,
   requestedSignal,
@@ -172,7 +188,9 @@ export function RequestsTab({
   onDraftPrd,
   onError,
 }: RequestsTabProps) {
+  const { lang, t, formatDate } = useLanguage();
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [showCharts, setShowCharts] = useState(true);
   const [sortBy, setSortBy] = useState<SortMode>('updated');
   const [selectedSignals, setSelectedSignals] = useState<OpSignal[]>([]);
   const [selectedStatuses, setSelectedStatuses] = useState<RequestStatus[]>([]);
@@ -223,6 +241,14 @@ export function RequestsTab({
     return () => unsub();
   }, [selectedRequest, isLive, onError]);
 
+  const needsUpdateMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeNeedsUpdate>>();
+    for (const r of requests) {
+      map.set(r.id, computeNeedsUpdate(r));
+    }
+    return map;
+  }, [requests]);
+
   const counts = useMemo(() => {
     const byStatus: Record<string, number> = {};
     for (const s of REQUEST_STATUSES) byStatus[s] = 0;
@@ -234,7 +260,7 @@ export function RequestsTab({
 
     for (const r of requests) {
       byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
-      if (computeNeedsUpdate(r).needed) needsUpdate += 1;
+      if (needsUpdateMap.get(r.id)?.needed) needsUpdate += 1;
       if (r.complianceCheck) compliance += 1;
       if (r.watchers.includes(persona.uid)) watching += 1;
       if (r.requesterUid === persona.uid) mine += 1;
@@ -254,7 +280,137 @@ export function RequestsTab({
       unitCheck,
       mine,
     };
-  }, [requests, persona]);
+  }, [requests, persona, needsUpdateMap]);
+
+  const statusSegments = useMemo(() => {
+    const colors: Record<RequestStatus, { from: string; to: string }> = {
+      Submitted: { from: '#475569', to: '#94a3b8' },
+      'Under review': { from: '#d97706', to: '#fbbf24' },
+      Backlog: { from: '#0284c7', to: '#7dd3fc' },
+      Planned: { from: '#0f766e', to: '#2dd4bf' },
+      'In progress': { from: '#65a30d', to: '#bef264' },
+      Done: { from: '#15803d', to: '#4ade80' },
+      Declined: { from: '#e11d48', to: '#fda4af' },
+      Withdrawn: { from: '#57534e', to: '#a8a29e' },
+    };
+    return REQUEST_STATUSES.map((s) => ({
+      key: s,
+      label: translateStatus(s, lang),
+      value: counts.byStatus[s] ?? 0,
+      colorFrom: colors[s].from,
+      colorTo: colors[s].to,
+      hint: getStatusExplanation(s, lang).body,
+    }));
+  }, [counts, lang]);
+
+  const teamColumns = useMemo(() => {
+    return TEAMS.map((team) => {
+      const teamReqs = requests.filter((r) => r.team === team);
+      const open = teamReqs.filter(
+        (r) => isOpenStatus(r.status) && !needsUpdateMap.get(r.id)?.needed
+      ).length;
+      const review = teamReqs.filter(
+        (r) => needsUpdateMap.get(r.id)?.needed
+      ).length;
+      const done = teamReqs.filter((r) => r.status === 'Done').length;
+      const shortMap: Record<string, string> = {
+        Logistics: 'Logi',
+        Finance: 'Fin',
+        Ops: 'Ops',
+        BD: 'BD',
+        Conservation: 'Consv',
+        'Product Committee': 'Prod',
+        Engineering: 'Eng',
+        Other: 'Other',
+      };
+      return {
+        key: team,
+        label: translateTeam(team, lang),
+        shortLabel: shortMap[team] ?? team.slice(0, 5),
+        values: { open, review, done },
+        total: teamReqs.length,
+        hint:
+          lang === 'fr'
+            ? `Cliquez pour filtrer les demandes de ${translateTeam(team, 'fr')}.`
+            : `Click to filter requests owned by ${team}.`,
+      };
+    }).filter((c) => c.total > 0);
+  }, [requests, needsUpdateMap, lang]);
+
+  const tierSummaryCards = useMemo(() => {
+    const tiers: Array<{
+      tier: 'Strong' | 'Moderate' | 'Low' | 'Misaligned';
+      label: string;
+      hint: string;
+    }> = [
+      {
+        tier: 'Strong',
+        label: lang === 'fr' ? 'Alignement fort' : 'Strong Match',
+        hint: getAlignmentTierExplanation('Strong', lang).body,
+      },
+      {
+        tier: 'Moderate',
+        label: lang === 'fr' ? 'Alignement modéré' : 'Moderate Match',
+        hint: getAlignmentTierExplanation('Moderate', lang).body,
+      },
+      {
+        tier: 'Low',
+        label: lang === 'fr' ? 'Alignement faible' : 'Low Match',
+        hint: getAlignmentTierExplanation('Low', lang).body,
+      },
+      {
+        tier: 'Misaligned',
+        label: lang === 'fr' ? 'À préciser' : 'Needs Clarity',
+        hint: getAlignmentTierExplanation('Misaligned', lang).body,
+      },
+    ];
+    const total = Math.max(1, requests.length);
+    return tiers.map((item) => {
+      const items = requests.filter(
+        (r) => (r.aiAssessment?.alignmentTier ?? 'Misaligned') === item.tier
+      );
+      const committed = items.filter((r) => r.timingType === 'committed').length;
+      const provisional = items.filter(
+        (r) => r.timingType === 'provisional'
+      ).length;
+      const unestimated = items.filter(
+        (r) => r.timingType === 'not_estimated'
+      ).length;
+      return {
+        key: item.tier,
+        title: item.label,
+        subtitle:
+          lang === 'fr'
+            ? `${Math.round((items.length / total) * 100)} % des demandes`
+            : `${Math.round((items.length / total) * 100)}% of all requests`,
+        totalValue: items.length,
+        hint: item.hint,
+        segments: [
+          {
+            key: 'committed',
+            label: lang === 'fr' ? 'Confirmée' : 'Committed',
+            value: committed,
+            colorFrom: VITARA_CHART_GRADIENTS[0].from,
+            colorTo: VITARA_CHART_GRADIENTS[0].to,
+          },
+          {
+            key: 'provisional',
+            label: lang === 'fr' ? 'Estimée' : 'Estimated',
+            value: provisional,
+            colorFrom: VITARA_CHART_GRADIENTS[2].from,
+            colorTo: VITARA_CHART_GRADIENTS[2].to,
+          },
+          {
+            key: 'unestimated',
+            label: lang === 'fr' ? 'Non estimée' : 'Unestimated',
+            value: unestimated,
+            colorFrom: VITARA_CHART_GRADIENTS[7].from,
+            colorTo: VITARA_CHART_GRADIENTS[7].to,
+          },
+        ],
+      };
+    });
+  }, [requests, lang]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -277,7 +433,7 @@ export function RequestsTab({
       }
 
       for (const sig of selectedSignals) {
-        if (sig === 'needs_update' && !computeNeedsUpdate(r).needed)
+        if (sig === 'needs_update' && !needsUpdateMap.get(r.id)?.needed)
           return false;
         if (sig === 'compliance' && !r.complianceCheck) return false;
         if (sig === 'watching' && !r.watchers.includes(persona.uid))
@@ -313,8 +469,8 @@ export function RequestsTab({
         return b.createdAt.localeCompare(a.createdAt);
       }
       if (sortBy === 'needs_update') {
-        const aNeed = computeNeedsUpdate(a).needed ? 1 : 0;
-        const bNeed = computeNeedsUpdate(b).needed ? 1 : 0;
+        const aNeed = needsUpdateMap.get(a.id)?.needed ? 1 : 0;
+        const bNeed = needsUpdateMap.get(b.id)?.needed ? 1 : 0;
         if (aNeed !== bNeed) return bNeed - aNeed;
         return b.updatedAt.localeCompare(a.updatedAt);
       }
@@ -330,6 +486,7 @@ export function RequestsTab({
     search,
     persona,
     sortBy,
+    needsUpdateMap,
   ]);
 
   const hasActiveFilters =
@@ -420,6 +577,8 @@ export function RequestsTab({
       'ID',
       'Title',
       'Team',
+      'Priority',
+      'Problem',
       'Impacted Units',
       'Requester',
       'Status',
@@ -433,6 +592,8 @@ export function RequestsTab({
         r.displayId,
         r.title,
         r.team,
+        r.priority,
+        r.problem,
         r.impactedUnitNames.join('; '),
         r.requesterName,
         r.status,
@@ -535,27 +696,29 @@ export function RequestsTab({
 
               <div>
                 <h2 className="font-serif-editorial text-xl font-medium leading-snug">
-                  Track every Vitara request honestly
+                  {t('sidebarHeadline')}
                 </h2>
                 <p
                   className="mt-1.5 text-xs leading-relaxed"
                   style={{ color: 'var(--cta-muted)' }}
                 >
-                  {openCount} open · {needsUpdateCount} needing timing review
+                  {lang === 'fr'
+                    ? `${openCount} ouvertes · ${needsUpdateCount} à actualiser`
+                    : `${openCount} open · ${needsUpdateCount} needing timing review`}
                 </p>
               </div>
 
               <button
                 type="button"
                 onClick={onOpenSubmitModal}
-                className="flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-bold transition-transform hover:scale-[1.01] cursor-pointer"
+                className="flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-bold transition-transform hover:scale-[1.01] btn-tactile cursor-pointer"
                 style={{
                   backgroundColor: 'var(--cta-btn-bg)',
                   color: 'var(--cta-btn-text)',
                 }}
               >
                 <Plus className="h-4 w-4" />
-                Submit new request
+                {t('submitNewRequest')}
               </button>
 
               {onOpenTutorial && (
@@ -565,7 +728,7 @@ export function RequestsTab({
                   className="flex w-full items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-[11px] font-semibold text-white/90 transition-colors hover:bg-white/10 cursor-pointer"
                 >
                   <HelpCircle className="h-3.5 w-3.5 text-[#52e58f]" />
-                  Take a 60-sec portal tour
+                  {t('takeTour')}
                 </button>
               )}
             </div>
@@ -581,7 +744,7 @@ export function RequestsTab({
               >
                 <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  Filters
+                  {t('filters')}
                 </span>
                 <span className="text-[var(--text-muted)] lg:hidden">
                   {mobileFiltersOpen ? (
@@ -598,7 +761,7 @@ export function RequestsTab({
                   className="ml-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Reset
+                  {t('reset')}
                 </button>
               )}
             </div>
@@ -611,65 +774,73 @@ export function RequestsTab({
               {/* Operational Signals Checkboxes */}
               <div>
                 <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Operational Signals
+                  {t('opSignals')}
                 </div>
                 <div className="space-y-2">
                   {(
                     [
                       {
                         key: 'needs_update',
-                        label: 'Needs an update',
+                        label: t('sigNeedsUpdate'),
                         count: counts.needsUpdate,
                       },
                       {
                         key: 'unit_check',
-                        label: 'Unit Lead check',
+                        label: t('sigUnitCheck'),
                         count: counts.unitCheck,
                       },
                       {
                         key: 'compliance',
-                        label: 'Compliance flag',
+                        label: t('sigCompliance'),
                         count: counts.compliance,
                       },
                       {
                         key: 'watching',
-                        label: 'Watching',
+                        label: t('sigWatching'),
                         count: counts.watching,
                       },
                       {
                         key: 'mine',
-                        label: 'My requests',
+                        label: t('sigMine'),
                         count: counts.mine,
                       },
                     ] as Array<{ key: OpSignal; label: string; count: number }>
                   ).map((item) => {
                     const checked = selectedSignals.includes(item.key);
+                    const sigExp = getSignalExplanation(item.key, lang);
                     return (
-                      <label
+                      <div
                         key={item.key}
-                        className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
-                        <span className="flex items-center gap-2.5">
+                        <label className="flex min-w-0 flex-1 items-center gap-2.5 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleSignal(item.key)}
-                            className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent)] cursor-pointer"
+                            className="h-4 w-4 shrink-0 rounded border-[var(--border-strong)] accent-[var(--accent)] cursor-pointer"
                           />
                           <span
-                            className={
+                            className={`truncate ${
                               checked
                                 ? 'font-semibold text-[var(--text-primary)]'
                                 : ''
-                            }
+                            }`}
                           >
                             {item.label}
                           </span>
-                        </span>
-                        <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                          {item.count}
-                        </span>
-                      </label>
+                        </label>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <InfoHint
+                            title={sigExp.title}
+                            content={sigExp.body}
+                            placement="right"
+                          />
+                          <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                            {item.count}
+                          </span>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -678,41 +849,49 @@ export function RequestsTab({
               {/* Request Status Checkboxes */}
               <div className="border-t border-[var(--border-subtle)] pt-4">
                 <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Lifecycle Status
+                  {t('lifecycleStatus')}
                 </div>
                 <div className="space-y-2">
                   {REQUEST_STATUSES.map((s) => {
                     const checked =
                       statusFilter === s || selectedStatuses.includes(s);
+                    const statusExp = getStatusExplanation(s, lang);
                     return (
-                      <label
+                      <div
                         key={s}
-                        className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
-                        <span className="flex items-center gap-2.5">
+                        <label className="flex min-w-0 flex-1 items-center gap-2.5 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleSidebarStatus(s)}
-                            className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent)] cursor-pointer"
+                            className="h-4 w-4 shrink-0 rounded border-[var(--border-strong)] accent-[var(--accent)] cursor-pointer"
                           />
                           <span
-                            className={`h-2 w-2 rounded-full ${STATUS_DOT[s]}`}
+                            className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[s]}`}
                           />
                           <span
-                            className={
+                            className={`truncate ${
                               checked
                                 ? 'font-semibold text-[var(--text-primary)]'
                                 : ''
-                            }
+                            }`}
                           >
-                            {s}
+                            {translateStatus(s, lang)}
                           </span>
-                        </span>
-                        <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                          {counts.byStatus[s] ?? 0}
-                        </span>
-                      </label>
+                        </label>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <InfoHint
+                            title={statusExp.title}
+                            content={statusExp.body}
+                            placement="right"
+                          />
+                          <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                            {counts.byStatus[s] ?? 0}
+                          </span>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -727,7 +906,7 @@ export function RequestsTab({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <h1 className="font-serif-editorial text-2xl font-medium tracking-tight text-[var(--text-primary)] sm:text-3xl">
-                Tracked requests
+                {t('trackedRequests')}
               </h1>
               <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-0.5 font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
                 {filtered.length}
@@ -735,47 +914,68 @@ export function RequestsTab({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {/* Charts & Diagrams Toggle */}
+              <HelpTooltip
+                title={getConceptExplanation('charts_insights', lang).title}
+                content={getConceptExplanation('charts_insights', lang).body}
+                placement="bottom"
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowCharts((v) => !v)}
+                  aria-pressed={showCharts}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold btn-tactile cursor-pointer ${
+                    showCharts
+                      ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <BarChart3 className="h-3.5 w-3.5" />
+                  {t('chartsToggle')}
+                </button>
+              </HelpTooltip>
+
               {/* Cards / Table Switcher */}
               <div className="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => setViewMode('cards')}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold btn-tactile cursor-pointer ${
                     viewMode === 'cards'
                       ? 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
-                  Cards
+                  {t('cardsView')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setViewMode('table')}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold btn-tactile cursor-pointer ${
                     viewMode === 'table'
                       ? 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <Table2 className="h-3.5 w-3.5" />
-                  Table
+                  {t('tableView')}
                 </button>
               </div>
 
               {/* Sort Dropdown */}
               <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs">
-                <span className="text-[var(--text-muted)]">Sort by:</span>
+                <span className="text-[var(--text-muted)]">{t('sortBy')}</span>
                 <select
                   aria-label="Sort requests"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortMode)}
                   className="bg-transparent font-semibold text-[var(--text-primary)] outline-none cursor-pointer"
                 >
-                  <option value="updated">Last updated</option>
-                  <option value="ai_score">Highest AI score</option>
-                  <option value="newest">Newest submitted</option>
-                  <option value="needs_update">Needs update first</option>
+                  <option value="updated">{t('sortUpdated')}</option>
+                  <option value="ai_score">{t('sortAiScore')}</option>
+                  <option value="newest">{t('sortNewest')}</option>
+                  <option value="needs_update">{t('sortNeedsUpdate')}</option>
                 </select>
               </div>
 
@@ -787,14 +987,14 @@ export function RequestsTab({
                     className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Export CSV
+                    {t('exportCsv')}
                   </button>
 
                   <button
                     type="button"
                     onClick={() =>
                       void exportPortalWorkbook(
-                        requests,
+                        filtered,
                         roadmap,
                         vision
                       ).catch(onError)
@@ -802,22 +1002,118 @@ export function RequestsTab({
                     className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Excel (.xlsx)
+                    {t('exportExcel')}
                   </button>
                 </>
               )}
             </div>
           </div>
 
+          {/* Interactive Charts & Diagrams Panel */}
+          {showCharts && (
+            <div className="space-y-4 animate-tab-enter">
+              <RequestLifecycleDiagram
+                total={requests.length}
+                byStatus={counts.byStatus}
+                unitCheckCount={counts.unitCheck}
+                activeStatus={
+                  statusFilter !== 'ALL'
+                    ? statusFilter
+                    : selectedStatuses.length === 1
+                      ? selectedStatuses[0]
+                      : null
+                }
+                onSelectStatus={(s) =>
+                  onStatusFilterChange(statusFilter === s ? 'ALL' : s)
+                }
+                onSelectUnitCheck={() => toggleSignal('unit_check')}
+              />
+
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+                <div className="xl:col-span-5">
+                  <DonutChart
+                    title={t('chartStatusTitle')}
+                    subtitle={t('chartStatusSub')}
+                    helpTitle={
+                      lang === 'fr' ? 'Répartition par statut' : 'Status Breakdown'
+                    }
+                    helpText={
+                      lang === 'fr'
+                        ? 'Répartition de l’ensemble des demandes suivies selon leur étape actuelle.'
+                        : 'Shows how all tracked requests are distributed across delivery stages.'
+                    }
+                    centerValue={requests.length}
+                    centerLabel={t('totalRequestsLabel')}
+                    segments={statusSegments}
+                    activeKey={statusFilter !== 'ALL' ? statusFilter : null}
+                    onSelectSegment={(k) => {
+                      const st = k as RequestStatus;
+                      onStatusFilterChange(statusFilter === st ? 'ALL' : st);
+                    }}
+                  />
+                </div>
+
+                <div className="xl:col-span-7">
+                  <StackedCapsuleChart
+                    title={t('chartTeamTitle')}
+                    subtitle={t('chartTeamSub')}
+                    helpTitle={
+                      lang === 'fr'
+                        ? 'Charge par équipe'
+                        : 'Team Workload Overview'
+                    }
+                    helpText={
+                      lang === 'fr'
+                        ? 'Chaque colonne indique les demandes dans les temps, à revoir ou terminées. Cliquez pour filtrer.'
+                        : "Each capsule column shows a team's request volume split into on-track open work, items needing an update, and completed requests. Click any column to filter."
+                    }
+                    series={[
+                      {
+                        key: 'open',
+                        label: lang === 'fr' ? 'Dans les temps' : 'On-track open',
+                        colorFrom: VITARA_CHART_GRADIENTS[1].from,
+                        colorTo: VITARA_CHART_GRADIENTS[1].to,
+                      },
+                      {
+                        key: 'review',
+                        label: t('updateNeededBadge'),
+                        colorFrom: VITARA_CHART_GRADIENTS[4].from,
+                        colorTo: VITARA_CHART_GRADIENTS[4].to,
+                      },
+                      {
+                        key: 'done',
+                        label: translateStatus('Done', lang),
+                        colorFrom: VITARA_CHART_GRADIENTS[0].from,
+                        colorTo: VITARA_CHART_GRADIENTS[0].to,
+                      },
+                    ]}
+                    columns={teamColumns}
+                    activeColumnKey={teamFilter !== 'ALL' ? teamFilter : null}
+                    onSelectColumn={(team) =>
+                      onTeamFilterChange?.(teamFilter === team ? 'ALL' : team)
+                    }
+                  />
+                </div>
+              </div>
+
+              <SegmentedPillSummaryGrid
+                title={t('chartTierTitle')}
+                subtitle={t('chartTierSub')}
+                helpTitle={getConceptExplanation('ai_score', lang).title}
+                helpText={getConceptExplanation('ai_score', lang).body}
+                items={tierSummaryCards}
+              />
+            </div>
+          )}
+
           {/* Empty State with Clear All Filters CTA */}
           {filtered.length === 0 ? (
             <div className="rounded-3xl surface-card px-6 py-14 text-center">
               <p className="text-sm font-medium text-[var(--text-primary)]">
-                No requests match the current filters.
+                {t('emptyRequests')}
               </p>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Try broadening your search, lowering the minimum AI alignment
-                slider, or clearing filters.
+                {t('emptyRequestsSub')}
               </p>
               {hasActiveFilters && (
                 <button
@@ -826,7 +1122,7 @@ export function RequestsTab({
                   className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Clear all filters
+                  {t('clearAllFilters')}
                 </button>
               )}
             </div>
@@ -834,7 +1130,8 @@ export function RequestsTab({
             /* 3-COLUMN PASTEL GREEN CARD GRID (Reference Layout) */
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {filtered.map((req) => {
-                const staleness = computeNeedsUpdate(req);
+                const staleness =
+                  needsUpdateMap.get(req.id) ?? computeNeedsUpdate(req);
                 const isWatching = req.watchers.includes(persona.uid);
                 const tintVar = `var(--card-tint-${hashTintIndex(req.id)})`;
                 const pendingUnits = req.impactedUnits.filter(
@@ -844,7 +1141,7 @@ export function RequestsTab({
                 return (
                   <article
                     key={req.id}
-                    className="flex flex-col justify-between rounded-3xl surface-card p-1.5 shadow-sm transition-all hover:border-[var(--border-strong)] hover:shadow-md"
+                    className="flex flex-col justify-between rounded-3xl surface-card p-1.5 shadow-sm card-interactive"
                   >
                     {/* Tinted Green-Family Pastel Upper Body */}
                     <div
@@ -862,27 +1159,32 @@ export function RequestsTab({
                             </span>
                           </span>
 
-                          <button
-                            type="button"
-                            disabled={busyAction === `watch-${req.id}`}
-                            aria-label={
-                              isWatching
-                                ? `Stop watching ${req.displayId}`
-                                : `Watch ${req.displayId}`
-                            }
+                          <HelpTooltip
                             title={
-                              isWatching
-                                ? 'Watching (click to unwatch)'
-                                : 'Watch status updates'
+                              getConceptExplanation('watch_button', lang).title
                             }
-                            onClick={() => void safeToggleWatch(req.id)}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs transition-transform hover:scale-105 disabled:opacity-50 cursor-pointer"
+                            content={
+                              getConceptExplanation('watch_button', lang).body
+                            }
+                            placement="left"
                           >
-                            <Bookmark
-                              className="h-3.5 w-3.5"
-                              fill={isWatching ? 'currentColor' : 'none'}
-                            />
-                          </button>
+                            <button
+                              type="button"
+                              disabled={busyAction === `watch-${req.id}`}
+                              aria-label={
+                                isWatching
+                                  ? `Stop watching ${req.displayId}`
+                                  : `Watch ${req.displayId}`
+                              }
+                              onClick={() => void safeToggleWatch(req.id)}
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs transition-transform hover:scale-105 btn-tactile disabled:opacity-50 cursor-pointer"
+                            >
+                              <Bookmark
+                                className="h-3.5 w-3.5"
+                                fill={isWatching ? 'currentColor' : 'none'}
+                              />
+                            </button>
+                          </HelpTooltip>
                         </div>
 
                         {/* Middle Row: Team Eyebrow + Title + Circular AI Score Badge */}
@@ -908,79 +1210,140 @@ export function RequestsTab({
                           </div>
 
                           {req.aiAssessment && (
-                            <div
-                              title={`AI Alignment: ${req.aiAssessment.alignmentScore}/100 (${req.aiAssessment.alignmentTier})`}
-                              className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-full font-mono-tabular shadow-xs ${scoreBadgeClass(
-                                req.aiAssessment.alignmentScore
-                              )}`}
+                            <HelpTooltip
+                              title={`AI Score: ${req.aiAssessment.alignmentScore}/100 (${translateTier(req.aiAssessment.alignmentTier, lang)})`}
+                              content={
+                                getAlignmentTierExplanation(
+                                  req.aiAssessment.alignmentTier,
+                                  lang
+                                ).body
+                              }
+                              placement="left"
                             >
-                              <span className="text-xs font-bold leading-none">
-                                {req.aiAssessment.alignmentScore}
-                              </span>
-                              <span className="mt-0.5 text-[8px] font-semibold uppercase tracking-wider opacity-80">
-                                AI
-                              </span>
-                            </div>
+                              <div
+                                className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-full font-mono-tabular shadow-xs ${scoreBadgeClass(
+                                  req.aiAssessment.alignmentScore
+                                )}`}
+                              >
+                                <span className="text-xs font-bold leading-none">
+                                  {req.aiAssessment.alignmentScore}
+                                </span>
+                                <span className="mt-0.5 text-[8px] font-semibold uppercase tracking-wider opacity-80">
+                                  AI
+                                </span>
+                              </div>
+                            </HelpTooltip>
                           )}
                         </div>
                       </div>
 
                       {/* Pill Tags Row */}
                       <div className="mt-4 flex flex-wrap gap-1.5">
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-tag-border)] bg-[var(--card-tag-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[req.status]}`}
-                          />
-                          {req.status}
-                        </span>
+                        <HelpTooltip
+                          title={getStatusExplanation(req.status, lang).title}
+                          content={getStatusExplanation(req.status, lang).body}
+                          placement="top"
+                          align="start"
+                        >
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-tag-border)] bg-[var(--card-tag-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[req.status]}`}
+                            />
+                            {translateStatus(req.status, lang)}
+                          </span>
+                        </HelpTooltip>
 
                         <span className="rounded-full border border-[var(--card-tag-border)] bg-[var(--card-tag-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
-                          {req.priority}
+                          {translatePriority(req.priority, lang)}
                         </span>
 
                         {staleness.needed && (
-                          <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-warning">
-                            Update needed
-                          </span>
+                          <HelpTooltip
+                            title={
+                              getSignalExplanation('needs_update', lang).title
+                            }
+                            content={
+                              staleness.reason ??
+                              getSignalExplanation('needs_update', lang).body
+                            }
+                            placement="top"
+                          >
+                            <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-warning">
+                              {t('updateNeededBadge')}
+                            </span>
+                          </HelpTooltip>
                         )}
 
                         {req.complianceCheck && (
-                          <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-danger">
-                            Compliance
-                          </span>
+                          <HelpTooltip
+                            title={
+                              getSignalExplanation('compliance', lang).title
+                            }
+                            content={
+                              req.complianceNote ??
+                              getSignalExplanation('compliance', lang).body
+                            }
+                            placement="top"
+                          >
+                            <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-danger">
+                              {t('complianceBadge')}
+                            </span>
+                          </HelpTooltip>
                         )}
 
                         {pendingUnits > 0 && isOpenStatus(req.status) && (
-                          <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-info">
-                            {pendingUnits} unit check{pendingUnits > 1 ? 's' : ''}
-                          </span>
+                          <HelpTooltip
+                            title={
+                              getConceptExplanation('unit_impact', lang).title
+                            }
+                            content={
+                              getConceptExplanation('unit_impact', lang).body
+                            }
+                            placement="top"
+                          >
+                            <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-info">
+                              {lang === 'fr'
+                                ? `${pendingUnits} validation${pendingUnits > 1 ? 's' : ''}`
+                                : `${pendingUnits} unit check${pendingUnits > 1 ? 's' : ''}`}
+                            </span>
+                          </HelpTooltip>
                         )}
                       </div>
                     </div>
 
                     {/* Clean Surface Footer: Honest Timing + Details Pill Button */}
                     <div className="flex items-center justify-between gap-3 px-3.5 py-3">
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-bold text-[var(--text-primary)]">
-                          {req.timingType === 'committed'
-                            ? `Committed: ${req.timingLabel}`
-                            : req.timingType === 'provisional'
-                              ? `Estimate: ${req.timingLabel}`
-                              : 'Not estimated'}
+                      <HelpTooltip
+                        title={getTimingExplanation(req.timingType, lang).title}
+                        content={
+                          getTimingExplanation(req.timingType, lang).body
+                        }
+                        placement="top"
+                        align="start"
+                        className="min-w-0 flex-1"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-[var(--text-primary)]">
+                            {req.timingType === 'committed'
+                              ? `${t('committedPrefix')} ${req.timingLabel}`
+                              : req.timingType === 'provisional'
+                                ? `${t('estimatePrefix')} ${req.timingLabel}`
+                                : t('notEstimated')}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                            {req.timingType === 'not_estimated' && req.nextReview
+                              ? `${t('reviewPrefix')} ${req.nextReview}`
+                              : `${t('updatedPrefix')} ${formatDate(req.latestUpdateAt)}`}
+                          </div>
                         </div>
-                        <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
-                          {req.timingType === 'not_estimated' && req.nextReview
-                            ? `Review: ${req.nextReview}`
-                            : `Updated ${formatDate(req.latestUpdateAt)}`}
-                        </div>
-                      </div>
+                      </HelpTooltip>
 
                       <button
                         type="button"
                         onClick={() => onSelectRequest(req.id)}
-                        className="shrink-0 rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] transition-opacity hover:opacity-90 cursor-pointer"
+                        className="shrink-0 rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] transition-opacity hover:opacity-90 btn-tactile cursor-pointer"
                       >
-                        Details
+                        {t('details')}
                       </button>
                     </div>
                   </article>
@@ -1004,7 +1367,8 @@ export function RequestsTab({
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">
                     {filtered.map((req) => {
-                      const staleness = computeNeedsUpdate(req);
+                      const staleness =
+                        needsUpdateMap.get(req.id) ?? computeNeedsUpdate(req);
                       const isWatching = req.watchers.includes(persona.uid);
                       return (
                         <tr
@@ -1130,14 +1494,17 @@ export function RequestsTab({
         {selectedRequest &&
           (() => {
             const req = selectedRequest;
-            const staleness = computeNeedsUpdate(req);
+            const staleness =
+              needsUpdateMap.get(req.id) ?? computeNeedsUpdate(req);
             const isWatching = req.watchers.includes(persona.uid);
             const isOpen = isOpenStatus(req.status);
-            // Allow owner OR Product Admin (for Google Form submissions) to withdraw open requests
+            // Allow owner OR Product Admin (for Google Form / Google Chat submissions) to withdraw open requests
             const canWithdraw =
               isOpen &&
               (req.requesterUid === persona.uid ||
-                (isAdmin && req.requesterUid === 'google-form-intake'));
+                (isAdmin &&
+                  (req.requesterUid === 'google-form-intake' ||
+                    req.requesterUid === 'google-chat-intake')));
             // Hide Update request on Withdrawn rows (HIGH-4)
             const canAdminUpdate = isAdmin && req.status !== 'Withdrawn';
             const linkedPrdRecords = prds.filter(
@@ -1247,8 +1614,8 @@ export function RequestsTab({
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       {busyAction === `prd-${req.id}`
-                        ? 'Drafting PRD...'
-                        : 'Draft PRD with AI'}
+                        ? 'Drafting spec...'
+                        : 'Draft Product Spec with AI'}
                     </button>
                   )}
 
@@ -1582,13 +1949,13 @@ export function RequestsTab({
                 <div className="rounded-2xl surface-elevated p-4 text-xs">
                   <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     <History className="h-3.5 w-3.5" />
-                    Change History
+                    Activity History
                   </div>
 
                   {historyLoading ? (
                     <div className="mt-3 flex items-center gap-2 text-[var(--text-muted)]">
                       <Clock className="h-3.5 w-3.5 animate-spin" />
-                      Loading audit timeline...
+                      Loading activity history...
                     </div>
                   ) : detailHistory.length === 0 ? (
                     <p className="mt-2 text-[var(--text-muted)]">

@@ -15,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { parseRoadmapText } from '@/domain/roadmapParser';
+import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
 import {
   ROADMAP_QUARTERS,
   TEAMS,
@@ -35,6 +36,13 @@ import {
 } from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
 import { extractRoadmapWithFirebaseAi } from '@/lib/firebaseAi';
+import { InfoHint } from './HelpTooltip';
+import {
+  HorizontalBarChart,
+  SegmentedPillSummaryGrid,
+  StackedCapsuleChart,
+  VITARA_CHART_GRADIENTS,
+} from './PortalCharts';
 
 interface ProductHubTabProps {
   prds: PrdDocument[];
@@ -109,6 +117,7 @@ export function ProductHubTab({
   const [prdContent, setPrdContent] = useState('');
   const [prdExternalUrl, setPrdExternalUrl] = useState('');
   const [prdLinkedRequestIds, setPrdLinkedRequestIds] = useState<string[]>([]);
+  const [prdRequestFilter, setPrdRequestFilter] = useState('');
   const [prdSaving, setPrdSaving] = useState(false);
   const [prdError, setPrdError] = useState<string | null>(null);
 
@@ -422,13 +431,30 @@ export function ProductHubTab({
               </div>
 
               {requests.length > 0 && (
-                <div>
-                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
-                    Linked Requests ({prdLinkedRequestIds.length} selected)
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {requests.slice(0, 20).map((r) => {
-                      const active = prdLinkedRequestIds.includes(r.id);
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                      Linked Requests ({prdLinkedRequestIds.length} selected)
+                    </label>
+                    <input
+                      type="text"
+                      value={prdRequestFilter}
+                      onChange={(e) => setPrdRequestFilter(e.target.value)}
+                      placeholder="Filter requests by ID or title..."
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                    {requests
+                      .filter((r) => {
+                        const q = prdRequestFilter.trim().toLowerCase();
+                        return (
+                          !q ||
+                          `${r.displayId} ${r.title}`.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((r) => {
+                        const active = prdLinkedRequestIds.includes(r.id);
                       return (
                         <button
                           key={r.id}
@@ -561,7 +587,7 @@ export function ProductHubTab({
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
                       >
-                        Open external PRD document
+                        Open external spec document
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     )}
@@ -607,6 +633,51 @@ export function ProductHubTab({
       {/* 2. ROADMAP & INGESTION */}
       {subTab === 'roadmap' && (
         <div className="space-y-5">
+          <StackedCapsuleChart
+            title="Roadmap Distribution by Quarter"
+            subtitle="Active roadmap items grouped by status across each planning quarter"
+            helpTitle="Quarterly Roadmap View"
+            helpText="Helps teams spot crowded quarters and balance work across Planned, In progress, and Shipped items."
+            series={[
+              {
+                key: 'planned',
+                label: 'Planned',
+                colorFrom: VITARA_CHART_GRADIENTS[1].from,
+                colorTo: VITARA_CHART_GRADIENTS[1].to,
+              },
+              {
+                key: 'active',
+                label: 'In Progress',
+                colorFrom: VITARA_CHART_GRADIENTS[2].from,
+                colorTo: VITARA_CHART_GRADIENTS[2].to,
+              },
+              {
+                key: 'shipped',
+                label: 'Shipped',
+                colorFrom: VITARA_CHART_GRADIENTS[0].from,
+                colorTo: VITARA_CHART_GRADIENTS[0].to,
+              },
+            ]}
+            columns={ROADMAP_QUARTERS.map((q) => {
+              const items = roadmap.filter((r) => r.quarter === q);
+              return {
+                key: q,
+                label: q,
+                shortLabel: q,
+                values: {
+                  planned: items.filter(
+                    (i) => i.status === 'Planned' || i.status === 'Exploring'
+                  ).length,
+                  active: items.filter(
+                    (i) => i.status === 'In Progress' || i.status === 'Committed'
+                  ).length,
+                  shipped: items.filter((i) => i.status === 'Shipped').length,
+                },
+                hint: `${items.length} roadmap item(s) scheduled in ${q}.`,
+              };
+            })}
+          />
+
           {isAdmin && (
             <form
               onSubmit={submitRoadmapIngest}
@@ -790,13 +861,80 @@ export function ProductHubTab({
 
       {/* 3. DECISION FRAMEWORK & SPRINT RANKING */}
       {subTab === 'framework' && (
-        <div className="grid gap-5 lg:grid-cols-2">
+        <div className="space-y-5">
+          <div className="grid gap-5 lg:grid-cols-2">
+            <HorizontalBarChart
+              title="Top Sprint Candidates by AI Score"
+              subtitle="Highest-scoring open candidates ready for sprint selection (click any row to open)"
+              helpTitle={CONCEPT_EXPLANATIONS.decision_framework.title}
+              helpText={CONCEPT_EXPLANATIONS.decision_framework.body}
+              valueSuffix="/100"
+              items={sprintRanking.slice(0, 5).map((r, idx) => {
+                const pal =
+                  VITARA_CHART_GRADIENTS[idx % VITARA_CHART_GRADIENTS.length];
+                return {
+                  key: r.id,
+                  label: `${r.displayId} · ${r.title}`,
+                  value: r.aiAssessment?.alignmentScore ?? 0,
+                  max: 100,
+                  badge: r.team,
+                  colorFrom: pal.from,
+                  colorTo: pal.to,
+                  hint:
+                    r.aiAssessment?.rationale ??
+                    'Ranked by company priorities and team scoring rules.',
+                };
+              })}
+              onSelectItem={onJumpToRequest}
+            />
+
+            <SegmentedPillSummaryGrid
+              title="Scoring Criteria & Sprint Capacity"
+              subtitle={`Target capacity: ${framework.sprintCapacityPoints} effort points per sprint`}
+              helpTitle={CONCEPT_EXPLANATIONS.sprint_capacity.title}
+              helpText={CONCEPT_EXPLANATIONS.sprint_capacity.body}
+              items={framework.criteria.slice(0, 4).map((c, idx) => {
+                const pal =
+                  VITARA_CHART_GRADIENTS[idx % VITARA_CHART_GRADIENTS.length];
+                return {
+                  key: c.id,
+                  title: c.name,
+                  subtitle: c.scaleGuide,
+                  totalValue: `${c.weight}%`,
+                  hint: c.description,
+                  segments: [
+                    {
+                      key: 'w',
+                      label: 'Weight',
+                      value: c.weight,
+                      colorFrom: pal.from,
+                      colorTo: pal.to,
+                    },
+                    {
+                      key: 'rest',
+                      label: 'Other',
+                      value: Math.max(0, 100 - c.weight),
+                      colorFrom: '#64748b',
+                      colorTo: '#94a3b8',
+                    },
+                  ],
+                };
+              })}
+            />
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-2">
           <div className="min-w-0 space-y-4 rounded-3xl surface-card p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
                   <Layers className="h-3.5 w-3.5" />
                   Sprint Capacity: {framework.sprintCapacityPoints} pts
+                  <InfoHint
+                    title={CONCEPT_EXPLANATIONS.sprint_capacity.title}
+                    content={CONCEPT_EXPLANATIONS.sprint_capacity.body}
+                    placement="top"
+                  />
                 </div>
                 <h3 className="mt-1 font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
                   {framework.name}
@@ -1082,6 +1220,7 @@ export function ProductHubTab({
                 ))
               )}
             </div>
+          </div>
           </div>
         </div>
       )}

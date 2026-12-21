@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Compass,
   Edit3,
@@ -9,6 +9,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
 import {
   TEAMS,
   type RequestRecord,
@@ -18,6 +19,12 @@ import {
 } from '@/domain/types';
 import { isValidHttpsUrl, updateVisionConfigSchema } from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
+import { InfoHint } from './HelpTooltip';
+import {
+  DonutChart,
+  HorizontalBarChart,
+  VITARA_CHART_GRADIENTS,
+} from './PortalCharts';
 
 interface VisionTabProps {
   vision: VisionConfig;
@@ -170,6 +177,43 @@ export function VisionTab({
       ? vision.externalDocUrl
       : null;
 
+  const weightSegments = useMemo(() => {
+    return vision.topPriorities.map((p, idx) => {
+      const pal = VITARA_CHART_GRADIENTS[idx % VITARA_CHART_GRADIENTS.length];
+      return {
+        key: p.id,
+        label: p.title,
+        value: p.weight,
+        colorFrom: pal.from,
+        colorTo: pal.to,
+        hint: `${p.ownerTeam} owns this priority (${p.weight}% scoring weight).`,
+      };
+    });
+  }, [vision.topPriorities]);
+
+  const alignedBars = useMemo(() => {
+    return vision.topPriorities.map((p, idx) => {
+      const pal = VITARA_CHART_GRADIENTS[idx % VITARA_CHART_GRADIENTS.length];
+      const count = requests.filter((r) =>
+        r.aiAssessment?.matchedPriorities.includes(p.title)
+      ).length;
+      return {
+        key: p.id,
+        label: p.title,
+        value: count,
+        badge: `${p.weight}% wt`,
+        colorFrom: pal.from,
+        colorTo: pal.to,
+        hint: `${count} request(s) match "${p.title}" via keywords: ${p.keywords.slice(0, 4).join(', ')}.`,
+      };
+    });
+  }, [vision.topPriorities, requests]);
+
+  const totalWeight = useMemo(
+    () => vision.topPriorities.reduce((acc, p) => acc + p.weight, 0),
+    [vision.topPriorities]
+  );
+
   return (
     <div className="space-y-6">
       <div className="rounded-3xl surface-card p-5 sm:p-6">
@@ -269,8 +313,8 @@ export function VisionTab({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Top Priorities ({priorities.length}/{MAX_PRIORITIES} · Used by AI
-                Alignment Engine)
+                Top Priorities ({priorities.length}/{MAX_PRIORITIES} · Used by
+                Vitara AI Scoring)
               </span>
               <button
                 type="button"
@@ -467,6 +511,25 @@ export function VisionTab({
         </form>
       ) : (
         <>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <DonutChart
+              title="Priority Weight Allocation"
+              subtitle="How heavily each company goal shapes AI alignment scores"
+              helpTitle={CONCEPT_EXPLANATIONS.vision_weight.title}
+              helpText={CONCEPT_EXPLANATIONS.vision_weight.body}
+              centerValue={`${totalWeight}%`}
+              centerLabel="Total weight"
+              segments={weightSegments}
+            />
+            <HorizontalBarChart
+              title="Aligned Requests per Priority"
+              subtitle="How many submitted requests match each active company goal"
+              helpTitle="Priority Coverage"
+              helpText="Shows which company priorities receive the most demand from teams."
+              items={alignedBars}
+            />
+          </div>
+
           <div className="grid gap-4 md:grid-cols-2">
             {vision.topPriorities.map((p, idx) => {
               const alignedCount = requests.filter((r) =>
@@ -476,15 +539,20 @@ export function VisionTab({
               return (
                 <div
                   key={p.id}
-                  className="rounded-3xl surface-card p-1.5 shadow-sm"
+                  className="rounded-3xl surface-card p-1.5 shadow-sm card-interactive"
                 >
                   <div
                     className="rounded-[20px] p-4"
                     style={{ backgroundColor: tintVar }}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="rounded-full bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-[var(--accent)]">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-[var(--accent)]">
                         PRIORITY #{idx + 1} · {p.weight}% WEIGHT
+                        <InfoHint
+                          title={CONCEPT_EXPLANATIONS.vision_weight.title}
+                          content={CONCEPT_EXPLANATIONS.vision_weight.body}
+                          placement="top"
+                        />
                       </span>
                       <span className="rounded-full border border-[var(--card-tag-border)] bg-[var(--card-tag-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
                         {p.ownerTeam}

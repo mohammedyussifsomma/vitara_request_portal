@@ -24,7 +24,7 @@ import {
   type TeamName,
   type VisionConfig,
 } from '@/domain/types';
-import { firebaseApp } from './firebase';
+import { firebaseApp, IS_STAGING } from './firebase';
 
 function buildFirebaseModel(settings: AiSettings, jsonSchema?: ReturnType<typeof Schema.object>) {
   if (!firebaseApp) return null;
@@ -352,7 +352,7 @@ ${summaryLines}`;
         ]
       : []),
     '',
-    `Portal: https://vitararequestportal.web.app`,
+    `Portal: ${IS_STAGING ? 'https://vitararequestportal-staging.web.app' : 'https://vitararequestportal.web.app'}`,
   ];
 
   return { digest: lines.join('\n'), engine: 'Vitara Digest' };
@@ -435,31 +435,33 @@ Provide a crisp headline, concise 2-3 sentence executiveSummary, 3 specific root
 
   return {
     headline: topCluster
-      ? `${topCluster.severity} priority: ${topCluster.title} (${report.kpis.totalUserReports} reports, ${report.kpis.totalNetworkErrors} API errors)`
-      : `TreeSyt Telemetry (${report.env}): ${report.kpis.totalUserReports} field reports & ${report.kpis.totalNetworkErrors} network errors`,
-    executiveSummary: `Over the last ${report.days} days across ${report.kpis.uniqueOrganisations} organisation(s) and ${report.kpis.uniqueAffectedUsers} unique field user(s), ${report.kpis.openUserReports} user error reports remain open and ${report.kpis.criticalNetwork5xx} server 5xx failures were recorded. Firebase Storage holds ${report.kpis.totalStorageFiles} verified evidence file(s) (${formatBytes(report.kpis.totalStorageBytes)})${report.kpis.missingStorageRefs > 0 ? ` alongside ${report.kpis.missingStorageRefs} missing upload reference(s)` : ''}.`,
+      ? `${topCluster.severity} priority: ${topCluster.title} (${report.kpis.totalUserReports} reports, ${report.kpis.totalNetworkErrors} connection errors)`
+      : `TreeSyt Mobile (${report.env}): ${report.kpis.totalUserReports} user reports & ${report.kpis.totalNetworkErrors} connection errors`,
+    executiveSummary: `Over the last ${report.days} days across ${report.kpis.uniqueOrganisations} organisation(s) and ${report.kpis.uniqueAffectedUsers} unique field user(s), ${report.kpis.openUserReports} user issue reports remain open and ${report.kpis.criticalNetwork5xx} server errors were recorded. Attached files include ${report.kpis.totalStorageFiles} verified screenshot/log file(s) (${formatBytes(report.kpis.totalStorageBytes)})${report.kpis.missingStorageRefs > 0 ? ` alongside ${report.kpis.missingStorageRefs} incomplete upload(s)` : ''}.`,
     rootCauseHypotheses: [
       topEndpoint
-        ? `Primary API bottleneck at ${topEndpoint.method} ${topEndpoint.endpoint} (${topEndpoint.count} failures, HTTP ${topEndpoint.errorCodes.join('/')}) causing retries and client stalls.`
-        : 'Isolated client workflow timeouts without a dominant single API failure.',
+        ? `Top affected connection: ${topEndpoint.method} ${topEndpoint.endpoint} (${topEndpoint.count} failures, codes ${topEndpoint.errorCodes.join('/')}) causing retries and delays.`
+        : 'Isolated mobile workflow timeouts without a single dominant failure point.',
       topCluster
         ? `${topCluster.title} accounts for ${topCluster.occurrences} open report(s) across ${topCluster.affectedOrgs.join(', ') || 'field units'}.`
-        : 'Low report volume across distributed client builds.',
+        : 'Low report volume across distributed mobile app builds.',
       report.kpis.missingStorageRefs > 0
-        ? `${report.kpis.missingStorageRefs} attachment path(s) in Firestore failed Storage metadata lookup, indicating interrupted uploads on weak field signal.`
-        : 'All referenced Storage screenshots and log traces resolved cleanly.',
+        ? `${report.kpis.missingStorageRefs} attachment reference(s) failed file lookup, indicating interrupted uploads on weak field signal.`
+        : 'All referenced screenshots and diagnostic logs loaded cleanly.',
     ],
     recommendedSprintActions: [
       topCluster
-        ? `Promote "${topCluster.title}" to a P1 Engineering/Unit request and link its ${topCluster.attachmentCount} Storage attachment(s).`
-        : 'Monitor telemetry daily and keep open triage queue under SLA.',
+        ? topCluster.attachmentCount > 0
+          ? `Promote "${topCluster.title}" to a P1 team request and include its ${topCluster.attachmentCount} attached file(s).`
+          : `Promote "${topCluster.title}" to a P1 team request for upcoming sprint planning.`
+        : 'Continue daily issue monitoring and keep open items reviewed on schedule.',
       topEndpoint
-        ? `Add idempotency keys & timeout resilience on ${topEndpoint.method} ${topEndpoint.endpoint}.`
-        : 'Maintain existing API error budget alerts.',
+        ? `Add safer retry handling and timeout resilience on ${topEndpoint.method} ${topEndpoint.endpoint}.`
+        : 'Maintain existing connection health alerts.',
       report.kpis.authFailures4xx > 0
-        ? `Audit token refresh / offline credential persistence to eliminate ${report.kpis.authFailures4xx} 4xx auth failure(s).`
-        : 'Verify Storage client compression settings to minimize failed rural uploads.',
+        ? `Review sign-in session refresh and offline login persistence to eliminate ${report.kpis.authFailures4xx} sign-in error(s).`
+        : 'Verify mobile image compression settings to minimize failed uploads on weak rural connections.',
     ],
-    engine: 'vitara-issues-analyzer-v1',
+    engine: 'Built-in Analyzer',
   };
 }

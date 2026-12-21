@@ -25,6 +25,7 @@ import {
   parseExcelWorkbookFile,
   type ParsedExcelRequestRow,
 } from '@/domain/excelUtils';
+import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
 import {
   AI_BACKEND_LABELS,
   AI_BACKENDS,
@@ -54,7 +55,9 @@ import {
   validateConnectorWebhookUrl,
 } from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
+import { IS_STAGING } from '@/lib/firebase';
 import { generateExecutiveDigestWithFirebaseAi } from '@/lib/firebaseAi';
+import { InfoHint } from './HelpTooltip';
 
 interface IntakeTabProps {
   intakeSettings: IntakeSettings;
@@ -120,10 +123,26 @@ interface IntakeTabProps {
   onError: (err: unknown) => void;
 }
 
+const ENV_SUFFIX = IS_STAGING ? '?env=staging' : '';
 const FORM_WEBHOOK_URL =
-  'https://us-central1-treesyt-3bac7.cloudfunctions.net/vrpGoogleFormWebhook';
+  `https://us-central1-treesyt-3bac7.cloudfunctions.net/vrpGoogleFormWebhook${ENV_SUFFIX}`;
 const CHAT_WEBHOOK_URL =
-  'https://us-central1-treesyt-3bac7.cloudfunctions.net/vrpGoogleChatWebhook';
+  `https://us-central1-treesyt-3bac7.cloudfunctions.net/vrpGoogleChatWebhook${ENV_SUFFIX}`;
+
+const EVENT_LABELS: Record<string, string> = {
+  'request.created': 'New request submitted',
+  'request.updated': 'Request updated',
+  'unit.impact_requested': 'Unit check requested',
+  'digest.stale_requests': 'Weekly check summary',
+  'bulk.import': 'Spreadsheet bulk import',
+  'gdoc.import.vision': 'Vision doc imported',
+  'gdoc.import.prd': 'Product spec imported',
+  'gdoc.import.roadmap': 'Roadmap doc imported',
+};
+
+function formatEventLabel(event: string): string {
+  return EVENT_LABELS[event] ?? event;
+}
 
 export function IntakeTab({
   intakeSettings,
@@ -166,6 +185,7 @@ export function IntakeTab({
   const [digestText, setDigestText] = useState('');
   const [digestEngine, setDigestEngine] = useState('');
   const [generatingDigest, setGeneratingDigest] = useState(false);
+  const [copiedDigest, setCopiedDigest] = useState(false);
 
   useEffect(() => {
     setAiModel(aiSettings.model);
@@ -498,15 +518,6 @@ function doPost(e) {
             );
           })}
         </div>
-
-        <button
-          type="button"
-          onClick={onOpenSubmitModal}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          New AI Request
-        </button>
       </div>
 
       {/* 1. FIREBASE AI STUDIO */}
@@ -522,9 +533,16 @@ function doPost(e) {
                   <Bot className="h-3.5 w-3.5" />
                   Vitara AI Assistant
                 </span>
-                <h3 className="mt-2 font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                  Active AI Mode &amp; Automation Policy
-                </h3>
+                <div className="flex items-center gap-1.5">
+                  <h3 className="mt-2 font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
+                    Active AI Mode &amp; Automation Policy
+                  </h3>
+                  <InfoHint
+                    title={CONCEPT_EXPLANATIONS.ai_assistant.title}
+                    content={CONCEPT_EXPLANATIONS.ai_assistant.body}
+                    placement="top"
+                  />
+                </div>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
                   Powers automatic priority scoring, Google Chat/Form triage, AI Product Spec drafting, and Roadmap organization.
                 </p>
@@ -636,7 +654,7 @@ function doPost(e) {
                 type="button"
                 disabled={generatingDigest}
                 onClick={handleGenerateDigest}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-contrast)] hover:opacity-90 disabled:opacity-50 btn-tactile cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {generatingDigest ? 'Drafting...' : 'Draft with AI'}
@@ -649,11 +667,19 @@ function doPost(e) {
                   <span>Generated via {digestEngine}</span>
                   <button
                     type="button"
-                    onClick={() => navigator.clipboard.writeText(digestText)}
+                    onClick={() => {
+                      void navigator.clipboard.writeText(digestText);
+                      setCopiedDigest(true);
+                      setTimeout(() => setCopiedDigest(false), 2000);
+                    }}
                     className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] cursor-pointer"
                   >
-                    <Copy className="h-3 w-3" />
-                    Copy digest
+                    {copiedDigest ? (
+                      <Check className="h-3 w-3" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    {copiedDigest ? 'Copied!' : 'Copy digest'}
                   </button>
                 </div>
                 <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-[var(--bg-elevated)] p-3.5 font-mono-tabular text-xs leading-relaxed text-[var(--text-primary)]">
@@ -674,9 +700,16 @@ function doPost(e) {
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="min-w-0 space-y-4 rounded-3xl surface-card p-5">
             <div>
-              <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                Active Tool Automations ({connectors.length})
-              </h3>
+              <div className="flex items-center gap-1.5">
+                <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
+                  Active Tool Automations ({connectors.length})
+                </h3>
+                <InfoHint
+                  title={CONCEPT_EXPLANATIONS.connected_tools.title}
+                  content={CONCEPT_EXPLANATIONS.connected_tools.body}
+                  placement="top"
+                />
+              </div>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
                 Automatically send Google Chat summary cards, update Google Sheets rows, or notify Slack / Teams / Zapier / ClickUp on every portal update.
               </p>
@@ -752,9 +785,9 @@ function doPost(e) {
                       {c.events.map((ev) => (
                         <span
                           key={ev}
-                          className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]"
+                          className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]"
                         >
-                          {ev}
+                          {formatEventLabel(ev)}
                         </span>
                       ))}
                     </div>
@@ -971,7 +1004,11 @@ function doPost(e) {
               </div>
               <button
                 type="button"
-                onClick={() => void exportPortalWorkbook(requests, roadmap, vision)}
+                onClick={() =>
+                  void exportPortalWorkbook(requests, roadmap, vision).catch(
+                    onError
+                  )
+                }
                 className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -1007,7 +1044,7 @@ function doPost(e) {
                         type="button"
                         disabled={excelBusy}
                         onClick={handleCommitExcelImport}
-                        className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+                        className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] disabled:opacity-50 btn-tactile cursor-pointer"
                       >
                         {excelBusy
                           ? 'AI Scoring & Importing...'
@@ -1387,9 +1424,16 @@ function doPost(e) {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl surface-card p-5">
             <div>
-              <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                Weekly Checks &amp; Activity Log
-              </h3>
+              <div className="flex items-center gap-1.5">
+                <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
+                  Weekly Checks &amp; Activity Log
+                </h3>
+                <InfoHint
+                  title={CONCEPT_EXPLANATIONS.weekly_checks.title}
+                  content={CONCEPT_EXPLANATIONS.weekly_checks.body}
+                  placement="top"
+                />
+              </div>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
                 Runs automatically every Monday at 9:00 AM or on demand to flag overdue estimates and notify connected tools.
               </p>
@@ -1440,8 +1484,8 @@ function doPost(e) {
                       <span className="font-semibold text-[var(--text-primary)]">
                         {log.connectorName}
                       </span>
-                      <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                        {log.event}
+                      <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                        {formatEventLabel(log.event)}
                       </span>
                       {log.requestDisplayId && (
                         <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--accent)]">

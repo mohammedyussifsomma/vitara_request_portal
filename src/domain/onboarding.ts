@@ -55,7 +55,7 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
       employee:
         'Start by browsing open requests or filtering by your team to see what is already planned.',
       unit_lead:
-        'Use the "Needs my unit check" sidebar filter to immediately spot requests awaiting your sign-off.',
+        'Use the "Unit Lead check" sidebar filter to immediately spot requests awaiting your sign-off.',
       admin:
         'Keep the tracker credible by checking "Needs an update" items during weekly product reviews.',
       super_admin:
@@ -137,7 +137,7 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
       employee:
         'Check the Unit Checks section in Details to see which departments have already signed off on your request.',
       unit_lead:
-        'Open Notifications or filter by "Needs my unit check" to Confirm or Flag items with context.',
+        'Open Notifications or filter by "Unit Lead check" to Confirm or Flag items with context.',
       admin:
         'Review flagged unit concerns before moving a request from Under review into Planned.',
       super_admin:
