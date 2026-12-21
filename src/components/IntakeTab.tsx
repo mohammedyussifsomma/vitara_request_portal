@@ -27,6 +27,12 @@ import {
 } from '@/domain/excelUtils';
 import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
 import {
+  buildTreesytFormAppsScript,
+  composeTreesytFormRequest,
+  DEFAULT_VITARA_GOOGLE_FORM_URL,
+  TREESYT_FORM_QUESTIONS,
+} from '@/domain/googleForm';
+import {
   AI_BACKEND_LABELS,
   AI_BACKENDS,
   AI_MODEL_LABELS,
@@ -229,20 +235,29 @@ export function IntakeTab({
   const [gdocError, setGdocError] = useState<string | null>(null);
 
   // ── 4. Google Forms State ───────────────────────────────────────────
-  const [formUrl, setFormUrl] = useState(intakeSettings.googleFormUrl);
+  const [formUrl, setFormUrl] = useState(
+    intakeSettings.googleFormUrl || DEFAULT_VITARA_GOOGLE_FORM_URL
+  );
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
   const [copiedScript, setCopiedScript] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [configError, setConfigError] = useState<string | null>(null);
 
-  const [simTitle, setSimTitle] = useState(
-    'Automate warehouse bag transfer reconciliation alerts'
-  );
-  const [simProblem, setSimProblem] = useState(
-    'Logistics and Finance need instant reconciliation alerts whenever inter-warehouse bag transfers differ from inbound receipts.'
-  );
-  const [simTeam, setSimTeam] = useState<TeamName>('Logistics');
   const [simRequester, setSimRequester] = useState('Kofi Mensah');
+  const [simEmail, setSimEmail] = useState('kofi.mensah@vitara.ag');
+  const [simTeam, setSimTeam] = useState<TeamName>('Logistics');
+  const [simProblem, setSimProblem] = useState(
+    'Warehouse bag transfers between regional depots take manual spreadsheets to reconcile against inbound receipts.'
+  );
+  const [simOutcome, setSimOutcome] = useState(
+    'Automatic alert and variance summary whenever dispatched bag counts differ from inbound warehouse receipts.'
+  );
+  const [simModel, setSimModel] = useState(
+    'Similar to the existing PRE reconciliation status view in TreeSyt.'
+  );
+  const [simConsequences, setSimConsequences] = useState(
+    'Finance and Logistics spend 4+ hours each week chasing stock discrepancies.'
+  );
   const [simBusy, setSimBusy] = useState(false);
 
   // ── 5. Sweep State ──────────────────────────────────────────────────
@@ -250,28 +265,13 @@ export function IntakeTab({
   const [sweepSummary, setSweepSummary] = useState<string | null>(null);
 
   useEffect(() => {
-    setFormUrl(intakeSettings.googleFormUrl);
+    setFormUrl(intakeSettings.googleFormUrl || DEFAULT_VITARA_GOOGLE_FORM_URL);
   }, [intakeSettings.googleFormUrl]);
 
-  const appsScriptSnippet = `// Google Form -> Script Editor -> Triggers (On form submit)
-function onFormSubmit(e) {
-  const responses = e.response.getItemResponses();
-  const rawPriority = responses[4] ? String(responses[4].getResponse() || '').trim() : '';
-  const payload = {
-    formResponseId: e.response.getId(),
-    title: String(responses[0].getResponse() || '').trim(),
-    problem: String(responses[1].getResponse() || '').trim(),
-    team: String(responses[2].getResponse() || '').trim(),
-    requesterName: String(responses[3].getResponse() || '').trim(),
-    ...(rawPriority ? { priority: rawPriority } : {})
-  };
-  UrlFetchApp.fetch('${FORM_WEBHOOK_URL}', {
-    method: 'post',
-    contentType: 'application/json',
-    headers: { 'X-Vitara-Intake-Secret': 'PASTE_ROTATED_SECRET_HERE' },
-    payload: JSON.stringify(payload)
-  });
-}`;
+  const appsScriptSnippet = buildTreesytFormAppsScript(
+    FORM_WEBHOOK_URL,
+    revealedSecret
+  );
 
   const sheetsAppsScript = `// Google Sheet -> Extensions -> Apps Script -> Deploy as Web App
 function doPost(e) {
@@ -436,15 +436,23 @@ function doPost(e) {
     }
     setSimBusy(true);
     try {
+      const composed = composeTreesytFormRequest({
+        requesterName: simRequester,
+        requesterEmail: simEmail,
+        problemSummary: simProblem,
+        expectedOutcome: simOutcome,
+        referenceModel: simModel,
+        consequences: simConsequences,
+      });
       await onSimulateGoogleForm({
-        title: simTitle,
-        problem: simProblem,
+        title: composed.title,
+        problem: composed.problem,
         team: simTeam,
         priority: 'Requester scored P1',
         visibility: 'team',
         impactedUnits: [simTeam],
         source: 'Google Form',
-        requesterNameOverride: simRequester,
+        requesterNameOverride: composed.requesterName,
       });
     } catch (err) {
       onError(err);
@@ -1184,7 +1192,7 @@ function doPost(e) {
         </div>
       )}
 
-      {/* 4. GOOGLE FORMS & INBOUND WEBHOOKS */}
+      {/* 4. GOOGLE FORMS */}
       {subTab === 'forms' && (
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="min-w-0 space-y-4 rounded-3xl surface-card p-5">
@@ -1192,15 +1200,34 @@ function doPost(e) {
               <div className="min-w-0">
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
                   <FileSpreadsheet className="h-3.5 w-3.5" />
-                  Google Form Intake Bridge
+                  Google Form Connection
                 </div>
                 <h3 className="mt-1 font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                  Connect Employee Google Form
+                  Connect TREESYT Feature Request Form
                 </h3>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
                   Form submissions are verified with your security key, scored automatically by AI, and routed to impacted Unit Leads and connected tools.
                 </p>
               </div>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Connected Form Questions
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {TREESYT_FORM_QUESTIONS.map((q) => (
+                  <span
+                    key={q}
+                    className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)]"
+                  >
+                    {q}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+                Team is matched automatically from the requester&apos;s profile or request details.
+              </p>
             </div>
 
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs">
@@ -1212,15 +1239,20 @@ function doPost(e) {
               </div>
             </div>
 
-            {intakeSettings.googleFormUrl &&
-              isValidHttpsUrl(intakeSettings.googleFormUrl) && (
+            {(intakeSettings.googleFormUrl || DEFAULT_VITARA_GOOGLE_FORM_URL) &&
+              isValidHttpsUrl(
+                intakeSettings.googleFormUrl || DEFAULT_VITARA_GOOGLE_FORM_URL
+              ) && (
                 <a
-                  href={intakeSettings.googleFormUrl}
+                  href={
+                    intakeSettings.googleFormUrl ||
+                    DEFAULT_VITARA_GOOGLE_FORM_URL
+                  }
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
                 >
-                  Open linked Google Form
+                  Open TREESYT Feature Request Form
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               )}
@@ -1228,14 +1260,14 @@ function doPost(e) {
             {isSuperAdmin && (
               <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
                 <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  Public Google Form URL (https:// only, Super Admin)
+                  Google Form Link (Super Admin)
                 </label>
                 <div className="flex flex-wrap gap-2">
                   <input
                     type="url"
                     value={formUrl}
                     onChange={(e) => setFormUrl(e.target.value)}
-                    placeholder="https://docs.google.com/forms/..."
+                    placeholder={DEFAULT_VITARA_GOOGLE_FORM_URL}
                     className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                   />
                   <button
@@ -1244,7 +1276,7 @@ function doPost(e) {
                     onClick={() => handleSaveConfig(false)}
                     className="rounded-full border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                   >
-                    Save URL
+                    Save Link
                   </button>
                   <button
                     type="button"
@@ -1253,13 +1285,13 @@ function doPost(e) {
                     className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold badge-warning hover:opacity-90 cursor-pointer"
                   >
                     <KeyRound className="h-3.5 w-3.5" />
-                    Rotate Secret
+                    Generate New Key
                   </button>
                 </div>
                 {revealedSecret && (
                   <div className="rounded-2xl p-3 text-xs badge-success">
                     <div className="font-semibold">
-                      New Security Key (shown once — copy into your Google Form setup):
+                      New Security Key (shown once — already inserted into the script below):
                     </div>
                     <div className="mt-1 break-all font-mono-tabular text-[var(--text-primary)]">
                       {revealedSecret}
@@ -1273,6 +1305,23 @@ function doPost(e) {
                 )}
               </div>
             )}
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-secondary)]">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                3-Step Form Setup
+              </div>
+              <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+                <li>
+                  Click <strong>Save Link</strong> &amp; <strong>Generate New Key</strong> above so the script below fills in your security key automatically.
+                </li>
+                <li>
+                  Open the Google Form → <strong>⋮</strong> (More) → <strong>Script editor</strong> → paste the script and save.
+                </li>
+                <li>
+                  Open <strong>Triggers</strong> (alarm clock icon) → <strong>Add Trigger</strong> → <code>onFormSubmit</code> → <strong>On form submit</strong>. Run <code>backfillExistingFormResponses</code> once if you want to import past entries.
+                </li>
+              </ol>
+            </div>
 
             <div className="min-w-0">
               <div className="mb-1.5 flex items-center justify-between">
@@ -1319,7 +1368,7 @@ function doPost(e) {
                 <p className="text-xs text-[var(--text-secondary)]">
                   {isLive
                     ? 'Use Staging Preview mode to test Google Form entries without adding test items to your live workspace.'
-                    : 'Simulates an employee submitting via Google Forms to preview AI scoring and Unit Lead alerts.'}
+                    : 'Simulates an employee submitting the TREESYT Feature Request Google Form to preview AI scoring and Unit Lead alerts.'}
                 </p>
               </div>
 
@@ -1329,12 +1378,23 @@ function doPost(e) {
                   required
                   value={simRequester}
                   onChange={(e) => setSimRequester(e.target.value)}
-                  placeholder="Requester name"
+                  placeholder="Name of feature requester"
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
+                <input
+                  type="email"
+                  value={simEmail}
+                  onChange={(e) => setSimEmail(e.target.value)}
+                  placeholder="Requester email"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
                 <select
                   value={simTeam}
                   onChange={(e) => setSimTeam(e.target.value as TeamName)}
+                  aria-label="Inferred or selected team"
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 >
                   {TEAMS.map((t) => (
@@ -1343,22 +1403,40 @@ function doPost(e) {
                     </option>
                   ))}
                 </select>
+                <input
+                  type="text"
+                  required
+                  value={simProblem}
+                  onChange={(e) => setSimProblem(e.target.value)}
+                  placeholder="What problem are you facing that this feature/change would solve?"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                />
               </div>
 
-              <input
-                type="text"
-                required
-                value={simTitle}
-                onChange={(e) => setSimTitle(e.target.value)}
-                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
-              />
               <textarea
                 rows={2}
                 required
-                value={simProblem}
-                onChange={(e) => setSimProblem(e.target.value)}
+                value={simOutcome}
+                onChange={(e) => setSimOutcome(e.target.value)}
+                placeholder="What specific outcome do you expect from this feature/change?"
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-primary)]"
               />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <textarea
+                  rows={2}
+                  value={simModel}
+                  onChange={(e) => setSimModel(e.target.value)}
+                  placeholder="Similar features seen or used elsewhere"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-primary)]"
+                />
+                <textarea
+                  rows={2}
+                  value={simConsequences}
+                  onChange={(e) => setSimConsequences(e.target.value)}
+                  placeholder="Consequences if not implemented"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-primary)]"
+                />
+              </div>
 
               <div className="flex justify-end">
                 <button

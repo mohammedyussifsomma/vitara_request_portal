@@ -13,6 +13,7 @@ import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/
 import { onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import {
+  inferTeamFromText,
   scoreRequestWithAi,
   type FrameworkContext,
   type RoadmapContextItem,
@@ -52,6 +53,7 @@ import {
   upsertConnectorSchema,
   upsertPrdSchema,
   PORTAL_PERMISSIONS,
+  TEAMS,
   USER_ROLES,
   withdrawRequestSchema,
   type PortalPermission,
@@ -1879,6 +1881,101 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
     }
   }
 
+  const requesterName = (
+    input.requesterName ||
+    (input.requesterEmail ? input.requesterEmail.split('@')[0] : '') ||
+    'Google Form Requester'
+  )
+    .trim()
+    .slice(0, 80);
+
+  const firstLineFallback = (
+    input.problem ||
+    input.expectedOutcome ||
+    'Feature Request'
+  )
+    .split(/\r?\n/)[0]
+    .trim();
+  const collapsedFallback = (
+    input.problem ||
+    input.expectedOutcome ||
+    'Feature Request'
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const resolvedTitle = (
+    input.title ||
+    (firstLineFallback.length >= 3 ? firstLineFallback : collapsedFallback)
+  ).slice(0, 160);
+
+  const baseProblem = input.problem?.trim() ?? '';
+  const problemSections: string[] = [];
+  if (baseProblem) {
+    problemSections.push(baseProblem);
+  }
+  if (
+    input.expectedOutcome?.trim() &&
+    !baseProblem.includes(input.expectedOutcome.trim())
+  ) {
+    problemSections.push(`Expected outcome: ${input.expectedOutcome.trim()}`);
+  }
+  if (
+    input.referenceModel?.trim() &&
+    !baseProblem.includes(input.referenceModel.trim())
+  ) {
+    problemSections.push(
+      `Similar features / reference model: ${input.referenceModel.trim()}`
+    );
+  }
+  if (
+    input.consequences?.trim() &&
+    !baseProblem.includes(input.consequences.trim())
+  ) {
+    problemSections.push(
+      `Consequences if not implemented: ${input.consequences.trim()}`
+    );
+  }
+  if (
+    input.requesterEmail?.trim() &&
+    !baseProblem.includes(input.requesterEmail.trim())
+  ) {
+    problemSections.push(`Requester email: ${input.requesterEmail.trim()}`);
+  }
+  const resolvedProblem = (
+    problemSections.join('\n\n') || resolvedTitle
+  ).slice(0, 3000);
+
+  let requesterUid = 'google-form-intake';
+  let watchers: string[] = [];
+  let profileUnit: TeamName | undefined;
+
+  if (input.requesterEmail) {
+    try {
+      const userRecord = await auth.getUserByEmail(
+        input.requesterEmail.toLowerCase()
+      );
+      requesterUid = userRecord.uid;
+      watchers = [userRecord.uid];
+      const profileSnap = await db
+        .collection('user_profiles')
+        .doc(userRecord.uid)
+        .get();
+      const rawUnit = profileSnap.exists
+        ? (profileSnap.data()?.unit as string | undefined)
+        : undefined;
+      if (rawUnit && (TEAMS as readonly string[]).includes(rawUnit)) {
+        profileUnit = rawUnit as TeamName;
+      }
+    } catch {
+      // Unregistered or external email — keep anonymous intake identity
+    }
+  }
+
+  const resolvedTeam: TeamName =
+    input.team ??
+    profileUnit ??
+    inferTeamFromText(`${resolvedTitle}\n${resolvedProblem}`);
+
   const {
     vision,
     roadmap,
@@ -1890,9 +1987,9 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
   } = await loadAiContext();
   const rawAssessment = await scoreRequestWithAi(
     {
-      title: input.title,
-      problem: input.problem,
-      team: input.team,
+      title: resolvedTitle,
+      problem: resolvedProblem,
+      team: resolvedTeam,
       priority: input.priority,
       requestedImpactedUnits: input.impactedUnits,
     },
@@ -1934,7 +2031,7 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
 
   const impactedUnitNames = Array.from(
     new Set<TeamName>([
-      input.team,
+      resolvedTeam,
       ...input.impactedUnits,
       ...detectedUnits,
     ])
@@ -1968,11 +2065,11 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
 
     tx.set(reqRef, {
       displayId,
-      title: input.title,
-      problem: input.problem,
-      team: input.team,
-      requesterUid: 'google-form-intake',
-      requesterName: input.requesterName,
+      title: resolvedTitle,
+      problem: resolvedProblem,
+      team: resolvedTeam,
+      requesterUid,
+      requesterName,
       source: 'Google Form',
       sourceResponseId: input.formResponseId ?? null,
       status: 'Submitted',
@@ -1987,21 +2084,21 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       visibility: 'team',
       latestUpdate: `Submitted via Google Form. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
       latestUpdateAt: nowTs,
-      latestUpdateBy: input.requesterName,
+      latestUpdateBy: requesterName,
       createdAt: nowTs,
       updatedAt: nowTs,
       aiAssessment,
       impactedUnits,
       impactedUnitNames,
-      watchers: [],
+      watchers,
       linkedPrdIds: [],
       linkedRoadmapId: null,
     });
 
     tx.set(reqRef.collection('history').doc(), {
       type: 'created',
-      actorUid: 'google-form-intake',
-      actorName: input.requesterName,
+      actorUid: requesterUid,
+      actorName: requesterName,
       actorRole: 'employee',
       reason: 'Submitted via Google Form webhook',
       changes: [{ field: 'status', from: '—', to: 'Submitted' }],
@@ -2011,9 +2108,9 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
     tx.set(db.collection('intake_logs').doc(), {
       source: 'Google Form',
       displayId,
-      title: input.title,
-      team: input.team,
-      requesterName: input.requesterName,
+      title: resolvedTitle,
+      team: resolvedTeam,
+      requesterName,
       aiScore: aiAssessment.alignmentScore,
       status: 'accepted',
       createdAt: nowTs,
@@ -2027,26 +2124,28 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       impactedUnitNames,
       created.id,
       created.displayId,
-      input.title
+      resolvedTitle
     ),
     dispatchAutomationEvent(db, 'request.created', {
       displayId: created.displayId,
-      title: input.title,
-      team: input.team,
+      title: resolvedTitle,
+      team: resolvedTeam,
       status: 'Submitted',
       timing: 'Not estimated',
       nextReview: 'Next weekly triage',
       aiScore: aiAssessment.alignmentScore,
-      summary: `Google Form submission by ${input.requesterName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
-      requesterName: input.requesterName,
+      summary: `Google Form submission by ${requesterName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
+      requesterName,
       impactedUnits: impactedUnitNames,
       complianceCheck: aiAssessment.complianceRisk,
+      portalUrl: getActivePortalUrl(),
     }),
   ]);
 
   res.status(201).json({
     id: created.id,
     displayId: created.displayId,
+    team: resolvedTeam,
     aiAssessment,
   });
 });
