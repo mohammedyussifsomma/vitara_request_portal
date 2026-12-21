@@ -320,9 +320,15 @@ export function OnboardingChecklist({
                         type="button"
                         onClick={() => onToggleStep(step.id)}
                         aria-pressed={done}
-                        aria-label={`Mark "${displayTitle}" ${
-                          done ? 'incomplete' : 'complete'
-                        }`}
+                        aria-label={
+                          lang === 'fr'
+                            ? `Marquer « ${displayTitle} » comme ${
+                                done ? 'incomplète' : 'terminée'
+                              }`
+                            : `Mark "${displayTitle}" ${
+                                done ? 'incomplete' : 'complete'
+                              }`
+                        }
                         className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors cursor-pointer"
                         style={{
                           backgroundColor: done

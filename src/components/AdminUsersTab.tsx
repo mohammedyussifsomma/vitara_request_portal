@@ -27,6 +27,10 @@ import {
   type UserProfile,
   type UserRole,
 } from '@/domain/types';
+import {
+  formatValidationError,
+  setUserRoleSchema,
+} from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
 import { useLanguage } from './LanguageProvider';
 
@@ -138,14 +142,25 @@ export function AdminUsersTab({
       );
       return;
     }
+    const parsed = setUserRoleSchema.safeParse({
+      email: email.trim().toLowerCase(),
+      displayName: displayName.trim() || null,
+      role,
+      unit: role === 'unit_lead' ? unit : null,
+      permissions: isSelectedRoleAdmin ? [...PORTAL_PERMISSIONS] : permissions,
+    });
+    if (!parsed.success) {
+      setError(formatValidationError(parsed.error.issues[0]?.message, lang));
+      return;
+    }
     setSaving(true);
     try {
       await onAssignRole(
-        email.trim().toLowerCase(),
-        role,
-        role === 'unit_lead' ? unit : null,
-        isSelectedRoleAdmin ? [...PORTAL_PERMISSIONS] : permissions,
-        displayName.trim() || null
+        parsed.data.email,
+        parsed.data.role,
+        parsed.data.unit,
+        parsed.data.permissions,
+        parsed.data.displayName ?? null
       );
       setEmail('');
       setDisplayName('');
@@ -192,7 +207,7 @@ export function AdminUsersTab({
   }) => {
     const isRowAdmin =
       target.role === 'admin' || target.role === 'super_admin';
-    if (target.email) setEmail(target.email);
+    setEmail(target.email ?? '');
     setDisplayName(target.displayName ?? '');
     setRole(target.role);
     if (target.unit) setUnit(target.unit);
@@ -589,8 +604,12 @@ export function AdminUsersTab({
                             type="button"
                             disabled={deletingInviteId === inv.id}
                             onClick={() => void handleDeleteInvite(inv.id)}
-                            aria-label={`Remove pending invite for ${inv.email}`}
-                            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-semibold text-rose-600 hover:border-rose-300 disabled:opacity-50 cursor-pointer"
+                            aria-label={
+                              lang === 'fr'
+                                ? `Retirer l’invitation en attente pour ${inv.email}`
+                                : `Remove pending invite for ${inv.email}`
+                            }
+                            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-danger-text)] hover:border-[var(--status-danger-border)] disabled:opacity-50 cursor-pointer"
                           >
                             <Trash2 className="h-2.5 w-2.5" />
                             {lang === 'fr' ? 'Retirer' : 'Remove'}

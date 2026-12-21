@@ -16,7 +16,7 @@ import {
   STAGING_DUMMY_ACCOUNTS,
   STAGING_DUMMY_PASSWORD,
 } from '@/domain/seedData';
-import { extractErrorMessage } from '@/lib/api';
+import { formatAuthError } from '@/domain/validation';
 import {
   firebaseAuth,
   googleProvider,
@@ -97,7 +97,8 @@ export function AuthModal({
       await signInWithPopup(firebaseAuth, googleProvider);
       onClose();
     } catch (err) {
-      setError(extractErrorMessage(err));
+      const msg = formatAuthError(err, lang);
+      if (msg) setError(msg);
     } finally {
       setLoading(false);
     }
@@ -126,7 +127,8 @@ export function AuthModal({
         await sendPasswordResetEmail(firebaseAuth, normalizedEmail);
         setResetSent(true);
       } catch (err) {
-        setError(extractErrorMessage(err));
+        const msg = formatAuthError(err, lang);
+        if (msg) setError(msg);
       } finally {
         setLoading(false);
       }
@@ -176,7 +178,8 @@ export function AuthModal({
         onClose();
       }
     } catch (err) {
-      setError(extractErrorMessage(err));
+      const msg = formatAuthError(err, lang);
+      if (msg) setError(msg);
     } finally {
       setLoading(false);
     }

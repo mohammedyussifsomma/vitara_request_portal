@@ -34,7 +34,10 @@ import {
 } from '@/domain/seedData';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import { buildSandboxIssuesReport } from '@/domain/seedIssuesData';
-import { respondUnitImpactSchema } from '@/domain/validation';
+import {
+  formatValidationError,
+  respondUnitImpactSchema,
+} from '@/domain/validation';
 import {
   hasPortalPermission,
   PORTAL_PERMISSIONS,
@@ -209,7 +212,13 @@ export function localizeToastMessage(message: string, lang: 'en' | 'fr'): string
     'Decision-making framework saved.': 'Grille de décision enregistrée.',
     'Decision-making framework saved (Preview).': 'Grille de décision enregistrée (Aperçu).',
     'Signed out of Staging Test Account.': 'Déconnecté du compte de test Staging.',
+    'Signed out — switched to Staging Preview.': 'Déconnecté — passage en mode Aperçu Staging.',
+    'Signed out successfully.': 'Déconnexion réussie.',
     'Signed out.': 'Déconnecté.',
+    'Request link copied to clipboard.': 'Lien de la demande copié.',
+    'Could not copy link.': 'Impossible de copier le lien.',
+    'Restricted requests cannot be linked to shared Product Specs.':
+      'Les demandes restreintes ne peuvent pas être liées à une spécification produit partagée.',
     'AI assistant settings updated.': 'Paramètres de l’assistant IA mis à jour.',
     'AI assistant settings updated (Preview).': 'Paramètres de l’assistant IA mis à jour (Aperçu).',
     'Security key updated — copy it now!': 'Clé de sécurité mise à jour — copiez-la maintenant !',
@@ -389,6 +398,7 @@ export function usePortalState() {
   const [sandboxNextSeq, setSandboxNextSeq] = useState(108);
 
   const [liveRequests, setLiveRequests] = useState<RequestRecord[]>([]);
+  const [liveRequestsLoaded, setLiveRequestsLoaded] = useState(false);
   const [liveVision, setLiveVision] = useState<VisionConfig | null>(null);
   const [livePrds, setLivePrds] = useState<PrdDocument[]>([]);
   const [liveRoadmap, setLiveRoadmap] = useState<RoadmapItem[]>([]);
@@ -500,16 +510,31 @@ export function usePortalState() {
   const signInStagingDummyByEmail = useCallback(
     (rawEmail: string, password: string): { ok: boolean; error?: string } => {
       if (process.env.NEXT_PUBLIC_PORTAL_ENV !== 'staging') {
-        return { ok: false, error: 'Dummy login is only available on Staging.' };
+        return {
+          ok: false,
+          error:
+            langRef.current === 'fr'
+              ? 'La connexion test est réservée à Staging.'
+              : 'Dummy login is only available on Staging.',
+        };
       }
       const cleanEmail = rawEmail.trim().toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@')) {
-        return { ok: false, error: 'Enter a valid test email address.' };
+        return {
+          ok: false,
+          error:
+            langRef.current === 'fr'
+              ? 'Veuillez saisir une adresse e-mail de test valide.'
+              : 'Enter a valid test email address.',
+        };
       }
       if (password.trim() !== STAGING_DUMMY_PASSWORD) {
         return {
           ok: false,
-          error: `Use staging test password "${STAGING_DUMMY_PASSWORD}" or pick a one-click test account.`,
+          error:
+            langRef.current === 'fr'
+              ? `Utilisez le mot de passe test Staging « ${STAGING_DUMMY_PASSWORD} » ou choisissez un compte test en 1 clic.`
+              : `Use staging test password "${STAGING_DUMMY_PASSWORD}" or pick a one-click test account.`,
         };
       }
       const matchedPreset = STAGING_DUMMY_ACCOUNTS.find(
@@ -624,6 +649,7 @@ export function usePortalState() {
       setLiveUnit(null);
       setLivePermissions([]);
       setLiveRequests([]);
+      setLiveRequestsLoaded(false);
       setLiveNotifications([]);
       setLiveUsers([]);
       setLiveRoleInvites([]);
@@ -786,6 +812,7 @@ export function usePortalState() {
   // Firestore real-time subscriptions (only when verified & authorized in live mode + permitted per module)
   useEffect(() => {
     if (!firebaseUser || !liveAuthorized) return;
+    setLiveRequestsLoaded(false);
     const isSuperNow = liveRole === 'super_admin';
     const allowVision = hasPortalPermission(
       liveRole,
@@ -809,8 +836,11 @@ export function usePortalState() {
         firebaseUser.uid,
         liveRole,
         liveUnit,
-        (items) => {
+        (items, allBucketsLoaded) => {
           setLiveRequests(items);
+          if (allBucketsLoaded !== false) {
+            setLiveRequestsLoaded(true);
+          }
         },
         onSubErr
       ),
@@ -1067,21 +1097,26 @@ export function usePortalState() {
       ]);
     }
 
-    if (impactedUnitNames.includes('Finance')) {
-      setSandboxNotifications((prev) => [
-        {
-          id: `n-${Date.now()}`,
-          recipientUid: SANDBOX_UNIT_LEAD_UID,
-          type: 'unit_lead_review',
-          requestId: id,
-          requestDisplayId: displayId,
-          requestTitle: input.title,
-          message: `Finance unit check requested: confirm impact and alignment for ${displayId}.`,
-          read: false,
-          createdAt: nowIso,
-        },
-        ...prev,
-      ]);
+    const matchingUnitLeads = sandboxUsers.filter(
+      (u) =>
+        u.role === 'unit_lead' &&
+        u.unit &&
+        impactedUnitNames.includes(u.unit) &&
+        u.uid !== persona.uid
+    );
+    if (matchingUnitLeads.length > 0) {
+      const unitNotifs: PortalNotification[] = matchingUnitLeads.map((lead) => ({
+        id: `n-${Date.now()}-${lead.uid}`,
+        recipientUid: lead.uid,
+        type: 'unit_lead_review',
+        requestId: id,
+        requestDisplayId: displayId,
+        requestTitle: input.title,
+        message: `${lead.unit} unit check requested: confirm impact and alignment for ${displayId}.`,
+        read: false,
+        createdAt: nowIso,
+      }));
+      setSandboxNotifications((prev) => [...unitNotifs, ...prev]);
     }
 
     showToast(
@@ -1122,8 +1157,14 @@ export function usePortalState() {
     const nowIso = new Date().toISOString();
     const isTerminalStatus =
       input.status === 'Declined' || input.status === 'Done';
+    const hasValidTimingLabel = Boolean(
+      input.timingLabel && input.timingLabel.trim().length >= 2
+    );
     const effectiveTimingType =
-      input.status === 'Declined' ? 'not_estimated' : input.timingType;
+      input.status === 'Declined' ||
+      (input.status === 'Done' && !hasValidTimingLabel)
+        ? 'not_estimated'
+        : input.timingType;
     const effectiveTimingLabel =
       effectiveTimingType === 'not_estimated' ? null : input.timingLabel;
     const effectiveTimingEndDate =
@@ -1205,7 +1246,10 @@ export function usePortalState() {
       });
     }
 
-    const nextLinkedPrds = input.linkedPrdIds ?? existing.linkedPrdIds;
+    const nextLinkedPrds =
+      input.visibility === 'restricted'
+        ? []
+        : input.linkedPrdIds ?? existing.linkedPrdIds;
     if (
       [...existing.linkedPrdIds].sort().join(',') !==
       [...nextLinkedPrds].sort().join(',')
@@ -1228,8 +1272,8 @@ export function usePortalState() {
       });
     }
 
-    const nextUnitNames = (
-      input.impactedUnits ?? existing.impactedUnitNames
+    const nextUnitNames = Array.from(
+      new Set(input.impactedUnits ?? existing.impactedUnitNames)
     ).slice(0, MAX_IMPACTED_UNITS);
     const newlyAddedUnits = nextUnitNames.filter(
       (u) => !existing.impactedUnitNames.includes(u)
@@ -1286,7 +1330,7 @@ export function usePortalState() {
       impactedUnits: nextUnits,
       impactedUnitNames: nextUnitNames,
       watchers: nextWatchers,
-      linkedPrdIds: input.linkedPrdIds ?? existing.linkedPrdIds,
+      linkedPrdIds: nextLinkedPrds,
       linkedRoadmapId:
         input.linkedRoadmapId !== undefined
           ? input.linkedRoadmapId
@@ -1339,23 +1383,56 @@ export function usePortalState() {
         createdAt: nowIso,
       }));
 
-    if (newlyAddedUnits.includes('Finance')) {
-      newNotifs.push({
-        id: `n-${Date.now()}-unit-fin`,
-        recipientUid: SANDBOX_UNIT_LEAD_UID,
-        type: 'unit_lead_review',
-        requestId: existing.id,
-        requestDisplayId: existing.displayId,
-        requestTitle: existing.title,
-        message: `Finance unit check requested: confirm impact and alignment for ${existing.displayId}.`,
-        read: false,
-        createdAt: nowIso,
-      });
+    for (const lead of sandboxUsers) {
+      if (
+        lead.role === 'unit_lead' &&
+        lead.unit &&
+        newlyAddedUnits.includes(lead.unit) &&
+        lead.uid !== persona.uid
+      ) {
+        newNotifs.push({
+          id: `n-${Date.now()}-unit-${lead.uid}`,
+          recipientUid: lead.uid,
+          type: 'unit_lead_review',
+          requestId: existing.id,
+          requestDisplayId: existing.displayId,
+          requestTitle: existing.title,
+          message: `${lead.unit} unit check requested: confirm impact and alignment for ${existing.displayId}.`,
+          read: false,
+          createdAt: nowIso,
+        });
+      }
     }
 
     setSandboxRequests((prev) =>
       prev.map((r) => (r.id === input.requestId ? nextRecord : r))
     );
+    if (input.visibility === 'restricted') {
+      setSandboxPrds((prev) =>
+        prev.map((p) =>
+          p.linkedRequestIds.includes(input.requestId)
+            ? {
+                ...p,
+                linkedRequestIds: p.linkedRequestIds.filter(
+                  (id) => id !== input.requestId
+                ),
+              }
+            : p
+        )
+      );
+      setSandboxRoadmap((prev) =>
+        prev.map((rm) =>
+          rm.linkedRequestIds.includes(input.requestId)
+            ? {
+                ...rm,
+                linkedRequestIds: rm.linkedRequestIds.filter(
+                  (id) => id !== input.requestId
+                ),
+              }
+            : rm
+        )
+      );
+    }
     setSandboxHistory((h) => ({
       ...h,
       [existing.id]: [historyEntry, ...(h[existing.id] ?? [])],
@@ -1388,6 +1465,11 @@ export function usePortalState() {
 
     const nowIso = new Date().toISOString();
     const complianceCheck = input.complianceCheck ?? existing.complianceCheck;
+    const effectiveComplianceNote = complianceCheck
+      ? String(
+          input.complianceNote ?? existing.complianceNote ?? input.reason
+        ).slice(0, 500)
+      : null;
     const nextRecord: RequestRecord = {
       ...existing,
       status: 'Declined',
@@ -1396,14 +1478,51 @@ export function usePortalState() {
       timingEndDate: null,
       nextReview: null,
       complianceCheck,
-      complianceNote: complianceCheck
-        ? input.complianceNote ?? existing.complianceNote ?? input.reason
-        : null,
+      complianceNote: effectiveComplianceNote,
       latestUpdate: `Declined: ${input.reason}`,
       latestUpdateAt: nowIso,
       latestUpdateBy: persona.displayName,
       updatedAt: nowIso,
     };
+
+    const declineChanges: HistoryEntry['changes'] = [
+      { field: 'status', from: existing.status, to: 'Declined' },
+    ];
+    if (existing.timingType !== 'not_estimated') {
+      declineChanges.push({
+        field: 'timing',
+        from: `${existing.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${existing.timingLabel ?? ''}`,
+        to: 'Not estimated',
+      });
+    }
+    if (existing.timingEndDate) {
+      declineChanges.push({
+        field: 'timingEndDate',
+        from: existing.timingEndDate,
+        to: '—',
+      });
+    }
+    if (existing.nextReview) {
+      declineChanges.push({
+        field: 'nextReview',
+        from: existing.nextReview,
+        to: '—',
+      });
+    }
+    if (existing.complianceCheck !== complianceCheck) {
+      declineChanges.push({
+        field: 'complianceCheck',
+        from: existing.complianceCheck ? 'Flagged' : 'Clear',
+        to: complianceCheck ? 'Flagged' : 'Clear',
+      });
+    }
+    if ((existing.complianceNote ?? null) !== effectiveComplianceNote) {
+      declineChanges.push({
+        field: 'complianceNote',
+        from: existing.complianceNote ?? '—',
+        to: effectiveComplianceNote ?? '—',
+      });
+    }
 
     const historyEntry: HistoryEntry = {
       id: `h-${Date.now()}`,
@@ -1412,7 +1531,7 @@ export function usePortalState() {
       actorName: persona.displayName,
       actorRole: persona.role,
       reason: input.reason,
-      changes: [{ field: 'status', from: existing.status, to: 'Declined' }],
+      changes: declineChanges,
       createdAt: nowIso,
     };
 
@@ -1497,6 +1616,31 @@ export function usePortalState() {
       updatedAt: nowIso,
     };
 
+    const withdrawChanges: HistoryEntry['changes'] = [
+      { field: 'status', from: existing.status, to: 'Withdrawn' },
+    ];
+    if (existing.timingType !== 'not_estimated') {
+      withdrawChanges.push({
+        field: 'timing',
+        from: `${existing.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${existing.timingLabel ?? ''}`,
+        to: 'Not estimated',
+      });
+    }
+    if (existing.timingEndDate) {
+      withdrawChanges.push({
+        field: 'timingEndDate',
+        from: existing.timingEndDate,
+        to: '—',
+      });
+    }
+    if (existing.nextReview) {
+      withdrawChanges.push({
+        field: 'nextReview',
+        from: existing.nextReview,
+        to: '—',
+      });
+    }
+
     const historyEntry: HistoryEntry = {
       id: `h-${Date.now()}`,
       type: 'withdrawn',
@@ -1504,7 +1648,7 @@ export function usePortalState() {
       actorName: persona.displayName,
       actorRole: persona.role,
       reason: reasonText,
-      changes: [{ field: 'status', from: existing.status, to: 'Withdrawn' }],
+      changes: withdrawChanges,
       createdAt: nowIso,
     };
 
@@ -1594,7 +1738,10 @@ export function usePortalState() {
     const validated = respondUnitImpactSchema.safeParse(input);
     if (!validated.success) {
       throw new Error(
-        validated.error.issues[0]?.message ?? 'Invalid unit impact response.'
+        formatValidationError(
+          validated.error.issues[0]?.message,
+          langRef.current
+        )
       );
     }
     const cleanInput = validated.data;
@@ -1786,8 +1933,25 @@ export function usePortalState() {
   const upsertPrd = async (
     prd: Omit<PrdDocument, 'id' | 'updatedAt' | 'updatedBy'> & { id?: string }
   ) => {
+    const uniqueLinkedIds = Array.from(new Set(prd.linkedRequestIds ?? []));
+    const activeReqs = isLive ? liveRequests : sandboxRequests;
+    const linksRestricted = uniqueLinkedIds.some((reqId) =>
+      activeReqs.some(
+        (r) =>
+          (r.id === reqId || r.displayId === reqId) &&
+          r.visibility === 'restricted'
+      )
+    );
+    if (linksRestricted) {
+      throw new Error(
+        langRef.current === 'fr'
+          ? 'Les demandes restreintes ne peuvent pas être liées à une spécification produit partagée.'
+          : 'Restricted requests cannot be linked to shared Product Specs.'
+      );
+    }
+
     if (isLive) {
-      await api.upsertPrd(prd);
+      await api.upsertPrd({ ...prd, linkedRequestIds: uniqueLinkedIds });
       showToast(`${prd.code} saved to Product Specs.`);
       return;
     }
@@ -1795,6 +1959,7 @@ export function usePortalState() {
     const id = prd.id || `prd-${Date.now()}`;
     const docItem: PrdDocument = {
       ...prd,
+      linkedRequestIds: uniqueLinkedIds,
       id,
       updatedAt: nowIso,
       updatedBy: persona.displayName,
@@ -1895,6 +2060,13 @@ export function usePortalState() {
       role !== 'super_admin'
     ) {
       throw new Error('You cannot remove your own super_admin role.');
+    }
+    if (role === 'unit_lead' && !unit) {
+      throw new Error(
+        langRef.current === 'fr'
+          ? 'Sélectionnez l’unité représentée par ce chef d’unité.'
+          : 'Select which unit a Unit Lead represents.'
+      );
     }
 
     const effectivePermissions =
@@ -2495,6 +2667,7 @@ export function usePortalState() {
     signOutStagingDummy,
     sandboxHistory,
     requests,
+    liveRequestsLoaded,
     hasLiveVision,
     vision,
     prds,

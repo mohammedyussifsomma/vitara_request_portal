@@ -3,6 +3,10 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { RequestRecord } from '@/domain/types';
+import {
+  formatValidationError,
+  withdrawRequestSchema,
+} from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
 import { useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
@@ -35,13 +39,18 @@ export function WithdrawModal({
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!request) return;
-    setLoading(true);
     setError(null);
+    const parsed = withdrawRequestSchema.safeParse({
+      requestId: request.id,
+      reason: reason.trim() ? reason.trim() : null,
+    });
+    if (!parsed.success) {
+      setError(formatValidationError(parsed.error.issues[0]?.message, lang));
+      return;
+    }
+    setLoading(true);
     try {
-      await onConfirm({
-        requestId: request.id,
-        reason: reason.trim() ? reason.trim() : null,
-      });
+      await onConfirm(parsed.data);
       onClose();
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -76,7 +85,11 @@ export function WithdrawModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close withdraw dialog"
+              aria-label={
+                lang === 'fr'
+                  ? 'Fermer la fenêtre de retrait'
+                  : 'Close withdraw dialog'
+              }
               className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] cursor-pointer"
             >
               <X className="h-4 w-4" />
@@ -101,11 +114,20 @@ export function WithdrawModal({
 
           <form onSubmit={handleConfirm} className="mt-4 space-y-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                {lang === 'fr' ? 'Raison (optionnelle)' : 'Optional reason'}
-              </label>
+              <div className="mb-1 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
+                <label htmlFor="withdraw-reason-input">
+                  {lang === 'fr' ? 'Raison (optionnelle)' : 'Optional reason'}
+                </label>
+                {reason.length > 400 && (
+                  <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                    {reason.length}/500
+                  </span>
+                )}
+              </div>
               <textarea
+                id="withdraw-reason-input"
                 rows={3}
+                maxLength={500}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder={

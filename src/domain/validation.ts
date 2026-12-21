@@ -123,6 +123,12 @@ export const PRODUCT_EDITABLE_STATUSES = [
   'Declined',
 ] as const;
 
+export const PRE_PLANNED_STATUSES = [
+  'Submitted',
+  'Under review',
+  'Backlog',
+] as const;
+
 export const updateRequestSchema = z
   .object({
     requestId: docIdSchema,
@@ -147,6 +153,17 @@ export const updateRequestSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
+    if (
+      (PRE_PLANNED_STATUSES as readonly string[]).includes(data.status) &&
+      data.timingType === 'committed'
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['timingType'],
+        message:
+          'Committed delivery dates are only allowed for Planned, In progress, or Done requests — Backlog and unscheduled items cannot imply a delivery commitment.',
+      });
+    }
     if (
       data.status !== 'Declined' &&
       data.status !== 'Done' &&
@@ -363,7 +380,16 @@ export const setUserRoleSchema = z
     unit: z.enum(TEAMS).nullable().optional().default(null),
     permissions: z.array(z.enum(PORTAL_PERMISSIONS)).max(6).optional().default([]),
   })
-  .strict();
+  .strict()
+  .superRefine((d, ctx) => {
+    if (d.role === 'unit_lead' && !d.unit) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['unit'],
+        message: 'Select a business unit when assigning the Unit Lead role.',
+      });
+    }
+  });
 
 export type SetUserRoleInput = z.infer<typeof setUserRoleSchema>;
 
@@ -373,14 +399,73 @@ export const deleteRoleInviteSchema = z
   })
   .strict();
 
-function normalizeOptionalWebhookTeam(raw: unknown): unknown {
+function foldTeamAlias(raw: string): string {
+  return raw
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+const TEAM_ALIAS_MAP: Record<string, (typeof TEAMS)[number]> = {
+  logistics: 'Logistics',
+  logistique: 'Logistics',
+  finance: 'Finance',
+  finances: 'Finance',
+  ops: 'Ops',
+  operations: 'Ops',
+  operation: 'Ops',
+  bd: 'BD',
+  'business development': 'BD',
+  'developpement commercial': 'BD',
+  'dev. commercial': 'BD',
+  'dev commercial': 'BD',
+  commercial: 'BD',
+  conservation: 'Conservation',
+  environnement: 'Conservation',
+  'product committee': 'Product Committee',
+  'comite produit': 'Product Committee',
+  engineering: 'Engineering',
+  ingenierie: 'Engineering',
+  other: 'Other',
+  autre: 'Other',
+};
+
+export function resolveTeamAlias(
+  raw: string
+): (typeof TEAMS)[number] | undefined {
+  const key = foldTeamAlias(raw);
+  if (!key) return undefined;
+  if (TEAM_ALIAS_MAP[key]) return TEAM_ALIAS_MAP[key];
+  return TEAMS.find((t) => t.toLowerCase() === key);
+}
+
+export function normalizeChatStatusQueryId(raw: string): string {
+  const clean = raw.trim().toUpperCase().replace(/\s+/g, ' ');
+  const reqMatch = clean.match(/^REQ[-\s]?(\d+)$/);
+  if (reqMatch) {
+    const digits = reqMatch[1];
+    return `REQ-${digits.length < 3 ? digits.padStart(3, '0') : digits}`;
+  }
+  const shortMatch = clean.match(/^([A-Z])[-\s](\d+)$/);
+  if (shortMatch) {
+    return `${shortMatch[1]}${shortMatch[2]}`;
+  }
+  return clean;
+}
+
+export function normalizeWebhookTeam(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw;
+  const trimmed = raw.trim();
+  return resolveTeamAlias(trimmed) ?? trimmed;
+}
+
+export function normalizeOptionalWebhookTeam(raw: unknown): unknown {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  const lower = trimmed.toLowerCase();
-  if (lower === 'operations') return 'Ops';
-  if (lower === 'business development') return 'BD';
-  return TEAMS.find((t) => t.toLowerCase() === lower);
+  return resolveTeamAlias(trimmed);
 }
 
 function normalizeImpactedUnitsArray(raw: unknown): unknown {
@@ -427,7 +512,15 @@ function normalizeOptionalShortText(raw: unknown): unknown {
 
 export const googleFormWebhookSchema = z
   .object({
-    formResponseId: z.string().trim().min(2).max(120).optional(),
+    formResponseId: z.preprocess(
+      (v) =>
+        typeof v === 'string' && v.trim() === ''
+          ? undefined
+          : typeof v === 'string'
+            ? v.trim()
+            : v,
+      z.string().trim().min(2).max(120).optional()
+    ),
     title: z.preprocess(
       normalizeOptionalShortText,
       z.string().trim().min(3).max(160).optional()
@@ -494,6 +587,7 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   if (
     host === 'localhost' ||
     host === '0.0.0.0' ||
+    host === '::' ||
     host === '::1' ||
     host.endsWith('.local') ||
     host.endsWith('.internal') ||
@@ -511,8 +605,8 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
     if (a === 192 && b === 168) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
   }
-  // IPv6 ULA / link-local
-  if (/^(fe80|fc00|fd[0-9a-f]{2}|::ffff:)/i.test(host)) return true;
+  // IPv6 ULA (fc00::/7), link-local (fe80::/10), unspecified, or IPv4-mapped
+  if (/^(::|fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|::ffff:)/i.test(host)) return true;
   return false;
 }
 
@@ -639,9 +733,12 @@ export const bulkImportRequestRowSchema = z
   .object({
     title: z.string().trim().min(5).max(160),
     problem: z.string().trim().min(10).max(3000),
-    team: z.enum(TEAMS),
+    team: z.preprocess(normalizeWebhookTeam, z.enum(TEAMS)),
     requesterName: z.string().trim().min(2).max(80).default('Excel Import'),
-    priority: z.enum(REQUESTER_PRIORITIES).default('Not yet assigned'),
+    priority: z.preprocess(
+      normalizeWebhookPriority,
+      z.enum(REQUESTER_PRIORITIES).default('Not yet assigned')
+    ),
     visibility: z.enum(VISIBILITIES).default('team'),
   })
   .strict();
@@ -697,6 +794,8 @@ export function formatValidationError(
     'Please provide a short explanation (at least 5 characters).': 'Veuillez fournir une courte explication (au moins 5 caractères).',
     'Explanation must be 1000 characters or fewer.': 'L’explication doit contenir 1000 caractères maximum.',
     'Provide a timing window or date label for provisional or committed timing.': 'Indiquez un libellé de période ou de date pour une estimation provisoire ou une date confirmée.',
+    'Committed delivery dates are only allowed for Planned, In progress, or Done requests — Backlog and unscheduled items cannot imply a delivery commitment.':
+      'Les dates confirmées ne sont autorisées que pour les demandes Planifiées, En cours ou Terminées — une demande En réserve ou non planifiée ne peut pas impliquer d’engagement de livraison.',
     'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.': 'Indiquez soit une estimation de délai, soit une prochaine date de revue pour les demandes En examen, En réserve, Planifiées ou En cours.',
     'Declining a request requires a clear explanation (at least 10 characters).': 'Le refus d’une demande nécessite une explication claire (au moins 10 caractères).',
     'Declining requires a reason (at least 10 characters).': 'Le refus nécessite un motif (au moins 10 caractères).',
@@ -706,9 +805,22 @@ export function formatValidationError(
     'Must be a valid YYYY-MM-DD date.': 'Veuillez saisir une date valide au format AAAA-MM-JJ.',
     'URL must be a valid https:// address.': 'L’adresse doit être une URL https:// valide.',
     'Provide a valid Google Docs URL (https://docs.google.com/document/d/...).': 'Veuillez saisir un lien Google Docs valide (https://docs.google.com/document/d/...).',
+    'Google Form URL must start with https://': 'Le lien Google Form doit commencer par https://.',
+    'Enter a valid email address.': 'Veuillez saisir une adresse e-mail valide.',
+    'Select a business unit when assigning the Unit Lead role.': 'Sélectionnez une unité métier lors de l’attribution du rôle Chef d’unité.',
+    'Enter a valid HTTPS webhook URL.': 'Veuillez saisir une URL de connexion HTTPS valide.',
+    'Webhook URL must use HTTPS.': 'L’URL de connexion doit utiliser HTTPS.',
+    'Webhook URL cannot contain embedded credentials.': 'L’URL de connexion ne doit pas contenir d’identifiants.',
+    'Private, loopback, or local network webhook hosts are blocked.': 'Les adresses réseau privées ou locales sont bloquées par sécurité.',
   };
 
   if (exactMap[msg]) return exactMap[msg];
+  const weightSumMatch = msg.match(
+    /Criteria weights must sum to 100% \(currently (\d+)%\)\./i
+  );
+  if (weightSumMatch) {
+    return `La somme des poids des critères doit être égale à 100 % (actuellement ${weightSumMatch[1]} %).`;
+  }
   if (/at least (\d+) character/i.test(msg)) {
     const n = msg.match(/at least (\d+)/i)?.[1] ?? '';
     return `Ce champ doit contenir au moins ${n} caractères.`;
@@ -724,4 +836,74 @@ export function formatValidationError(
     return 'L’adresse doit être une URL https:// valide.';
   }
   return msg;
+}
+
+/**
+ * Formats Firebase Auth error codes into clear, plain EN/FR messages.
+ * Returns null for harmless user-cancelled popup actions so no error banner appears.
+ */
+export function formatAuthError(
+  err: unknown,
+  lang: 'en' | 'fr' = 'en'
+): string | null {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const rawMessage =
+    err && typeof err === 'object' && 'message' in err
+      ? String((err as { message?: unknown }).message ?? '')
+      : '';
+  const hay = `${code} ${rawMessage}`.toLowerCase();
+
+  if (
+    hay.includes('auth/popup-closed-by-user') ||
+    hay.includes('auth/cancelled-popup-request')
+  ) {
+    return null;
+  }
+  if (hay.includes('auth/popup-blocked')) {
+    return lang === 'fr'
+      ? 'La fenêtre de connexion Google a été bloquée par votre navigateur. Autorisez les fenêtres contextuelles puis réessayez.'
+      : 'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.';
+  }
+  if (
+    hay.includes('auth/invalid-credential') ||
+    hay.includes('auth/wrong-password') ||
+    hay.includes('auth/user-not-found')
+  ) {
+    return lang === 'fr'
+      ? 'E-mail ou mot de passe incorrect. Vérifiez vos identifiants ou cliquez sur « Mot de passe oublié ? ».'
+      : 'Incorrect email or password. Check your credentials or use "Forgot password?".';
+  }
+  if (hay.includes('auth/email-already-in-use')) {
+    return lang === 'fr'
+      ? 'Un compte existe déjà avec cet e-mail. Essayez de vous connecter ou de réinitialiser votre mot de passe.'
+      : 'An account already exists with this email. Try signing in or resetting your password.';
+  }
+  if (hay.includes('auth/weak-password')) {
+    return lang === 'fr'
+      ? 'Le mot de passe doit contenir au moins 6 caractères.'
+      : 'Password must be at least 6 characters long.';
+  }
+  if (hay.includes('auth/too-many-requests')) {
+    return lang === 'fr'
+      ? 'Trop de tentatives récentes. Patientez quelques instants puis réessayez.'
+      : 'Too many recent attempts. Please wait a moment and try again.';
+  }
+  if (hay.includes('auth/network-request-failed')) {
+    return lang === 'fr'
+      ? 'Connexion réseau indisponible. Vérifiez votre accès Internet puis réessayez.'
+      : 'Network error while signing in. Check your internet connection and try again.';
+  }
+  if (hay.includes('auth/invalid-email')) {
+    return lang === 'fr'
+      ? 'Veuillez saisir une adresse e-mail valide.'
+      : 'Please enter a valid email address.';
+  }
+  return rawMessage
+    ? rawMessage.replace(/^FirebaseError:\s*/i, '')
+    : lang === 'fr'
+      ? 'Une erreur inattendue est survenue lors de la connexion.'
+      : 'An unexpected error occurred during sign-in.';
 }

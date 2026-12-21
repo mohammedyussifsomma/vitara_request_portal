@@ -61,18 +61,31 @@ export function computeNeedsUpdate(
     };
   }
 
-  if (
-    req.timingType === 'not_estimated' &&
-    !req.nextReview?.trim() &&
-    NEEDS_TIMING_OR_REVIEW_SET.has(req.status)
-  ) {
-    return {
-      needed: true,
-      reason:
-        lang === 'fr'
-          ? 'Aucune estimation ni prochaine date de revue définie.'
-          : 'No estimate or next review date yet.',
-    };
+  if (req.timingType === 'not_estimated') {
+    const trimmedReview = req.nextReview?.trim() ?? '';
+    if (
+      trimmedReview &&
+      /^\d{4}-\d{2}-\d{2}$/.test(trimmedReview) &&
+      trimmedReview < todayUtc
+    ) {
+      return {
+        needed: true,
+        reason:
+          lang === 'fr'
+            ? 'La date de prochaine revue est dépassée. L’équipe produit doit publier une mise à jour.'
+            : 'The next review date has passed. The product team should publish an update.',
+      };
+    }
+
+    if (!trimmedReview && NEEDS_TIMING_OR_REVIEW_SET.has(req.status)) {
+      return {
+        needed: true,
+        reason:
+          lang === 'fr'
+            ? 'Aucune estimation ni prochaine date de revue définie.'
+            : 'No estimate or next review date yet.',
+      };
+    }
   }
 
   return { needed: false, reason: null };

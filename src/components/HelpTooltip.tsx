@@ -54,6 +54,10 @@ export function HelpTooltip({
   const [pinned, setPinned] = useState(false);
   const tooltipId = useId();
   const open = hovered || pinned;
+  const isFullWidth =
+    className.includes('w-full') ||
+    className.includes('flex-1') ||
+    className.includes('block');
 
   return (
     <span
@@ -78,7 +82,11 @@ export function HelpTooltip({
     >
       <span
         aria-describedby={open ? tooltipId : undefined}
-        className="inline-flex items-center"
+        className={
+          isFullWidth
+            ? 'flex w-full min-w-0 items-center'
+            : 'inline-flex min-w-0 max-w-full items-center'
+        }
       >
         {children}
       </span>

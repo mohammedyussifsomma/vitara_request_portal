@@ -59,3 +59,31 @@ export function isWatcherAuthorizedForRestricted(
   }
   return false;
 }
+
+const ALLOWED_ORG_EMAIL_REGEX = /^[^@\s]+@(vitara\.ag|sommalife\.com)$/i;
+
+/**
+ * Only bind Google Form webhook requesterUid / watchers to an active,
+ * email-verified Firebase Auth user who is an authorized portal user.
+ */
+export function canBindWebhookRequester(
+  userRecord:
+    | {
+        disabled?: boolean;
+        emailVerified?: boolean;
+        email?: string | null;
+        customClaims?: Record<string, unknown>;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!userRecord) return false;
+  if (userRecord.disabled === true) return false;
+  if (userRecord.emailVerified !== true) return false;
+  const email =
+    typeof userRecord.email === 'string'
+      ? userRecord.email.trim().toLowerCase()
+      : null;
+  const isOrg = email !== null && ALLOWED_ORG_EMAIL_REGEX.test(email);
+  return isOrg || hasExplicitPortalClaim(userRecord.customClaims);
+}

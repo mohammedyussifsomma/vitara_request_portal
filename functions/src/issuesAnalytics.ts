@@ -443,6 +443,61 @@ function classifyUserReport(desc: string): SemanticRule {
   };
 }
 
+const PRE_TERM_REGEX = /(?<![a-z0-9-])pres?(?![a-z0-9-])/i;
+
+export function formatPlainServiceArea(endpoint: string): string {
+  const lower = endpoint.toLowerCase();
+  if (
+    lower.includes('login') ||
+    lower.includes('auth') ||
+    lower.includes('token') ||
+    lower.includes('refresh')
+  ) {
+    return 'Account Sign-In';
+  }
+  if (lower.includes('inventory') || lower.includes('bag') || lower.includes('warehouse')) {
+    return 'Warehouse & Bag Sync';
+  }
+  if (PRE_TERM_REGEX.test(lower) || lower.includes('purchase') || lower.includes('payment')) {
+    return 'Purchase & Payment Sync';
+  }
+  if (lower.includes('farmer') || lower.includes('member') || lower.includes('kyc')) {
+    return 'Farmer Profile Sync';
+  }
+  if (
+    lower.includes('polygon') ||
+    lower.includes('plot') ||
+    lower.includes('gps') ||
+    lower.includes('map')
+  ) {
+    return 'Farm Map & GPS Sync';
+  }
+  if (
+    lower.includes('sync') ||
+    lower.includes('upload') ||
+    lower.includes('media') ||
+    lower.includes('photo')
+  ) {
+    return 'Offline Data & Photo Upload';
+  }
+  const lastSegment = endpoint
+    .split('/')
+    .filter((s) => s && !s.startsWith(':') && s !== 'api' && !/^v\d+$/i.test(s))
+    .slice(-1)[0];
+  if (lastSegment) {
+    const clean = lastSegment.replace(/[-_]+/g, ' ');
+    return `${clean.charAt(0).toUpperCase()}${clean.slice(1)} Sync`;
+  }
+  return 'Mobile App Sync';
+}
+
+export function inferEndpointSuggestedTeam(endpoint: string): string {
+  const lower = endpoint.toLowerCase();
+  if (PRE_TERM_REGEX.test(lower) || lower.includes('payment')) return 'Finance';
+  if (lower.includes('inventory') || lower.includes('bag')) return 'Logistics';
+  return 'Engineering';
+}
+
 function severityFromMetrics(
   occurrences: number,
   affectedUsers: number,
@@ -842,34 +897,6 @@ export async function runReportedIssuesAnalysis(input: {
     });
   }
 
-  const formatPlainServiceArea = (endpoint: string): string => {
-    const lower = endpoint.toLowerCase();
-    if (lower.includes('login') || lower.includes('auth') || lower.includes('token')) {
-      return 'Account Sign-In';
-    }
-    if (lower.includes('inventory') || lower.includes('bag') || lower.includes('warehouse')) {
-      return 'Warehouse & Bag Sync';
-    }
-    if (lower.includes('pre') || lower.includes('purchase') || lower.includes('payment')) {
-      return 'Purchase & Payment Sync';
-    }
-    if (lower.includes('farmer') || lower.includes('member') || lower.includes('kyc')) {
-      return 'Farmer Profile Sync';
-    }
-    if (lower.includes('sync') || lower.includes('upload') || lower.includes('media')) {
-      return 'Offline Data & Photo Upload';
-    }
-    const lastSegment = endpoint
-      .split('/')
-      .filter((s) => s && !s.startsWith(':') && s !== 'api' && !/^v\d+$/i.test(s))
-      .slice(-1)[0];
-    if (lastSegment) {
-      const clean = lastSegment.replace(/[-_]+/g, ' ');
-      return `${clean.charAt(0).toUpperCase()}${clean.slice(1)} Sync`;
-    }
-    return 'Mobile App Sync';
-  };
-
   for (const ep of endpointMap.values()) {
     const has5xx = Array.from(ep.errorCodes).some((c) => c >= 500);
     if (ep.count < 2 && !has5xx) continue;
@@ -877,12 +904,7 @@ export async function runReportedIssuesAnalysis(input: {
     const codes = Array.from(ep.errorCodes).sort((a, b) => a - b);
     const orgs = Array.from(ep.orgs).slice(0, 4);
     const plainServiceArea = formatPlainServiceArea(ep.endpoint);
-    const suggestedTeam =
-      ep.endpoint.includes('pre') || ep.endpoint.includes('payment')
-        ? 'Finance'
-        : ep.endpoint.includes('inventory') || ep.endpoint.includes('bag')
-          ? 'Logistics'
-          : 'Engineering';
+    const suggestedTeam = inferEndpointSuggestedTeam(ep.endpoint);
 
     clusters.push({
       id: `cluster-net-${ep.key.replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase()}`,

@@ -56,13 +56,16 @@ import {
   type VisionConfig,
 } from '@/domain/types';
 import {
+  configureIntakeSettingsSchema,
   formatValidationError,
+  importGoogleDocSchema,
   isValidHttpsUrl,
   upsertConnectorSchema,
   validateConnectorWebhookUrl,
 } from '@/domain/validation';
 import { translateAutomationEvent, translateTeam } from '@/domain/i18n';
 import { extractErrorMessage } from '@/lib/api';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { IS_STAGING } from '@/lib/firebase';
 import { generateExecutiveDigestWithFirebaseAi } from '@/lib/firebaseAi';
 import { InfoHint } from './HelpTooltip';
@@ -326,6 +329,24 @@ function doPost(e) {
     }
   };
 
+  const handleCopyText = async (
+    text: string,
+    setCopied: (val: boolean) => void
+  ) => {
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } else {
+      setCopied(false);
+      onError(
+        lang === 'fr'
+          ? 'Impossible de copier dans le presse-papiers. Veuillez copier le texte manuellement.'
+          : 'Could not copy to clipboard. Please select and copy the text manually.'
+      );
+    }
+  };
+
   const handleGenerateDigest = async () => {
     setGeneratingDigest(true);
     try {
@@ -333,7 +354,8 @@ function doPost(e) {
         requests,
         vision,
         aiSettings,
-        isLive
+        isLive,
+        lang
       );
       setDigestText(res.digest);
       setDigestEngine(res.engine);
@@ -349,7 +371,7 @@ function doPost(e) {
     setConnError(null);
     const check = validateConnectorWebhookUrl(connUrl, connProvider);
     if (!check.ok) {
-      setConnError(check.message);
+      setConnError(formatValidationError(check.message, lang));
       return;
     }
     const parsed = upsertConnectorSchema.safeParse({
@@ -362,7 +384,7 @@ function doPost(e) {
       teamFilter: connTeamFilter,
     });
     if (!parsed.success) {
-      setConnError(parsed.error.issues[0]?.message ?? 'Invalid connector.');
+      setConnError(formatValidationError(parsed.error.issues[0]?.message, lang));
       return;
     }
     setSavingConn(true);
@@ -388,11 +410,15 @@ function doPost(e) {
       setExcelPreview(rows);
       if (rows.length === 0) {
         setExcelError(
-          'No valid rows detected. Include Title and Problem/Description columns.'
+          lang === 'fr'
+            ? 'Aucune ligne valide détectée. Incluez les colonnes Titre et Problème/Description.'
+            : 'No valid rows detected. Include Title and Problem/Description columns.'
         );
       }
     } catch (err) {
       setExcelError(extractErrorMessage(err));
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -401,7 +427,10 @@ function doPost(e) {
     setExcelBusy(true);
     setExcelError(null);
     try {
-      await onBulkImportRequests(excelFileLabel || 'Excel (.xlsx)', excelPreview);
+      const safeSourceLabel = (
+        excelFileLabel.trim() || 'Excel (.xlsx)'
+      ).slice(0, 120);
+      await onBulkImportRequests(safeSourceLabel, excelPreview);
       setExcelPreview([]);
       setExcelFileLabel('');
     } catch (err) {
@@ -413,15 +442,20 @@ function doPost(e) {
 
   const handleImportGoogleDoc = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGdocBusy(true);
     setGdocError(null);
+    const parsed = importGoogleDocSchema.safeParse({
+      docUrl: gdocUrl.trim(),
+      target: gdocTarget,
+      ownerTeam: gdocTeam,
+      titleOverride: gdocTitle.trim() || undefined,
+    });
+    if (!parsed.success) {
+      setGdocError(formatValidationError(parsed.error.issues[0]?.message, lang));
+      return;
+    }
+    setGdocBusy(true);
     try {
-      await onImportGoogleDoc({
-        docUrl: gdocUrl.trim(),
-        target: gdocTarget,
-        ownerTeam: gdocTeam,
-        titleOverride: gdocTitle.trim() || undefined,
-      });
+      await onImportGoogleDoc(parsed.data);
       setGdocUrl('');
       setGdocTitle('');
     } catch (err) {
@@ -432,10 +466,23 @@ function doPost(e) {
   };
 
   const handleSaveConfig = async (rotateSecret: boolean) => {
-    setSavingConfig(true);
     setConfigError(null);
+    const parsed = configureIntakeSettingsSchema.safeParse({
+      googleFormUrl: formUrl.trim(),
+      rotateSecret,
+    });
+    if (!parsed.success) {
+      setConfigError(
+        formatValidationError(parsed.error.issues[0]?.message, lang)
+      );
+      return;
+    }
+    setSavingConfig(true);
     try {
-      const secret = await onConfigureIntake(formUrl.trim(), rotateSecret);
+      const secret = await onConfigureIntake(
+        parsed.data.googleFormUrl,
+        parsed.data.rotateSecret
+      );
       if (secret) setRevealedSecret(secret);
     } catch (err) {
       setConfigError(extractErrorMessage(err));
@@ -448,7 +495,9 @@ function doPost(e) {
     e.preventDefault();
     if (isLive) {
       onError(
-        'Live Google Form simulation is Preview-only so test entries do not affect live production records.'
+        lang === 'fr'
+          ? 'La simulation Google Forms est réservée au mode Aperçu Staging afin de ne pas altérer les données réelles.'
+          : 'Live Google Form simulation is Preview-only so test entries do not affect live production records.'
       );
       return;
     }
@@ -746,11 +795,7 @@ function doPost(e) {
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(digestText);
-                      setCopiedDigest(true);
-                      setTimeout(() => setCopiedDigest(false), 2000);
-                    }}
+                    onClick={() => void handleCopyText(digestText, setCopiedDigest)}
                     className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] cursor-pointer"
                   >
                     {copiedDigest ? (
@@ -952,11 +997,12 @@ function doPost(e) {
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(sheetsAppsScript);
-                      setCopiedSheetsScript(true);
-                      setTimeout(() => setCopiedSheetsScript(false), 2000);
-                    }}
+                    onClick={() =>
+                      void handleCopyText(
+                        sheetsAppsScript,
+                        setCopiedSheetsScript
+                      )
+                    }
                     className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] cursor-pointer"
                   >
                     {copiedSheetsScript
@@ -1610,11 +1656,9 @@ function doPost(e) {
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(appsScriptSnippet);
-                    setCopiedScript(true);
-                    setTimeout(() => setCopiedScript(false), 2000);
-                  }}
+                  onClick={() =>
+                    void handleCopyText(appsScriptSnippet, setCopiedScript)
+                  }
                   className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   {copiedScript ? (

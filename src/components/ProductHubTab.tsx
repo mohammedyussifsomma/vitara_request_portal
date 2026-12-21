@@ -32,6 +32,7 @@ import {
 } from '@/domain/types';
 import {
   formatValidationError,
+  ingestRoadmapSchema,
   isValidHttpsUrl,
   updateDecisionFrameworkSchema,
   upsertPrdSchema,
@@ -72,6 +73,8 @@ const SPRINT_CANDIDATE_STATUSES = new Set<RequestStatus>([
   'Backlog',
   'Planned',
 ]);
+
+const MAX_LINKED_REQUESTS = 20;
 
 export function ProductHubTab({
   prds,
@@ -178,11 +181,20 @@ export function ProductHubTab({
     setPrdContent('');
     setPrdExternalUrl('');
     setPrdLinkedRequestIds([]);
+    setPrdRequestFilter('');
     setPrdError(null);
     setShowPrdForm(true);
   };
 
+  const linkableRequests = useMemo(
+    () => requests.filter((r) => r.visibility !== 'restricted'),
+    [requests]
+  );
+
   const openEditPrdForm = (prd: PrdDocument) => {
+    const restrictedIds = new Set(
+      requests.filter((r) => r.visibility === 'restricted').map((r) => r.id)
+    );
     setEditingPrdId(prd.id);
     setPrdCode(prd.code);
     setPrdTitle(prd.title);
@@ -191,31 +203,44 @@ export function ProductHubTab({
     setPrdSummary(prd.summary);
     setPrdContent(prd.content);
     setPrdExternalUrl(prd.externalUrl ?? '');
-    setPrdLinkedRequestIds(prd.linkedRequestIds ?? []);
+    setPrdLinkedRequestIds(
+      (prd.linkedRequestIds ?? []).filter((id) => !restrictedIds.has(id))
+    );
+    setPrdRequestFilter('');
     setPrdError(null);
     setShowPrdForm(true);
   };
 
   const togglePrdLinkedReq = (reqId: string) => {
-    setPrdLinkedRequestIds((prev) =>
-      prev.includes(reqId) ? prev.filter((x) => x !== reqId) : [...prev, reqId]
-    );
+    setPrdLinkedRequestIds((prev) => {
+      if (prev.includes(reqId)) return prev.filter((x) => x !== reqId);
+      if (prev.length >= MAX_LINKED_REQUESTS) return prev;
+      return [...prev, reqId];
+    });
   };
 
   const handlePrdFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    setPrdTitle(file.name.replace(/\.(md|txt)$/i, ''));
-    setPrdContent(text.slice(0, 25000));
+    try {
+      const text = await file.text();
+      setPrdTitle(file.name.replace(/\.(md|txt)$/i, '').trim().slice(0, 160));
+      setPrdContent(text.slice(0, 25000));
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleRoadmapFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    setSourceDoc(file.name);
-    setRawRoadmap(text.slice(0, 30000));
+    try {
+      const text = await file.text();
+      setSourceDoc(file.name.slice(0, 120));
+      setRawRoadmap(text.slice(0, 30000));
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const submitPrd = async (e: React.FormEvent) => {
@@ -254,9 +279,17 @@ export function ProductHubTab({
   const submitRoadmapIngest = async (e: React.FormEvent) => {
     e.preventDefault();
     setRmError(null);
+    const parsed = ingestRoadmapSchema.safeParse({
+      sourceDoc: sourceDoc.trim().slice(0, 120),
+      rawText: rawRoadmap,
+    });
+    if (!parsed.success) {
+      setRmError(formatValidationError(parsed.error.issues[0]?.message, lang));
+      return;
+    }
     setIngesting(true);
     try {
-      await onIngestRoadmap(sourceDoc, rawRoadmap);
+      await onIngestRoadmap(parsed.data.sourceDoc, parsed.data.rawText ?? '');
     } catch (err) {
       setRmError(extractErrorMessage(err));
     } finally {
@@ -469,13 +502,13 @@ export function ProductHubTab({
                 />
               </div>
 
-              {requests.length > 0 && (
+              {linkableRequests.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-[11px] font-medium text-[var(--text-secondary)]">
                       {lang === 'fr'
-                        ? `Demandes liées (${prdLinkedRequestIds.length} sélectionnée(s))`
-                        : `Linked Requests (${prdLinkedRequestIds.length} selected)`}
+                        ? `Demandes liées (${prdLinkedRequestIds.length}/${MAX_LINKED_REQUESTS} max · demandes d’équipe uniquement)`
+                        : `Linked Requests (${prdLinkedRequestIds.length}/${MAX_LINKED_REQUESTS} max · team-wide requests only)`}
                     </label>
                     <input
                       type="text"
@@ -490,7 +523,7 @@ export function ProductHubTab({
                     />
                   </div>
                   <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pr-1">
-                    {requests
+                    {linkableRequests
                       .filter((r) => {
                         const q = prdRequestFilter.trim().toLowerCase();
                         return (
@@ -500,12 +533,16 @@ export function ProductHubTab({
                       })
                       .map((r) => {
                         const active = prdLinkedRequestIds.includes(r.id);
+                        const disabled =
+                          !active &&
+                          prdLinkedRequestIds.length >= MAX_LINKED_REQUESTS;
                       return (
                         <button
                           key={r.id}
                           type="button"
+                          disabled={disabled}
                           onClick={() => togglePrdLinkedReq(r.id)}
-                          className={`rounded-full border px-2.5 py-0.5 font-mono-tabular text-[11px] cursor-pointer ${
+                          className={`rounded-full border px-2.5 py-0.5 font-mono-tabular text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                             active
                               ? 'badge-accent'
                               : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
@@ -673,7 +710,7 @@ export function ProductHubTab({
                     {selectedPrd.content}
                   </pre>
                   {(() => {
-                    const prdLinkedReqs = requests.filter(
+                    const prdLinkedReqs = linkableRequests.filter(
                       (r) =>
                         selectedPrd.linkedRequestIds.includes(r.id) ||
                         r.linkedPrdIds.includes(selectedPrd.id)

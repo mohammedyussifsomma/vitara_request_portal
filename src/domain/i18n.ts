@@ -248,6 +248,60 @@ export function formatHistoryFieldLabel(
   return (lang === 'fr' ? mapFr[field] : mapEn[field]) ?? field;
 }
 
+export function formatHistoryChangeValue(
+  field: string,
+  value: string,
+  lang: PortalLang
+): string {
+  if (lang !== 'fr' || !value || value === '—') return value;
+  if (field === 'status' && value in STATUS_FR) {
+    return STATUS_FR[value as RequestStatus];
+  }
+  if (field === 'timing') {
+    if (value === 'Not estimated') return 'Non estimée';
+    if (value.startsWith('Committed: ')) {
+      return `Confirmée : ${value.slice('Committed: '.length)}`;
+    }
+    if (value.startsWith('Estimate: ')) {
+      return `Estimation : ${value.slice('Estimate: '.length)}`;
+    }
+  }
+  if (field === 'priority') {
+    return translatePriority(value, 'fr');
+  }
+  if (field === 'complianceCheck') {
+    if (value === 'Flagged') return 'À vérifier';
+    if (value === 'Clear') return 'Conforme';
+  }
+  if (field === 'visibility') {
+    if (value === 'team') return 'Toute l’équipe';
+    if (value === 'restricted') return 'Restreinte';
+  }
+  if (field === 'impactedUnits') {
+    return value
+      .split(',')
+      .map((item) => translateTeam(item.trim(), 'fr'))
+      .join(', ');
+  }
+  if (field.startsWith('unit:')) {
+    const unitStates: Record<string, string> = {
+      none: 'aucune',
+      pending: 'en attente',
+      confirmed: 'confirmée',
+      flagged: 'signalée',
+    };
+    return unitStates[value] ?? value;
+  }
+  if (field === 'aiScore') {
+    return value
+      .replace('(Strong)', '(Fort)')
+      .replace('(Moderate)', '(Modéré)')
+      .replace('(Low)', '(Faible)')
+      .replace('(Misaligned)', '(À préciser)');
+  }
+  return value;
+}
+
 export function translateAutomationEvent(
   event: string,
   lang: PortalLang

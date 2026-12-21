@@ -156,6 +156,12 @@ export const createRequestSchema = z
   })
   .strict();
 
+export const PRE_PLANNED_STATUSES = [
+  'Submitted',
+  'Under review',
+  'Backlog',
+] as const;
+
 export const updateRequestSchema = z
   .object({
     requestId: docIdSchema,
@@ -176,6 +182,17 @@ export const updateRequestSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
+    if (
+      (PRE_PLANNED_STATUSES as readonly string[]).includes(data.status) &&
+      data.timingType === 'committed'
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['timingType'],
+        message:
+          'Committed delivery dates are only allowed for Planned, In progress, or Done requests — Backlog and unscheduled items cannot imply a delivery commitment.',
+      });
+    }
     if (
       data.status !== 'Declined' &&
       data.status !== 'Done' &&
@@ -384,7 +401,16 @@ export const setUserRoleSchema = z
     unit: z.enum(TEAMS).nullable().optional().default(null),
     permissions: z.array(z.enum(PORTAL_PERMISSIONS)).max(6).optional().default([]),
   })
-  .strict();
+  .strict()
+  .superRefine((d, ctx) => {
+    if (d.role === 'unit_lead' && !d.unit) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['unit'],
+        message: 'Select a business unit when assigning the Unit Lead role.',
+      });
+    }
+  });
 
 export const deleteRoleInviteSchema = z
   .object({
@@ -412,24 +438,71 @@ export const seedPortalSchema = z
   })
   .strict();
 
-function normalizeWebhookTeam(raw: unknown): unknown {
-  if (typeof raw !== 'string') return raw;
-  const trimmed = raw.trim();
-  const lower = trimmed.toLowerCase();
-  if (lower === 'operations') return 'Ops';
-  if (lower === 'business development') return 'BD';
-  const matched = TEAMS.find((t) => t.toLowerCase() === lower);
-  return matched ?? trimmed;
+function foldTeamAlias(raw: string): string {
+  return raw
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
 }
 
-function normalizeOptionalWebhookTeam(raw: unknown): unknown {
+const TEAM_ALIAS_MAP: Record<string, TeamName> = {
+  logistics: 'Logistics',
+  logistique: 'Logistics',
+  finance: 'Finance',
+  finances: 'Finance',
+  ops: 'Ops',
+  operations: 'Ops',
+  operation: 'Ops',
+  bd: 'BD',
+  'business development': 'BD',
+  'developpement commercial': 'BD',
+  'dev. commercial': 'BD',
+  'dev commercial': 'BD',
+  commercial: 'BD',
+  conservation: 'Conservation',
+  environnement: 'Conservation',
+  'product committee': 'Product Committee',
+  'comite produit': 'Product Committee',
+  engineering: 'Engineering',
+  ingenierie: 'Engineering',
+  other: 'Other',
+  autre: 'Other',
+};
+
+export function resolveTeamAlias(raw: string): TeamName | undefined {
+  const key = foldTeamAlias(raw);
+  if (!key) return undefined;
+  if (TEAM_ALIAS_MAP[key]) return TEAM_ALIAS_MAP[key];
+  return TEAMS.find((t) => t.toLowerCase() === key);
+}
+
+export function normalizeChatStatusQueryId(raw: string): string {
+  const clean = raw.trim().toUpperCase().replace(/\s+/g, ' ');
+  const reqMatch = clean.match(/^REQ[-\s]?(\d+)$/);
+  if (reqMatch) {
+    const digits = reqMatch[1];
+    return `REQ-${digits.length < 3 ? digits.padStart(3, '0') : digits}`;
+  }
+  const shortMatch = clean.match(/^([A-Z])[-\s](\d+)$/);
+  if (shortMatch) {
+    return `${shortMatch[1]}${shortMatch[2]}`;
+  }
+  return clean;
+}
+
+export function normalizeWebhookTeam(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw;
+  const trimmed = raw.trim();
+  return resolveTeamAlias(trimmed) ?? trimmed;
+}
+
+export function normalizeOptionalWebhookTeam(raw: unknown): unknown {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  const lower = trimmed.toLowerCase();
-  if (lower === 'operations') return 'Ops';
-  if (lower === 'business development') return 'BD';
-  return TEAMS.find((t) => t.toLowerCase() === lower);
+  return resolveTeamAlias(trimmed);
 }
 
 function normalizeImpactedUnitsArray(raw: unknown): unknown {
@@ -508,6 +581,7 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   if (
     host === 'localhost' ||
     host === '0.0.0.0' ||
+    host === '::' ||
     host === '::1' ||
     host.endsWith('.local') ||
     host.endsWith('.internal') ||
@@ -524,7 +598,7 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
     if (a === 192 && b === 168) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
   }
-  if (/^(fe80|fc00|fd[0-9a-f]{2}|::ffff:)/i.test(host)) return true;
+  if (/^(::|fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|::ffff:)/i.test(host)) return true;
   return false;
 }
 
@@ -671,6 +745,60 @@ export const bulkImportRequestsSchema = z
 export const googleDocUrlRegex =
   /^https:\/\/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]{10,120})(?:\/.*)?$/;
 
+export function validateGoogleDocFetchUrl(
+  rawUrl: string,
+  baseUrl?: string
+):
+  | { ok: true; url: string }
+  | { ok: false; restricted?: boolean; message: string } {
+  let parsed: URL;
+  try {
+    parsed = baseUrl ? new URL(rawUrl.trim(), baseUrl) : new URL(rawUrl.trim());
+  } catch {
+    return { ok: false, message: 'Invalid Google Doc redirect URL.' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, message: 'Google Doc export URL must use HTTPS.' };
+  }
+  if (parsed.port && parsed.port !== '443') {
+    return {
+      ok: false,
+      message: 'Google Doc export URL must use standard HTTPS port 443.',
+    };
+  }
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      message: 'Google Doc export URL cannot contain credentials.',
+    };
+  }
+  if (isPrivateOrLocalHostname(parsed.hostname)) {
+    return {
+      ok: false,
+      message: 'Private or local Google Doc redirect host is blocked.',
+    };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'accounts.google.com') {
+    return {
+      ok: false,
+      restricted: true,
+      message: 'Google Doc requires signed-in Workspace access.',
+    };
+  }
+  const isGoogleHost =
+    host === 'docs.google.com' ||
+    host.endsWith('.google.com') ||
+    host.endsWith('.googleusercontent.com');
+  if (!isGoogleHost) {
+    return {
+      ok: false,
+      message: `Blocked unapproved redirect host (${host}) during Google Doc export.`,
+    };
+  }
+  return { ok: true, url: parsed.toString() };
+}
+
 export const importGoogleDocSchema = z
   .object({
     docUrl: z
@@ -710,7 +838,15 @@ export const googleChatInboundSchema = z
 
 export const googleFormWebhookSchema = z
   .object({
-    formResponseId: z.string().trim().min(2).max(120).optional(),
+    formResponseId: z.preprocess(
+      (v) =>
+        typeof v === 'string' && v.trim() === ''
+          ? undefined
+          : typeof v === 'string'
+            ? v.trim()
+            : v,
+      z.string().trim().min(2).max(120).optional()
+    ),
     title: z.preprocess(
       normalizeOptionalShortText,
       z.string().trim().min(3).max(160).optional()

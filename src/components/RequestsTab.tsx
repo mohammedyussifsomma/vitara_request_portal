@@ -7,6 +7,7 @@ import {
   Bell,
   BellOff,
   Bookmark,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -16,6 +17,7 @@ import {
   HelpCircle,
   History,
   LayoutGrid,
+  Link2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -34,6 +36,7 @@ import {
   getTimingExplanation,
 } from '@/domain/explanations';
 import {
+  formatHistoryChangeValue,
   formatHistoryFieldLabel,
   translatePriority,
   translateRole,
@@ -59,6 +62,7 @@ import {
 import { sanitizeCsvCell } from '@/domain/validation';
 import type { ActivePersona } from '@/hooks/usePortalState';
 import { subscribeToHistory } from '@/lib/api';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { draftPrdWithFirebaseAi } from '@/lib/firebaseAi';
 import { GlossaryFooter } from './GlossaryFooter';
 import { HelpTooltip, InfoHint } from './HelpTooltip';
@@ -116,6 +120,7 @@ interface RequestsTabProps {
   onDraftPrd: (
     prd: Omit<PrdDocument, 'id' | 'updatedAt' | 'updatedBy'>
   ) => Promise<void>;
+  onShowToast?: (message: string, tone?: 'success' | 'error') => void;
   onError: (err: unknown) => void;
 }
 
@@ -188,6 +193,7 @@ export function RequestsTab({
   onRespondUnit,
   onRescore,
   onDraftPrd,
+  onShowToast,
   onError,
 }: RequestsTabProps) {
   const { lang, t, formatDate } = useLanguage();
@@ -210,6 +216,25 @@ export function RequestsTab({
     {}
   );
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [copiedRequestId, setCopiedRequestId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCopiedRequestId(null);
+  }, [selectedRequestId]);
+
+  const handleCopyRequestLink = async (req: RequestRecord) => {
+    const shareUrl = `${window.location.origin}/?req=${encodeURIComponent(req.displayId)}`;
+    const copied = await copyTextToClipboard(shareUrl);
+    if (copied) {
+      setCopiedRequestId(req.id);
+      onShowToast?.('Request link copied to clipboard.');
+      window.setTimeout(() => {
+        setCopiedRequestId((prev) => (prev === req.id ? null : prev));
+      }, 2200);
+    } else {
+      onShowToast?.('Could not copy link.', 'error');
+    }
+  };
 
   const selectedRequest = useMemo(
     () => requests.find((r) => r.id === selectedRequestId) ?? null,
@@ -455,7 +480,7 @@ export function RequestsTab({
 
       if (q) {
         const hay =
-          `${r.displayId} ${r.title} ${r.requesterName} ${r.team} ${r.impactedUnitNames.join(' ')} ${r.problem}`.toLowerCase();
+          `${r.displayId} ${r.displayId.replace(/-/g, '')} ${r.title} ${r.requesterName} ${r.team} ${translateTeam(r.team, 'fr')} ${r.status} ${translateStatus(r.status, 'fr')} ${r.impactedUnitNames.join(' ')} ${r.impactedUnitNames.map((u) => translateTeam(u, 'fr')).join(' ')} ${r.problem}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1001,7 +1026,9 @@ export function RequestsTab({
               <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs">
                 <span className="text-[var(--text-muted)]">{t('sortBy')}</span>
                 <select
-                  aria-label="Sort requests"
+                  aria-label={
+                    lang === 'fr' ? 'Trier les demandes' : 'Sort requests'
+                  }
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortMode)}
                   className="bg-transparent font-semibold text-[var(--text-primary)] outline-none cursor-pointer"
@@ -1166,7 +1193,8 @@ export function RequestsTab({
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {filtered.map((req) => {
                 const staleness =
-                  needsUpdateMap.get(req.id) ?? computeNeedsUpdate(req);
+                  needsUpdateMap.get(req.id) ??
+                  computeNeedsUpdate(req, undefined, lang);
                 const isWatching = req.watchers.includes(persona.uid);
                 const tintVar = `var(--card-tint-${hashTintIndex(req.id)})`;
                 const pendingUnits = req.impactedUnits.filter(
@@ -1208,8 +1236,12 @@ export function RequestsTab({
                               disabled={busyAction === `watch-${req.id}`}
                               aria-label={
                                 isWatching
-                                  ? `Stop watching ${req.displayId}`
-                                  : `Watch ${req.displayId}`
+                                  ? lang === 'fr'
+                                    ? `Ne plus suivre ${req.displayId}`
+                                    : `Stop watching ${req.displayId}`
+                                  : lang === 'fr'
+                                    ? `Suivre ${req.displayId}`
+                                    : `Watch ${req.displayId}`
                               }
                               onClick={() => void safeToggleWatch(req.id)}
                               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs transition-transform hover:scale-105 btn-tactile disabled:opacity-50 cursor-pointer"
@@ -1362,14 +1394,23 @@ export function RequestsTab({
                         className="min-w-0 flex-1"
                       >
                         <div className="min-w-0">
-                          <div className="truncate text-xs font-bold text-[var(--text-primary)]">
-                            {req.timingType === 'committed'
-                              ? `${t('committedPrefix')} ${req.timingLabel}`
-                              : req.timingType === 'provisional'
-                                ? `${t('estimatePrefix')} ${req.timingLabel}`
-                                : t('notEstimated')}
-                          </div>
-                          <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                          {req.timingType === 'committed' ? (
+                            <span className="inline-flex max-w-full items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold badge-success">
+                              <CheckCircle2 className="h-3 w-3 shrink-0" />
+                              <span className="truncate">
+                                {t('committedPrefix')} {req.timingLabel}
+                              </span>
+                            </span>
+                          ) : req.timingType === 'provisional' ? (
+                            <span className="inline-block max-w-full truncate rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
+                              {t('estimatePrefix')} {req.timingLabel}
+                            </span>
+                          ) : (
+                            <span className="inline-block max-w-full truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                              {t('notEstimated')}
+                            </span>
+                          )}
+                          <div className="mt-1 truncate text-[11px] text-[var(--text-muted)]">
                             {req.timingType === 'not_estimated' && req.nextReview
                               ? `${t('reviewPrefix')} ${req.nextReview}`
                               : `${t('updatedPrefix')} ${formatDate(req.latestUpdateAt)}`}
@@ -1417,7 +1458,8 @@ export function RequestsTab({
                   <tbody className="divide-y divide-[var(--border-subtle)]">
                     {filtered.map((req) => {
                       const staleness =
-                        needsUpdateMap.get(req.id) ?? computeNeedsUpdate(req);
+                        needsUpdateMap.get(req.id) ??
+                        computeNeedsUpdate(req, undefined, lang);
                       const isWatching = req.watchers.includes(persona.uid);
                       return (
                         <tr
@@ -1479,7 +1521,7 @@ export function RequestsTab({
                             {req.timingType === 'committed' ? (
                               <span className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold badge-success">
                                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                                {req.timingLabel}
+                                {t('committedPrefix')} {req.timingLabel}
                               </span>
                             ) : req.timingType === 'provisional' ? (
                               <span className="inline-block rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)]">
@@ -1545,7 +1587,8 @@ export function RequestsTab({
           (() => {
             const req = selectedRequest;
             const staleness =
-              needsUpdateMap.get(req.id) ?? computeNeedsUpdate(req);
+              needsUpdateMap.get(req.id) ??
+              computeNeedsUpdate(req, undefined, lang);
             const isWatching = req.watchers.includes(persona.uid);
             const isOpen = isOpenStatus(req.status);
             // Allow owner OR Product Admin (for Google Form / Google Chat submissions, M6) to withdraw open requests
@@ -1559,11 +1602,14 @@ export function RequestsTab({
                     req.source === 'Google Chat')));
             // Hide Update request on Withdrawn rows (HIGH-4)
             const canAdminUpdate = isAdmin && req.status !== 'Withdrawn';
-            const linkedPrdRecords = prds.filter(
-              (p) =>
-                req.linkedPrdIds.includes(p.id) ||
-                p.linkedRequestIds.includes(req.id)
-            );
+            const linkedPrdRecords =
+              req.visibility === 'restricted'
+                ? []
+                : prds.filter(
+                    (p) =>
+                      req.linkedPrdIds.includes(p.id) ||
+                      p.linkedRequestIds.includes(req.id)
+                  );
 
             return (
               <div className="space-y-5">
@@ -1641,6 +1687,24 @@ export function RequestsTab({
                     )}
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyRequestLink(req)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+                  >
+                    {copiedRequestId === req.id ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        {lang === 'fr' ? 'Lien copié' : 'Link copied'}
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="h-3.5 w-3.5" />
+                        {lang === 'fr' ? 'Copier le lien' : 'Copy link'}
+                      </>
+                    )}
+                  </button>
+
                   {canAdminUpdate && (
                     <button
                       type="button"
@@ -1655,7 +1719,8 @@ export function RequestsTab({
 
                   {isAdmin &&
                     req.status !== 'Withdrawn' &&
-                    req.status !== 'Declined' && (
+                    req.status !== 'Declined' &&
+                    req.visibility !== 'restricted' && (
                     <button
                       type="button"
                       disabled={busyAction === `prd-${req.id}`}
@@ -1666,7 +1731,8 @@ export function RequestsTab({
                             req,
                             vision,
                             aiSettings,
-                            isLive
+                            isLive,
+                            lang
                           );
                           await onDraftPrd(drafted);
                         } catch (err) {
@@ -1818,7 +1884,7 @@ export function RequestsTab({
                 </div>
 
                 {/* Compliance & Needs-Update Banners */}
-                {req.complianceCheck && req.complianceNote && (
+                {req.complianceCheck && (
                   <div className="rounded-2xl p-3.5 text-xs badge-danger">
                     <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider">
                       <ShieldAlert className="h-3.5 w-3.5" />
@@ -1827,7 +1893,10 @@ export function RequestsTab({
                         : 'Compliance Check'}
                     </div>
                     <p className="mt-1 text-[var(--text-primary)]">
-                      {req.complianceNote}
+                      {req.complianceNote ||
+                        (lang === 'fr'
+                          ? 'Signalée pour vérification des règles de conformité et de gestion des données Vitara.'
+                          : 'Flagged for Vitara compliance and data-handling verification.')}
                     </p>
                   </div>
                 )}
@@ -2100,7 +2169,18 @@ export function RequestsTab({
                                   key={idx}
                                   className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]"
                                 >
-                                  {formatHistoryFieldLabel(ch.field, lang)}: {ch.from} → {ch.to}
+                                  {formatHistoryFieldLabel(ch.field, lang)}:{' '}
+                                  {formatHistoryChangeValue(
+                                    ch.field,
+                                    ch.from,
+                                    lang
+                                  )}{' '}
+                                  →{' '}
+                                  {formatHistoryChangeValue(
+                                    ch.field,
+                                    ch.to,
+                                    lang
+                                  )}
                                 </span>
                               ))}
                             </div>

@@ -70,9 +70,10 @@ import { UpdateRequestModal } from './UpdateRequestModal';
 import { WithdrawModal } from './WithdrawModal';
 
 function TabPanelLoading() {
+  const { lang } = useLanguage();
   return (
     <div className="rounded-3xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
-      Loading view...
+      {lang === 'fr' ? 'Chargement de la vue...' : 'Loading view...'}
     </div>
   );
 }
@@ -127,6 +128,7 @@ export function PortalShell() {
     problem: string;
     team: TeamName;
     priority?: string;
+    visibility?: 'team' | 'restricted';
     source?: string;
   } | null>(null);
   const [editTarget, setEditTarget] = useState<RequestRecord | null>(null);
@@ -167,15 +169,19 @@ export function PortalShell() {
   }, []);
 
   // Deep-linking: auto-open /?req=REQ-104 (by displayId or Firestore id) when requests load
+  // P0 Fix: On Production, NEVER evaluate or clear ?req= before the user signs in and live requests load!
   // N8: If ?req= is unmatched or restricted, show a non-leaky toast and clear ?req= from URL
   useEffect(() => {
     if (deepLinkAppliedRef.current || typeof window === 'undefined') return;
     if (!state.authReady) return;
+    if (!state.isStaging && !state.isLive) return;
+    if (state.isStaging && !state.isLive && !state.stagingDummyHydrated) return;
+    if (state.isLive && !state.liveRequestsLoaded) return;
     const reqParam = new URLSearchParams(window.location.search)
       .get('req')
       ?.trim();
     if (!reqParam) return;
-    if (state.requests.length === 0) return;
+    if (!state.isLive && state.requests.length === 0) return;
     const lower = reqParam.toLowerCase();
     const matched = state.requests.find(
       (r) =>
@@ -200,7 +206,16 @@ export function PortalShell() {
         // Ignore history errors
       }
     }
-  }, [lang, state.authReady, state.requests, state.showToast]);
+  }, [
+    lang,
+    state.authReady,
+    state.isStaging,
+    state.isLive,
+    state.stagingDummyHydrated,
+    state.liveRequestsLoaded,
+    state.requests,
+    state.showToast,
+  ]);
 
   // Keep URL query ?req=<displayId> cleanly synced when opening/closing Request Details
   const handleSelectRequest = useCallback(
@@ -681,7 +696,12 @@ export function PortalShell() {
   }
 
   if (!state.isStaging && !state.isLive) {
-    return <ProductionAuthGate errorBanner={state.errorBanner} />;
+    return (
+      <ProductionAuthGate
+        errorBanner={state.errorBanner}
+        onClearError={state.clearError}
+      />
+    );
   }
 
   return (
@@ -697,26 +717,26 @@ export function PortalShell() {
             color: 'var(--header-text)',
           }}
         >
-          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-1 px-2.5 py-2.5 min-[380px]:gap-1.5 min-[380px]:px-3 sm:gap-3 sm:px-6">
             {/* Brand */}
             <button
               type="button"
               onClick={() => setActiveTab('requests')}
-              className="flex shrink-0 items-center gap-2.5 text-left cursor-pointer"
+              className="flex min-w-0 shrink-0 items-center gap-1.5 text-left cursor-pointer min-[380px]:gap-2 sm:gap-2.5"
             >
               <img
                 src="/brand/vitara-app-icon.png"
                 alt="Vitara"
-                className="h-7 w-7 rounded-lg"
+                className="h-7 w-7 shrink-0 rounded-lg"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <img
                   src="/brand/vitara-wordmark-light.png"
                   alt="VITARA"
-                  className="h-3.5 w-auto object-contain"
+                  className="h-2.5 w-auto object-contain min-[380px]:h-3 sm:h-3.5"
                 />
                 {state.isStaging && (
-                  <span className="rounded-full bg-amber-300/20 px-2 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber-200">
+                  <span className="hidden rounded-full bg-amber-300/20 px-2 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber-200 min-[410px]:inline-block">
                     STAGING
                   </span>
                 )}
@@ -768,7 +788,7 @@ export function PortalShell() {
             </nav>
 
             {/* Right Controls: Ask AI + Quick Language Selector + Help Tour + Notification Bell + Account Menu */}
-            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-1 min-[380px]:gap-1.5 sm:gap-2">
               <HelpTooltip
                 title={getConceptExplanation('assistant_chatbot', lang).title}
                 content={getConceptExplanation('assistant_chatbot', lang).body}
@@ -778,8 +798,12 @@ export function PortalShell() {
                 <button
                   type="button"
                   onClick={() => setChatbotOpen((v) => !v)}
-                  aria-label="Toggle Vitara AI Assistant"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-opacity hover:opacity-90 btn-tactile cursor-pointer"
+                  aria-label={
+                    lang === 'fr'
+                      ? 'Afficher ou masquer l’Assistant IA Vitara'
+                      : 'Toggle Vitara AI Assistant'
+                  }
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border px-2 text-xs font-semibold transition-opacity hover:opacity-90 btn-tactile cursor-pointer min-[380px]:px-2.5"
                   style={{
                     backgroundColor: chatbotOpen
                       ? 'var(--header-accent)'
@@ -866,7 +890,11 @@ export function PortalShell() {
               <button
                 type="button"
                 onClick={() => setActiveTab('notifications')}
-                aria-label={`Notifications${unreadNotifs > 0 ? `, ${unreadNotifs} unread` : ''}`}
+                aria-label={
+                  lang === 'fr'
+                    ? `Notifications${unreadNotifs > 0 ? `, ${unreadNotifs} non lue(s)` : ''}`
+                    : `Notifications${unreadNotifs > 0 ? `, ${unreadNotifs} unread` : ''}`
+                }
                 className="relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors hover:opacity-90 cursor-pointer"
                 style={{
                   backgroundColor: 'var(--header-surface)',
@@ -894,7 +922,7 @@ export function PortalShell() {
                   onClick={() => setMenuOpen((v) => !v)}
                   aria-expanded={menuOpen}
                   aria-haspopup="menu"
-                  className="inline-flex h-8 items-center gap-2 rounded-full border px-3 text-xs font-medium transition-opacity hover:opacity-90 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 rounded-full border px-2 text-xs font-medium transition-opacity hover:opacity-90 cursor-pointer min-[380px]:gap-1.5 sm:gap-2 sm:px-3"
                   style={{
                     backgroundColor: 'var(--header-surface)',
                     borderColor: 'var(--header-border)',
@@ -902,16 +930,16 @@ export function PortalShell() {
                   }}
                 >
                   <span
-                    className={`h-2 w-2 rounded-full ${
+                    className={`h-2 w-2 shrink-0 rounded-full ${
                       state.isLive ? 'bg-emerald-400' : 'bg-amber-300'
                     }`}
                   />
-                  <span className="max-w-[115px] truncate">
+                  <span className="max-w-[54px] truncate min-[380px]:max-w-[74px] sm:max-w-[115px]">
                     {state.isLive || state.stagingDummyAccount
                       ? state.persona.displayName
                       : translateRole(state.persona.role, lang)}
                   </span>
-                  <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
                 </button>
 
                 {menuOpen && (
@@ -1082,7 +1110,7 @@ export function PortalShell() {
                             setMenuOpen(false);
                             void state.signOutUser();
                           }}
-                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold text-rose-600 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold text-[var(--status-danger-text)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                         >
                           <LogOut className="h-3.5 w-3.5" />
                           {t('signOut')}
@@ -1109,7 +1137,7 @@ export function PortalShell() {
                                 setMenuOpen(false);
                                 state.signOutStagingDummy();
                               }}
-                              className="flex w-full items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                              className="flex w-full items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-[var(--status-danger-text)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                             >
                               <LogOut className="h-3.5 w-3.5" />
                               {t('signOut')}
@@ -1296,7 +1324,11 @@ export function PortalShell() {
                       style={{ color: 'var(--header-muted)' }}
                     />
                     <select
-                      aria-label="Filter by timing mode"
+                      aria-label={
+                        lang === 'fr'
+                          ? 'Filtrer par mode de délai'
+                          : 'Filter by timing mode'
+                      }
                       value={timingFilter}
                       onChange={(e) =>
                         setTimingFilter(e.target.value as typeof timingFilter)
@@ -1328,7 +1360,11 @@ export function PortalShell() {
                     </span>
                     <input
                       type="range"
-                      aria-label="Minimum AI alignment score"
+                      aria-label={
+                        lang === 'fr'
+                          ? 'Score d’alignement IA minimum'
+                          : 'Minimum AI alignment score'
+                      }
                       min={0}
                       max={90}
                       step={5}
@@ -1394,7 +1430,7 @@ export function PortalShell() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
+      <main className="mx-auto max-w-[1440px] space-y-5 px-4 pt-6 pb-24 sm:px-6">
         {/* STAGING-ONLY Dummy Test Login Bar (strictly absent in Production) */}
         {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' && !state.isLive && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2.5 text-xs">
@@ -1449,7 +1485,7 @@ export function PortalShell() {
             <button
               type="button"
               onClick={state.clearError}
-              aria-label="Dismiss error"
+              aria-label={lang === 'fr' ? 'Fermer l’erreur' : 'Dismiss error'}
               className="shrink-0 rounded-lg p-1 hover:opacity-75 cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
@@ -1555,6 +1591,7 @@ export function PortalShell() {
             }}
             onRescore={state.rescoreRequest}
             onDraftPrd={state.upsertPrd}
+            onShowToast={state.showToast}
             onError={state.reportError}
           />
         )}
@@ -1737,7 +1774,7 @@ export function PortalShell() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-20 right-5 z-50 max-w-sm rounded-2xl px-4 py-3 text-xs font-semibold shadow-2xl animate-toast-in ${
+          className={`fixed bottom-20 left-4 right-4 z-50 rounded-2xl px-4 py-3 text-xs font-semibold shadow-2xl animate-toast-in sm:left-auto sm:right-5 sm:max-w-sm ${
             state.toast.tone === 'error' ? 'toast-danger' : 'toast-success'
           }`}
         >
