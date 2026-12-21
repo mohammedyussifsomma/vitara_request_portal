@@ -32,7 +32,8 @@ import {
   formatPortalDate,
   translateAutomationEvent,
 } from '../i18n';
-import { buildIssuesAnalysis } from '../issuesAnalysis';
+import { buildIssuesAnalysis, formatPlainServiceArea } from '../issuesAnalysis';
+import { localizeToastMessage } from '@/hooks/usePortalState';
 import {
   SEED_AI_SETTINGS,
   SEED_CONNECTORS,
@@ -897,5 +898,66 @@ describe('F7, F8, N4, N5, PRD §8, F13: French Chatbot, French AI Scoring, Spec 
     expect(
       formatValidationError('Title must be at least 5 characters.', 'fr')
     ).toContain('au moins 5 caractères');
+  });
+
+  it('localizes every actual showToast message from usePortalState into French', () => {
+    const samples = [
+      'Request updated and watchers notified.',
+      'Request updated (Preview) & watchers notified.',
+      'Request declined with recorded reason.',
+      'Request declined (Preview).',
+      'Request withdrawn; history retained.',
+      'Request withdrawn (Preview).',
+      'Watching request — you will be notified of status updates.',
+      'Stopped watching request.',
+      'Watching request — notifications enabled (Preview).',
+      'Stopped watching request (Preview).',
+      'Finance unit check recorded.',
+      'Finance unit confirmed (Preview).',
+      'Finance unit flagged (Preview).',
+      'Company vision & priorities updated.',
+      'Company vision & priorities updated (Preview).',
+      'SPEC-001 saved to Product Specs.',
+      'SPEC-001 saved (Preview).',
+      'Imported 4 roadmap items from "Q1.md".',
+      'Imported 4 roadmap items (Preview).',
+      'Decision-making framework saved.',
+      'AI assistant settings updated.',
+      'Tool "Google Chat" saved.',
+      'Tool "Google Chat" saved (Preview).',
+      'Tool connection removed.',
+      'Weekly check complete: 2 item(s) need an update.',
+      'Preview data restored to Vitara defaults.',
+      'Security key updated — copy it now!',
+      'Google Form intake settings updated.',
+    ];
+    for (const msg of samples) {
+      const fr = localizeToastMessage(msg, 'fr');
+      expect(fr, `Expected French translation for: ${msg}`).not.toBe(msg);
+      expect(fr).not.toContain('(Preview)');
+    }
+  });
+
+  it('F13: formatPlainServiceArea translates raw API routes to plain EN and FR business labels', () => {
+    const routes = [
+      '/api/v1/inventory/bags/:id/sync',
+      '/api/v1/pre/export',
+      '/api/v1/auth/refresh',
+      '/api/v1/farmers/:id/photos',
+    ];
+    for (const route of routes) {
+      const en = formatPlainServiceArea(route, 'en');
+      const fr = formatPlainServiceArea(route, 'fr');
+      expect(en).not.toContain('/api/');
+      expect(fr).not.toContain('/api/');
+      expect(fr).not.toBe(en);
+    }
+  });
+
+  it('N4 French: translates Product Spec status to French in SPEC-001 chatbot reply', async () => {
+    const ctx = makeChatContext({ lang: 'fr', locale: 'fr-CI' });
+    const res = await runAssistantTurn('SPEC-001', [], ctx);
+    expect(res.reply).toContain('SPEC-001');
+    expect(res.reply).not.toMatch(/Statut\s*:\s*\*\*(Draft|In Review|Approved|Archived)\*\*/);
   });
 });

@@ -1364,9 +1364,15 @@ function detectDeterministicIntent(
       if (ctx.allowedTabs.includes('product')) {
         ctx.navigateTab('product');
       }
+      const specStatusFr: Record<string, string> = {
+        Draft: 'Brouillon',
+        'In Review': 'En revue',
+        Approved: 'Approuvée',
+        Archived: 'Archivée',
+      };
       return {
         directReply: isFr
-          ? `**${foundSpec.code} — ${foundSpec.title}**\n• Équipe : **${translateTeam(foundSpec.ownerTeam, 'fr')}** · Statut : **${foundSpec.status}**\n• Résumé : ${foundSpec.summary}\n\nVue ouverte sur **Espace Produit**.`
+          ? `**${foundSpec.code} — ${foundSpec.title}**\n• Équipe : **${translateTeam(foundSpec.ownerTeam, 'fr')}** · Statut : **${specStatusFr[foundSpec.status] ?? foundSpec.status}**\n• Résumé : ${foundSpec.summary}\n\nVue ouverte sur **Espace Produit**.`
           : `**${foundSpec.code} — ${foundSpec.title}**\n• Team: **${foundSpec.ownerTeam}** · Status: **${foundSpec.status}**\n• Summary: ${foundSpec.summary}\n\nOpened **Product Hub** so you can read the full specification.`,
         suggestedPrompts: isFr
           ? ['Ouvrir Espace Produit', 'Afficher le classement des candidats de cycle']

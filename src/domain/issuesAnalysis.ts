@@ -35,6 +35,78 @@ export function normalizeEndpointPath(raw: string): string {
   );
 }
 
+export function formatPlainServiceArea(
+  endpoint: string,
+  lang: 'en' | 'fr' = 'en'
+): string {
+  const lower = (endpoint || '').toLowerCase();
+  if (
+    lower.includes('login') ||
+    lower.includes('auth') ||
+    lower.includes('token') ||
+    lower.includes('refresh')
+  ) {
+    return lang === 'fr' ? 'Connexion au compte' : 'Account Sign-In';
+  }
+  if (
+    lower.includes('inventory') ||
+    lower.includes('bag') ||
+    lower.includes('warehouse')
+  ) {
+    return lang === 'fr'
+      ? 'Synchronisation entrepôt et sacs'
+      : 'Warehouse & Bag Sync';
+  }
+  if (
+    lower.includes('pre') ||
+    lower.includes('purchase') ||
+    lower.includes('payment')
+  ) {
+    return lang === 'fr'
+      ? 'Synchronisation achats et paiements'
+      : 'Purchase & Payment Sync';
+  }
+  if (
+    lower.includes('farmer') ||
+    lower.includes('member') ||
+    lower.includes('kyc')
+  ) {
+    return lang === 'fr'
+      ? 'Synchronisation profils producteurs'
+      : 'Farmer Profile Sync';
+  }
+  if (
+    lower.includes('polygon') ||
+    lower.includes('plot') ||
+    lower.includes('gps') ||
+    lower.includes('map')
+  ) {
+    return lang === 'fr'
+      ? 'Cartographie GPS et parcelles'
+      : 'Farm Map & GPS Sync';
+  }
+  if (
+    lower.includes('sync') ||
+    lower.includes('upload') ||
+    lower.includes('media') ||
+    lower.includes('photo')
+  ) {
+    return lang === 'fr'
+      ? 'Données hors ligne et envoi de photos'
+      : 'Offline Data & Photo Upload';
+  }
+  const lastSegment = (endpoint || '')
+    .split('/')
+    .filter((s) => s && !s.startsWith(':') && s !== 'api' && !/^v\d+$/i.test(s))
+    .slice(-1)[0];
+  if (lastSegment) {
+    const clean = lastSegment.replace(/[-_]+/g, ' ');
+    const titled = `${clean.charAt(0).toUpperCase()}${clean.slice(1)}`;
+    return lang === 'fr' ? `Synchronisation ${titled}` : `${titled} Sync`;
+  }
+  return lang === 'fr' ? 'Synchronisation mobile' : 'Mobile App Sync';
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
@@ -393,34 +465,6 @@ export function buildIssuesAnalysis(params: {
       draftRequestProblem: `Field issue review (last ${days} days) surfaced ${occurrences} open reports affecting ${affectedUsers} user(s) across ${orgs.join(', ') || 'TreeSyt field teams'} (${bucket.attachments} attached file(s)).\n\nTop reported symptoms:\n${sampleQuotes}\n\nReference IDs: ${sampleIds.join(', ')}.`,
     });
   }
-
-  const formatPlainServiceArea = (endpoint: string): string => {
-    const lower = endpoint.toLowerCase();
-    if (lower.includes('login') || lower.includes('auth') || lower.includes('token')) {
-      return 'Account Sign-In';
-    }
-    if (lower.includes('inventory') || lower.includes('bag') || lower.includes('warehouse')) {
-      return 'Warehouse & Bag Sync';
-    }
-    if (lower.includes('pre') || lower.includes('purchase') || lower.includes('payment')) {
-      return 'Purchase & Payment Sync';
-    }
-    if (lower.includes('farmer') || lower.includes('member') || lower.includes('kyc')) {
-      return 'Farmer Profile Sync';
-    }
-    if (lower.includes('sync') || lower.includes('upload') || lower.includes('media')) {
-      return 'Offline Data & Photo Upload';
-    }
-    const lastSegment = endpoint
-      .split('/')
-      .filter((s) => s && !s.startsWith(':') && s !== 'api' && !/^v\d+$/i.test(s))
-      .slice(-1)[0];
-    if (lastSegment) {
-      const clean = lastSegment.replace(/[-_]+/g, ' ');
-      return `${clean.charAt(0).toUpperCase()}${clean.slice(1)} Sync`;
-    }
-    return 'Mobile App Sync';
-  };
 
   // Endpoint failure clusters
   for (const ep of endpointMap.values()) {

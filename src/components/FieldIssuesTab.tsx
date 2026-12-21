@@ -18,7 +18,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { formatBytes } from '@/domain/issuesAnalysis';
+import { formatBytes, formatPlainServiceArea } from '@/domain/issuesAnalysis';
 import { getConceptExplanation } from '@/domain/explanations';
 import { translateTeam } from '@/domain/i18n';
 import {
@@ -76,6 +76,44 @@ function severityBadge(sev: 'Critical' | 'High' | 'Medium' | 'Low'): string {
     default:
       return 'badge-accent';
   }
+}
+
+function translateIssueStatus(
+  status: ReportIssueStatus,
+  lang: 'en' | 'fr'
+): string {
+  if (lang !== 'fr') {
+    const enMap: Record<ReportIssueStatus, string> = {
+      pending: 'Pending',
+      acknowledged: 'Acknowledged',
+      in_progress: 'In progress',
+      resolved: 'Resolved',
+      archived: 'Archived',
+    };
+    return enMap[status] ?? status;
+  }
+  const frMap: Record<ReportIssueStatus, string> = {
+    pending: 'En attente',
+    acknowledged: 'Pris en compte',
+    in_progress: 'En cours',
+    resolved: 'Résolu',
+    archived: 'Archivé',
+  };
+  return frMap[status] ?? status;
+}
+
+function translateAttachmentKind(
+  kind: IssueStorageAttachment['kind'],
+  lang: 'en' | 'fr'
+): string {
+  if (lang !== 'fr') return kind;
+  const frMap: Record<IssueStorageAttachment['kind'], string> = {
+    image: 'image',
+    log: 'journal',
+    media: 'média',
+    other: 'autre',
+  };
+  return frMap[kind] ?? kind;
 }
 
 function issueStatusBadge(status: ReportIssueStatus): string {
@@ -186,41 +224,50 @@ export function FieldIssuesTab({
     if (!report) return [];
     const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
     for (const c of report.clusters) counts[c.severity] += 1;
+    const isFr = lang === 'fr';
     return [
       {
         key: 'Critical',
-        label: 'Critical',
+        label: isFr ? 'Critique' : 'Critical',
         value: counts.Critical,
         colorFrom: VITARA_CHART_GRADIENTS[5].from,
         colorTo: VITARA_CHART_GRADIENTS[5].to,
-        hint: 'High-impact blockers needing urgent attention.',
+        hint: isFr
+          ? 'Blocages majeurs nécessitant une intervention urgente.'
+          : 'High-impact blockers needing urgent attention.',
       },
       {
         key: 'High',
-        label: 'High',
+        label: isFr ? 'Haute' : 'High',
         value: counts.High,
         colorFrom: VITARA_CHART_GRADIENTS[4].from,
         colorTo: VITARA_CHART_GRADIENTS[4].to,
-        hint: 'Recurring problems affecting multiple field teams.',
+        hint: isFr
+          ? 'Problèmes récurrents touchant plusieurs équipes terrain.'
+          : 'Recurring problems affecting multiple field teams.',
       },
       {
         key: 'Medium',
-        label: 'Medium',
+        label: isFr ? 'Moyenne' : 'Medium',
         value: counts.Medium,
         colorFrom: VITARA_CHART_GRADIENTS[3].from,
         colorTo: VITARA_CHART_GRADIENTS[3].to,
-        hint: 'Noticeable friction with reliable workarounds.',
+        hint: isFr
+          ? 'Points de friction notables avec contournement disponible.'
+          : 'Noticeable friction with reliable workarounds.',
       },
       {
         key: 'Low',
-        label: 'Low',
+        label: isFr ? 'Faible' : 'Low',
         value: counts.Low,
         colorFrom: VITARA_CHART_GRADIENTS[0].from,
         colorTo: VITARA_CHART_GRADIENTS[0].to,
-        hint: 'Minor polish items or isolated edge cases.',
+        hint: isFr
+          ? 'Ajustements mineurs ou cas isolés.'
+          : 'Minor polish items or isolated edge cases.',
       },
     ];
-  }, [report]);
+  }, [report, lang]);
 
   return (
     <div className="space-y-5">
@@ -830,7 +877,7 @@ export function FieldIssuesTab({
                   </option>
                   {REPORT_ISSUE_STATUSES.map((s) => (
                     <option key={s} value={s}>
-                      {s}
+                      {translateIssueStatus(s, lang)}
                     </option>
                   ))}
                 </select>
@@ -851,7 +898,7 @@ export function FieldIssuesTab({
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${issueStatusBadge(r.status)}`}
                           >
-                            {r.status}
+                            {translateIssueStatus(r.status, lang)}
                           </span>
                           <span className="text-xs font-semibold text-[var(--text-primary)]">
                             {r.userName}
@@ -946,49 +993,55 @@ export function FieldIssuesTab({
                     : 'Most Affected Features'}
                 </h4>
                 <div className="grid gap-3 md:grid-cols-2">
-                  {report.topEndpoints.map((ep) => (
-                    <div
-                      key={ep.key}
-                      className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 space-y-2"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <code className="text-xs font-bold text-[var(--text-primary)] break-all">
-                          {ep.endpoint}
-                        </code>
-                        <span className="rounded-full px-2 py-0.5 font-mono-tabular text-[10px] font-bold badge-danger">
-                          {ep.count} {lang === 'fr' ? 'échecs' : 'fails'}
-                        </span>
+                  {report.topEndpoints.map((ep) => {
+                    const plainArea = formatPlainServiceArea(ep.endpoint, lang);
+                    const plainAreaEn = formatPlainServiceArea(ep.endpoint, 'en');
+                    return (
+                      <div
+                        key={ep.key}
+                        className="flex h-full flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 space-y-2"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[var(--text-primary)]">
+                              {plainArea}
+                            </span>
+                            <span className="rounded-full px-2 py-0.5 font-mono-tabular text-[10px] font-bold badge-danger">
+                              {ep.count} {lang === 'fr' ? 'échecs' : 'fails'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[var(--text-secondary)]">
+                            {ep.sampleMessage}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                          <span>
+                            {lang === 'fr' ? 'Codes :' : 'Codes:'}{' '}
+                            {ep.errorCodes.join(', ')} &middot;{' '}
+                            {ep.affectedUsers}{' '}
+                            {lang === 'fr' ? 'agent(s)' : 'user(s)'}
+                          </span>
+                          {canPromote && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPromoteToRequest({
+                                  title: `Fix TreeSyt ${plainAreaEn} (${ep.errorCodes.join('/')})`,
+                                  problem: `Mobile connection logs recorded ${ep.count} failure(s) during ${plainAreaEn} (error code ${ep.errorCodes.join(', ')}) affecting ${ep.affectedUsers} user(s).\n\nSample error: ${ep.sampleMessage}`,
+                                  team: 'Engineering',
+                                  priority: 'Requester scored P1',
+                                  source: 'TreeSyt Field Issue',
+                                })
+                              }
+                              className="font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                            >
+                              {lang === 'fr' ? 'Créer demande →' : 'Promote →'}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        {ep.sampleMessage}
-                      </p>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-                        <span>
-                          {lang === 'fr' ? 'Codes :' : 'Codes:'}{' '}
-                          {ep.errorCodes.join(', ')} &middot;{' '}
-                          {ep.affectedUsers}{' '}
-                          {lang === 'fr' ? 'agent(s)' : 'user(s)'}
-                        </span>
-                        {canPromote && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onPromoteToRequest({
-                                title: `Fix connection errors on ${ep.endpoint}`,
-                                problem: `Mobile connection logs recorded ${ep.count} failure(s) on ${ep.endpoint} (error code ${ep.errorCodes.join(', ')}) affecting ${ep.affectedUsers} user(s).\n\nSample error: ${ep.sampleMessage}`,
-                                team: 'Engineering',
-                                priority: 'Requester scored P1',
-                                source: 'TreeSyt Field Issue',
-                              })
-                            }
-                            className="font-semibold text-[var(--accent)] hover:underline cursor-pointer"
-                          >
-                            {lang === 'fr' ? 'Créer demande →' : 'Promote →'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1022,15 +1075,15 @@ export function FieldIssuesTab({
                         >
                           {lang === 'fr' ? 'Erreur' : 'Error'} {n.errorCode}
                         </span>
-                        <code className="font-mono-tabular font-semibold text-[var(--text-primary)] break-all">
-                          {n.normalizedEndpoint}
-                        </code>
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {formatPlainServiceArea(n.normalizedEndpoint, lang)}
+                        </span>
                       </div>
                       <p className="text-[var(--text-secondary)]">
                         {n.responseMessage ||
                           (lang === 'fr'
                             ? 'Aucun détail d’erreur capturé'
-                            : 'No response body captured')}
+                            : 'No error details captured')}
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">
                         {formatShortDate(n.timestamp)} &middot; {n.userName} (
@@ -1135,7 +1188,7 @@ export function FieldIssuesTab({
                           }`}
                         >
                           {att.exists
-                            ? att.kind
+                            ? translateAttachmentKind(att.kind, lang)
                             : lang === 'fr'
                               ? 'manquant'
                               : 'missing'}

@@ -817,7 +817,11 @@ export function ProductHubTab({
                   required
                   value={sourceDoc}
                   onChange={(e) => setSourceDoc(e.target.value)}
-                  placeholder="Source document name"
+                  placeholder={
+                    lang === 'fr'
+                      ? 'Nom du document source'
+                      : 'Source document name'
+                  }
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
                 <div className="flex items-center text-xs text-[var(--text-muted)] sm:col-span-2">
@@ -948,7 +952,17 @@ export function ProductHubTab({
                                 {item.code}
                               </span>
                               <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                                {item.status}
+                                {lang === 'fr'
+                                  ? item.status === 'Committed'
+                                    ? 'Confirmé'
+                                    : item.status === 'Planned'
+                                      ? 'Planifié'
+                                      : item.status === 'In Progress'
+                                        ? 'En cours'
+                                        : item.status === 'Shipped'
+                                          ? 'Livré'
+                                          : 'En exploration'
+                                  : item.status}
                               </span>
                             </div>
                             <div className="mt-1.5 font-semibold text-[var(--text-primary)]">
@@ -1121,7 +1135,7 @@ export function ProductHubTab({
                 <div className="grid gap-2.5 sm:grid-cols-3">
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                      Framework Name
+                      {lang === 'fr' ? 'Nom de la grille' : 'Framework Name'}
                     </label>
                     <input
                       type="text"
@@ -1132,7 +1146,7 @@ export function ProductHubTab({
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                      Capacity (pts)
+                      {lang === 'fr' ? 'Capacité (pts)' : 'Capacity (pts)'}
                     </label>
                     <input
                       type="number"
@@ -1147,7 +1161,7 @@ export function ProductHubTab({
 
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                    Description
+                    {lang === 'fr' ? 'Description' : 'Description'}
                   </label>
                   <textarea
                     rows={2}
@@ -1163,7 +1177,8 @@ export function ProductHubTab({
                       fwWeightTotal === 100 ? 'badge-success' : 'badge-warning'
                     }`}
                   >
-                    Weight Total: {fwWeightTotal}% / 100%
+                    {lang === 'fr' ? 'Total des poids :' : 'Weight Total:'}{' '}
+                    {fwWeightTotal}% / 100%
                   </span>
                   <button
                     type="button"
@@ -1173,17 +1188,26 @@ export function ProductHubTab({
                         ...prev,
                         {
                           id: `crit-${Date.now()}`,
-                          name: 'New Criterion',
+                          name:
+                            lang === 'fr' ? 'Nouveau critère' : 'New Criterion',
                           weight: 10,
-                          description: 'Describe how this criterion is scored.',
-                          scaleGuide: '90 High · 50 Medium · 20 Low',
+                          description:
+                            lang === 'fr'
+                              ? 'Décrivez comment ce critère est évalué.'
+                              : 'Describe how this criterion is scored.',
+                          scaleGuide:
+                            lang === 'fr'
+                              ? '90 Élevé · 50 Moyen · 20 Faible'
+                              : '90 High · 50 Medium · 20 Low',
                         },
                       ])
                     }
                     className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
                   >
                     <Plus className="h-3 w-3" />
-                    Add Criterion ({fwCriteria.length}/8)
+                    {lang === 'fr'
+                      ? `Ajouter un critère (${fwCriteria.length}/8)`
+                      : `Add Criterion (${fwCriteria.length}/8)`}
                   </button>
                 </div>
 
@@ -1194,7 +1218,9 @@ export function ProductHubTab({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-                        Criterion #{idx + 1}
+                        {lang === 'fr'
+                          ? `Critère #${idx + 1}`
+                          : `Criterion #${idx + 1}`}
                       </span>
                       <button
                         type="button"
@@ -1207,14 +1233,16 @@ export function ProductHubTab({
                         className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] disabled:opacity-40 cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" />
-                        Remove
+                        {lang === 'fr' ? 'Supprimer' : 'Remove'}
                       </button>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-4">
                       <input
                         type="text"
                         value={c.name}
-                        placeholder="Criterion name"
+                        placeholder={
+                          lang === 'fr' ? 'Nom du critère' : 'Criterion name'
+                        }
                         onChange={(e) =>
                           setFwCriteria((prev) =>
                             prev.map((x, i) =>
@@ -1244,7 +1272,11 @@ export function ProductHubTab({
                     <input
                       type="text"
                       value={c.description}
-                      placeholder="Criterion description"
+                      placeholder={
+                        lang === 'fr'
+                          ? 'Description du critère'
+                          : 'Criterion description'
+                      }
                       onChange={(e) =>
                         setFwCriteria((prev) =>
                           prev.map((x, i) =>
@@ -1259,7 +1291,11 @@ export function ProductHubTab({
                     <input
                       type="text"
                       value={c.scaleGuide}
-                      placeholder="Scoring guide (e.g., 90+ High · 50 Moderate)"
+                      placeholder={
+                        lang === 'fr'
+                          ? 'Barème (ex. 90+ Élevé · 50 Modéré)'
+                          : 'Scoring guide (e.g., 90+ High · 50 Moderate)'
+                      }
                       onChange={(e) =>
                         setFwCriteria((prev) =>
                           prev.map((x, i) =>
@@ -1284,14 +1320,20 @@ export function ProductHubTab({
                     onClick={() => setEditingFw(false)}
                     className="rounded-full border border-[var(--border-subtle)] px-4 py-1.5 text-xs cursor-pointer"
                   >
-                    Cancel
+                    {lang === 'fr' ? 'Annuler' : 'Cancel'}
                   </button>
                   <button
                     type="submit"
                     disabled={fwSaving || fwWeightTotal !== 100}
                     className="rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-45 cursor-pointer"
                   >
-                    {fwSaving ? 'Saving...' : 'Save Framework'}
+                    {fwSaving
+                      ? lang === 'fr'
+                        ? 'Enregistrement...'
+                        : 'Saving...'
+                      : lang === 'fr'
+                        ? 'Enregistrer la grille'
+                        : 'Save Framework'}
                   </button>
                 </div>
               </form>
@@ -1314,7 +1356,7 @@ export function ProductHubTab({
                       {c.description}
                     </p>
                     <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                      Guide: {c.scaleGuide}
+                      {lang === 'fr' ? 'Barème :' : 'Guide:'} {c.scaleGuide}
                     </div>
                   </div>
                 ))}

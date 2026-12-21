@@ -18,7 +18,11 @@ import {
   type VisionConfig,
   type VisionPriority,
 } from '@/domain/types';
-import { isValidHttpsUrl, updateVisionConfigSchema } from '@/domain/validation';
+import {
+  formatValidationError,
+  isValidHttpsUrl,
+  updateVisionConfigSchema,
+} from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
 import { InfoHint } from './HelpTooltip';
 import { useLanguage } from './LanguageProvider';
@@ -160,7 +164,7 @@ export function VisionTab({
       externalDocUrl: externalDocUrl.trim() || null,
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Invalid vision fields.');
+      setError(formatValidationError(parsed.error.issues[0]?.message, lang));
       return;
     }
 

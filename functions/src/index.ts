@@ -1067,18 +1067,13 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       );
     }
 
-    // F2 Confidentiality: prune unauthorized watchers when switching to restricted or removing an impacted unit on a restricted request
+    // F2 Confidentiality: prune unauthorized watchers on every update to a restricted request (visibility flip, unit removal, or demoted users)
     const existingWatchers: string[] = Array.isArray(existing.watchers)
       ? (existing.watchers as string[])
       : [];
     const requesterUid = String(existing.requesterUid ?? '');
-    const removedUnits = prevImpactedNames.filter(
-      (u) => !nextImpactedNames.includes(u)
-    );
     const shouldPruneWatchers =
-      input.visibility === 'restricted' &&
-      (existing.visibility !== 'restricted' || removedUnits.length > 0) &&
-      existingWatchers.length > 0;
+      input.visibility === 'restricted' && existingWatchers.length > 0;
 
     let nextWatchers = existingWatchers;
     if (shouldPruneWatchers) {
@@ -3159,14 +3154,14 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
       .get();
     if (snap.empty) {
       res.status(200).json({
-        text: `No request found with ID *${queryId}*. Check ${portalUrl}`,
+        text: `No request found with ID *${queryId}* or access is restricted. Check ${portalUrl}`,
       });
       return;
     }
     const d = snap.docs[0].data();
     if (d.visibility === 'restricted') {
       res.status(200).json({
-        text: `This request is restricted. Open the portal directly to view if authorized: ${portalUrl}/?req=${encodeURIComponent(queryId)}`,
+        text: `No request found with ID *${queryId}* or access is restricted. Check ${portalUrl}`,
       });
       return;
     }

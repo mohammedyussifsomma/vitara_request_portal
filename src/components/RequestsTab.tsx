@@ -722,7 +722,9 @@ export function RequestsTab({
                     color: 'var(--cta-btn-bg)',
                   }}
                 >
-                  AI Avg {avgAlignment}/100
+                  {lang === 'fr'
+                    ? `Moy. IA ${avgAlignment}/100`
+                    : `AI Avg ${avgAlignment}/100`}
                 </span>
               </div>
 
@@ -1244,7 +1246,11 @@ export function RequestsTab({
 
                           {req.aiAssessment && (
                             <HelpTooltip
-                              title={`AI Score: ${req.aiAssessment.alignmentScore}/100 (${translateTier(req.aiAssessment.alignmentTier, lang)})`}
+                              title={
+                                lang === 'fr'
+                                  ? `Score IA : ${req.aiAssessment.alignmentScore}/100 (${translateTier(req.aiAssessment.alignmentTier, 'fr')})`
+                                  : `AI Score: ${req.aiAssessment.alignmentScore}/100 (${translateTier(req.aiAssessment.alignmentTier, 'en')})`
+                              }
                               content={
                                 getAlignmentTierExplanation(
                                   req.aiAssessment.alignmentTier,
@@ -1262,7 +1268,7 @@ export function RequestsTab({
                                   {req.aiAssessment.alignmentScore}
                                 </span>
                                 <span className="mt-0.5 text-[8px] font-semibold uppercase tracking-wider opacity-80">
-                                  AI
+                                  {lang === 'fr' ? 'IA' : 'AI'}
                                 </span>
                               </div>
                             </HelpTooltip>

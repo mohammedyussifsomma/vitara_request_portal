@@ -188,65 +188,125 @@ function getSandboxPersona(
   }
 }
 
-function localizeToastMessage(message: string, lang: 'en' | 'fr'): string {
+export function localizeToastMessage(message: string, lang: 'en' | 'fr'): string {
   if (lang !== 'fr') return message;
   const exact: Record<string, string> = {
     'Request updated and watchers notified.': 'Demande mise à jour et observateurs notifiés.',
     'Request updated (Preview).': 'Demande mise à jour (Aperçu).',
+    'Request updated (Preview) & watchers notified.': 'Demande mise à jour (Aperçu) et observateurs notifiés.',
+    'Request declined with recorded reason.': 'Demande refusée avec motif enregistré.',
     'Request declined and logged in audit history.': 'Demande refusée et enregistrée dans l’historique.',
     'Request declined (Preview).': 'Demande refusée (Aperçu).',
+    'Request withdrawn; history retained.': 'Demande retirée ; historique conservé.',
     'Request withdrawn by requester.': 'Demande retirée par le demandeur.',
     'Request withdrawn (Preview).': 'Demande retirée (Aperçu).',
-    'Company Vision updated.': 'Vision de l’entreprise mise à jour.',
-    'Company Vision updated (Preview).': 'Vision de l’entreprise mise à jour (Aperçu).',
-    'Product Spec saved.': 'Spécification produit enregistrée.',
-    'Product Spec saved (Preview).': 'Spécification produit enregistrée (Aperçu).',
-    'Decision-making framework saved.': 'Règles de classement enregistrées.',
-    'Decision-making framework saved (Preview).': 'Règles de classement enregistrées (Aperçu).',
+    'Watching request — you will be notified of status updates.': 'Vous suivez désormais cette demande — vous serez averti des évolutions.',
+    'Stopped watching request.': 'Vous ne suivez plus cette demande.',
+    'Watching request — notifications enabled (Preview).': 'Vous suivez cette demande — alertes activées (Aperçu).',
+    'Stopped watching request (Preview).': 'Vous ne suivez plus cette demande (Aperçu).',
+    'Company vision & priorities updated.': 'Vision et priorités de l’entreprise mises à jour.',
+    'Company vision & priorities updated (Preview).': 'Vision et priorités mises à jour (Aperçu).',
+    'Decision-making framework saved.': 'Grille de décision enregistrée.',
+    'Decision-making framework saved (Preview).': 'Grille de décision enregistrée (Aperçu).',
     'Signed out of Staging Test Account.': 'Déconnecté du compte de test Staging.',
     'Signed out.': 'Déconnecté.',
-    'Vitara AI settings saved.': 'Paramètres IA Vitara enregistrés.',
-    'Vitara AI settings saved (Preview).': 'Paramètres IA Vitara enregistrés (Aperçu).',
-    'Intake settings saved.': 'Paramètres de réception enregistrés.',
-    'Intake settings saved (Preview).': 'Paramètres de réception enregistrés (Aperçu).',
+    'AI assistant settings updated.': 'Paramètres de l’assistant IA mis à jour.',
+    'AI assistant settings updated (Preview).': 'Paramètres de l’assistant IA mis à jour (Aperçu).',
+    'Security key updated — copy it now!': 'Clé de sécurité mise à jour — copiez-la maintenant !',
+    'Google Form intake settings updated.': 'Paramètres du formulaire Google mis à jour.',
+    'Intake settings updated (Preview).': 'Paramètres de réception mis à jour (Aperçu).',
+    'All starter Vitara records are already present.': 'Toutes les données initiales Vitara sont déjà présentes.',
+    'Preview data restored to Vitara defaults.': 'Données d’aperçu restaurées aux valeurs Vitara par défaut.',
     'Pending role invite removed.': 'Invitation de rôle en attente supprimée.',
     'Pending role invite removed (Preview).': 'Invitation de rôle en attente supprimée (Aperçu).',
-    'Connected tool saved.': 'Outil connecté enregistré.',
-    'Connected tool saved (Preview).': 'Outil connecté enregistré (Aperçu).',
-    'Connected tool removed.': 'Outil connecté supprimé.',
-    'Connected tool removed (Preview).': 'Outil connecté supprimé (Aperçu).',
-    'Watching this request for status & timing alerts.': 'Vous suivez désormais cette demande.',
-    'Stopped watching this request.': 'Vous ne suivez plus cette demande.',
+    'Tool connection removed.': 'Connexion d’outil supprimée.',
+    'Tool connection removed (Preview).': 'Connexion d’outil supprimée (Aperçu).',
   };
   if (exact[message]) return exact[message];
   if (message.startsWith('Signed in as ')) {
-    return message.replace('Signed in as ', 'Connecté en tant que ').replace(' — Staging Test Account', ' — Compte test Staging');
+    return message
+      .replace('Signed in as ', 'Connecté en tant que ')
+      .replace(' — Staging Test Account', ' — Compte test Staging');
   }
   if (message.startsWith('AI re-scored: ')) {
     return message.replace('AI re-scored: ', 'Score IA recalculé : ');
   }
   if (message.startsWith('Updated role & permissions for ')) {
-    return message.replace('Updated role & permissions for ', 'Rôle et accès mis à jour pour ').replace(' (Preview).', ' (Aperçu).');
+    return message
+      .replace('Updated role & permissions for ', 'Rôle et accès mis à jour pour ')
+      .replace(' (Preview).', ' (Aperçu).');
   }
   if (message.startsWith('Pre-assigned ')) {
     return message
       .replace('Pre-assigned ', 'Invitation pré-attribuée : ')
       .replace(' — applies automatically on first sign-in.', ' — appliquée automatiquement à la première connexion.')
+      .replace(' invite for ', ' pour ')
       .replace(' (Preview).', ' (Aperçu).');
   }
   if (message.startsWith('Imported ')) {
     return message
       .replace('Imported & AI-scored ', 'Importées et évaluées par l’IA : ')
+      .replace('Imported Google Doc into ', 'Google Doc importé dans ')
       .replace('Imported ', 'Importé : ')
+      .replace(' roadmap items from ', ' éléments de feuille de route depuis ')
+      .replace(' roadmap items (Preview).', ' éléments de feuille de route (Aperçu).')
       .replace(' request(s) from ', ' demande(s) depuis ')
       .replace(' request(s) (Preview).', ' demande(s) (Aperçu).')
-      .replace(' from Google Docs.', ' depuis Google Docs.');
+      .replace(' from Google Docs.', ' depuis Google Docs.')
+      .replace(' (Preview).', ' (Aperçu).');
   }
   if (message.includes('submitted (Preview)')) {
-    return message.replace('submitted (Preview) · AI Alignment', 'soumise (Aperçu) · Alignement IA');
+    return message.replace(
+      'submitted (Preview) · AI Alignment',
+      'soumise (Aperçu) · Alignement IA'
+    );
   }
   if (message.includes('submitted · AI Alignment')) {
-    return message.replace('submitted · AI Alignment', 'soumise · Alignement IA');
+    return message.replace(
+      'submitted · AI Alignment',
+      'soumise · Alignement IA'
+    );
+  }
+  if (message.endsWith(' saved to Product Specs.')) {
+    return message.replace(
+      ' saved to Product Specs.',
+      ' enregistrée dans les Spécifications produit.'
+    );
+  }
+  if (message.endsWith(' saved (Preview).') && !message.startsWith('Tool ')) {
+    return message.replace(' saved (Preview).', ' enregistrée (Aperçu).');
+  }
+  if (message.startsWith('Tool "')) {
+    return message
+      .replace('Tool "', 'Outil « ')
+      .replace('" saved (Preview).', ' » enregistré (Aperçu).')
+      .replace('" saved.', ' » enregistré.');
+  }
+  if (message.endsWith(' unit check recorded.')) {
+    return message.replace(
+      ' unit check recorded.',
+      ' : validation d’unité enregistrée.'
+    );
+  }
+  if (/\bunit (confirmed|flagged) \(Preview\)\.$/.test(message)) {
+    return message
+      .replace(' unit confirmed (Preview).', ' : impact confirmé (Aperçu).')
+      .replace(' unit flagged (Preview).', ' : point signalé (Aperçu).');
+  }
+  if (message.startsWith('Restored ') && message.includes('starter Vitara requests')) {
+    return message
+      .replace('Restored ', 'Restauré : ')
+      .replace(' starter Vitara requests.', ' demandes Vitara de démarrage.');
+  }
+  if (message.startsWith('Added ') && message.includes('starter Vitara requests')) {
+    return message
+      .replace('Added ', 'Ajouté : ')
+      .replace(' starter Vitara requests.', ' demandes Vitara de démarrage.');
+  }
+  if (message.startsWith('Weekly check complete: ')) {
+    return message
+      .replace('Weekly check complete: ', 'Vérification hebdomadaire terminée : ')
+      .replace(' item(s) need an update.', ' élément(s) à actualiser.');
   }
   if (message.startsWith('Simulated test delivery to ')) {
     return message.replace('Simulated test delivery to ', 'Envoi test simulé vers ');
@@ -1198,13 +1258,9 @@ export function usePortalState() {
       });
     }
 
-    // F2 Confidentiality: prune unauthorized watchers when switching to restricted or removing an impacted unit on a restricted request
-    const removedUnits = existing.impactedUnitNames.filter(
-      (u) => !nextUnitNames.includes(u)
-    );
+    // F2 Confidentiality: always prune unauthorized watchers on restricted requests (visibility flip, unit removal, or demoted users)
     const nextWatchers =
-      input.visibility === 'restricted' &&
-      (existing.visibility !== 'restricted' || removedUnits.length > 0)
+      input.visibility === 'restricted'
         ? existing.watchers.filter((uid) =>
             isSandboxWatcherAuthorizedForRestricted(
               uid,
@@ -1360,7 +1416,19 @@ export function usePortalState() {
       createdAt: nowIso,
     };
 
-    const watcherNotifs: PortalNotification[] = existing.watchers
+    const authorizedDeclineWatchers =
+      existing.visibility === 'restricted'
+        ? existing.watchers.filter((uid) =>
+            isSandboxWatcherAuthorizedForRestricted(
+              uid,
+              existing.requesterUid,
+              existing.impactedUnitNames,
+              sandboxUsers
+            )
+          )
+        : existing.watchers;
+
+    const watcherNotifs: PortalNotification[] = authorizedDeclineWatchers
       .filter((w) => w !== persona.uid)
       .map((uid) => ({
         id: `n-${Date.now()}-${uid}`,
@@ -1440,7 +1508,19 @@ export function usePortalState() {
       createdAt: nowIso,
     };
 
-    const watcherNotifs: PortalNotification[] = existing.watchers
+    const authorizedWithdrawWatchers =
+      existing.visibility === 'restricted'
+        ? existing.watchers.filter((uid) =>
+            isSandboxWatcherAuthorizedForRestricted(
+              uid,
+              existing.requesterUid,
+              existing.impactedUnitNames,
+              sandboxUsers
+            )
+          )
+        : existing.watchers;
+
+    const watcherNotifs: PortalNotification[] = authorizedWithdrawWatchers
       .filter((w) => w !== persona.uid)
       .map((uid) => ({
         id: `n-${Date.now()}-${uid}`,
@@ -1479,6 +1559,17 @@ export function usePortalState() {
     }
     const existing = sandboxRequests.find((r) => r.id === requestId);
     if (!existing) return;
+    if (
+      existing.visibility === 'restricted' &&
+      !isSandboxWatcherAuthorizedForRestricted(
+        persona.uid,
+        existing.requesterUid,
+        existing.impactedUnitNames,
+        sandboxUsers
+      )
+    ) {
+      throw new Error('You do not have access to watch this restricted request.');
+    }
     const already = existing.watchers.includes(persona.uid);
     const watchers = already
       ? existing.watchers.filter((w) => w !== persona.uid)
@@ -1565,7 +1656,20 @@ export function usePortalState() {
       createdAt: nowIso,
     };
 
-    const watcherNotifs: PortalNotification[] = existing.watchers
+    const updatedUnitNames = updatedUnits.map((u) => u.unit);
+    const authorizedUnitWatchers =
+      existing.visibility === 'restricted'
+        ? existing.watchers.filter((uid) =>
+            isSandboxWatcherAuthorizedForRestricted(
+              uid,
+              existing.requesterUid,
+              updatedUnitNames,
+              sandboxUsers
+            )
+          )
+        : existing.watchers;
+
+    const watcherNotifs: PortalNotification[] = authorizedUnitWatchers
       .filter((w) => w !== persona.uid)
       .map((uid) => ({
         id: `n-${Date.now()}-${uid}`,

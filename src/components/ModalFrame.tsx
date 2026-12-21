@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 interface ModalFrameProps {
   open: boolean;
@@ -41,6 +42,11 @@ export function ModalFrame({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -133,9 +139,9 @@ export function ModalFrame({
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm animate-modal-backdrop sm:p-4"
       onMouseDown={(e) => {
@@ -154,6 +160,7 @@ export function ModalFrame({
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
