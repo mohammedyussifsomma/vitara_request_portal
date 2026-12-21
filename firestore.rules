@@ -4,15 +4,17 @@ rules_version = '2';
 // Assumed Data Model
 // ===============================================================
 //
-// Database: request-tracker (Project: treesyt-3bac7)
+// Database: request-tracker & request-tracker-staging (Project: treesyt-3bac7)
 // Architecture: Read-only for clients; ALL creates, updates, and deletes
 // happen exclusively in Cloud Functions v2 via firebase-admin.
 // Authentication & RBAC use namespaced Firebase Auth Custom Claims AND
 // verified organization domain membership (matching requireAuth() in functions):
 //   - request.auth.token.email_verified == true
 //   - request.auth.token.email matches @vitara.ag / @sommalife.com
+//     OR request.auth.token.rtInvited == true
 //     OR request.auth.token.rtRole in ['unit_lead', 'admin', 'super_admin']
 //   - request.auth.token.rtRole: 'employee' | 'unit_lead' | 'admin' | 'super_admin'
+//   - request.auth.token.rtInvited: bool (true when explicitly invited by Super Admin)
 //   - request.auth.token.rtUnit: string team/unit name (set when rtRole == 'unit_lead')
 //   - request.auth.token.rtPerms: list of granular permission strings from
 //     ['view_vision', 'view_product_hub', 'view_field_issues',
@@ -125,6 +127,12 @@ rules_version = '2';
 //   - connectorId, connectorName, provider, event, status, detail,
 //     requestDisplayId, createdAt
 //
+// Collection: role_invites
+// Document ID: deterministic email hash/key
+// Fields (contains pre-invited user email addresses - PII):
+//   - email, role, unit, perms, invitedBy, invitedAt, expiresAt
+//   - Strictly server-only via Admin SDK callables (no client read or write)
+//
 // Collection: meta
 // Document ID: 'counters' | 'intake_config' | 'integrations_secrets'
 // Fields:
@@ -143,7 +151,7 @@ service cloud.firestore {
     // ===============================================================
 
     // Check if the user is authenticated, email-verified, and either belongs to an
-    // authorized Vitara/SommaLife org domain or holds an explicitly granted portal role.
+    // authorized Vitara/SommaLife org domain or holds an explicitly granted portal claim.
     function isAuthorizedPortalUser() {
       return request.auth != null &&
              'email_verified' in request.auth.token &&
@@ -152,6 +160,8 @@ service cloud.firestore {
                ('email' in request.auth.token &&
                 request.auth.token.email is string &&
                 request.auth.token.email.lower().matches('^[^@]+@(vitara\\.ag|sommalife\\.com)$')) ||
+               ('rtInvited' in request.auth.token &&
+                request.auth.token.rtInvited == true) ||
                ('rtRole' in request.auth.token &&
                 request.auth.token.rtRole in ['unit_lead', 'admin', 'super_admin'])
              );
@@ -326,6 +336,12 @@ service cloud.firestore {
     match /automation_logs/{docId} {
       allow read: if hasPerm('view_ai_tools');
       allow create, update, delete: if false;
+    }
+
+    // Pre-invited Role Invites (contains PII emails; Admin SDK callables only):
+    // - Completely inaccessible from clients
+    match /role_invites/{inviteId} {
+      allow read, write: if false;
     }
 
     // Internal Metadata & Secrets ('counters', 'intake_config', 'integrations_secrets'):
