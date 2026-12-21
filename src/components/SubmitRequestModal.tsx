@@ -73,7 +73,7 @@ export function SubmitRequestModal({
       setTeam(prefill.team);
       setPriority(prefill.priority || 'Requester scored P1');
       setImpactedUnits([prefill.team]);
-      setAiDraftEngine('field-issues-promotion');
+      setAiDraftEngine('From Field Issue');
       return;
     }
     if (!open) {
@@ -177,7 +177,7 @@ export function SubmitRequestModal({
           <label className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
             <span className="inline-flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5" />
-              Auto-draft from rough idea or Google Chat message (Firebase AI)
+              Auto-draft from a rough idea or chat message (AI)
             </span>
             {aiDraftEngine && (
               <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">

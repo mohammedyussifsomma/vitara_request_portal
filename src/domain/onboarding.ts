@@ -44,9 +44,9 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     description:
       'Replace scattered chats and spreadsheets with a live tracker where employees, unit leads, and product admins share the same priority signals and delivery commitments.',
     highlights: [
-      'Explore freely in Sandbox Preview or sign in with your @vitara.ag / @sommalife.com account for live Firestore sync.',
+      'Try Preview Mode or sign in with your @vitara.ag / @sommalife.com account for live team updates.',
       'Filter across teams, statuses, timing confidence, and AI alignment scores in real time.',
-      'Switch anytime between Light, Forest Dark, and Moss Dark themes in the top header.',
+      'Switch anytime between Light, Forest Dark, and Moss Dark themes from your account menu.',
     ],
     targetTab: 'requests',
     actionLabel: 'Explore Requests Workspace',
@@ -57,23 +57,23 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
       unit_lead:
         'Use the "Needs my unit check" sidebar filter to immediately spot requests awaiting your sign-off.',
       admin:
-        'Keep the tracker credible by checking "Needs an update" items during weekly product triage.',
+        'Keep the tracker credible by checking "Needs an update" items during weekly product reviews.',
       super_admin:
-        'You have full control across requests, Firebase AI settings, connected tools, and user roles.',
+        'You have full control across requests, AI assistant settings, connected tools, and user roles.',
     },
   },
   {
     id: 'submit',
     stepNumber: 2,
     badge: 'Intake & AI',
-    title: 'Submit with Firebase AI Auto-Draft',
-    subtitle: 'Turn rough notes or chat messages into structured requests',
+    title: 'Submit with Vitara AI Auto-Draft',
+    subtitle: 'Turn rough notes or chat messages into clear requests',
     description:
-      'Describe a problem in plain English or paste a Google Chat thread. Firebase AI structures the request, scores strategic alignment (0–100), flags compliance risks, and detects impacted units.',
+      'Describe a problem in plain English or paste a Google Chat thread. Vitara AI drafts the request, scores strategic alignment (0–100), flags compliance risks, and detects impacted units.',
     highlights: [
       'AI Auto-Draft converts quick ideas into concise titles, clear problem statements, and team assignments.',
       'Instant Alignment Scoring checks every submission against Company Vision & Top Priorities.',
-      'External Google Forms and inbound Google Chat bot messages land directly in the same queue.',
+      'Google Forms and Google Chat requests land directly in the same shared queue.',
     ],
     targetTab: 'requests',
     action: 'open_submit',
@@ -81,13 +81,13 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     visualKind: 'submit_ai',
     roleTips: {
       employee:
-        'You do not need a formal spec — paste rough notes into AI Auto-Draft and refine before submitting.',
+        'You do not need a formal document — paste rough notes into AI Auto-Draft and refine before submitting.',
       unit_lead:
         'Submit cross-unit operational needs directly so downstream Logistics or Finance impacts are tracked early.',
       admin:
         'Even admin-created items get auto-scored and compliance-checked so sprint candidates stay comparable.',
       super_admin:
-        'Choose between gemini-2.5-flash, gemini-2.5-pro, or flash-lite inside the AI & Tools hub.',
+        'Choose between Balanced (Fast), Deep Analysis, or Lightweight AI modes inside AI & Tools.',
     },
   },
   {
@@ -141,20 +141,20 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
       admin:
         'Review flagged unit concerns before moving a request from Under review into Planned.',
       super_admin:
-        'Unit impact events automatically dispatch Cards v2 notifications to Google Chat or Slack when connected.',
+        'Unit impact events automatically send summary updates to Google Chat or Slack when connected.',
     },
   },
   {
     id: 'product_hub',
     stepNumber: 5,
-    badge: 'Strategy & PRDs',
-    title: 'Vision, PRDs & Sprint Decision Matrix',
-    subtitle: 'Connect company north star directly to sprint selection',
+    badge: 'Strategy & Specs',
+    title: 'Vision, Specs & Sprint Planning',
+    subtitle: 'Connect company priorities directly to sprint selection',
     description:
-      'Product Hub stores Vitara’s active Company Vision, central PRD repository, ingested quarterly roadmap lanes, and weighted Sprint Candidates scoring inside one workspace.',
+      'Product Hub stores Vitara’s active Company Vision, central product specs, quarterly roadmap plans, and weighted Sprint Candidates inside one workspace.',
     highlights: [
-      'Draft full PRDs from any approved request in one click using "Draft PRD with AI".',
-      'Ingest Markdown, CSV exports, or raw meeting notes using "AI Structure Notes" into clean Roadmap items.',
+      'Draft full Product Specs from any approved request in one click using "Draft Spec with AI".',
+      'Import notes, spreadsheets, or meeting summaries using "AI Structure Notes" into clean Roadmap items.',
       'Decision Matrix ranks candidates against Vision Alignment, Urgency, Effort Fit, and Cross-Unit Risk.',
     ],
     targetTab: 'product',
@@ -162,40 +162,40 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     visualKind: 'product_hub',
     roleTips: {
       employee:
-        'Read Company Vision and approved PRDs to understand how requests translate into quarterly engineering sprints.',
+        'Read Company Vision and approved product specs to understand how requests move into upcoming sprints.',
       unit_lead:
-        'Check linked PRDs on cross-unit features to verify operational constraints are documented cleanly.',
+        'Check linked product specs on cross-unit features to verify operational rules are documented clearly.',
       admin:
-        'Use the Sprint Candidates ranker and "Draft PRD with AI" to speed up sprint planning.',
+        'Use the Sprint Candidates ranker and "Draft Spec with AI" to speed up sprint planning.',
       super_admin:
-        'Adjust priority weights in Vision & Priorities to recalibrate portal-wide AI alignment scoring.',
+        'Adjust priority weights in Vision to recalibrate portal-wide AI alignment scoring.',
     },
   },
   {
     id: 'ai_tools',
     stepNumber: 6,
     badge: 'Automations',
-    title: 'Firebase AI, Excel, Docs & Chat Tools',
-    subtitle: 'Keep existing Vitara tools synchronized automatically',
+    title: 'Vitara AI, Excel, Docs & Chat Tools',
+    subtitle: 'Keep existing Vitara tools updated automatically',
     description:
-      'Connect VitaraRequestPortal to Google Chat, Excel (.xlsx), Google Docs, Google Sheets, Slack, Microsoft Teams, Google Forms, and automated Monday staleness sweeps.',
+      'Connect VitaraRequestPortal to Google Chat, Excel spreadsheets, Google Docs, Google Sheets, Slack, Microsoft Teams, Google Forms, and weekly Monday reminders.',
     highlights: [
-      'Export styled 4-sheet Excel (.xlsx) workbooks or bulk-import up to 50 requests from .xlsx/.csv files.',
-      'Pull shared Google Docs directly into Company Vision, PRDs, or Roadmap lanes in one paste.',
-      'Run AI Executive Digests and automatic Monday 09:00 UTC staleness sweeps to Google Chat or Slack.',
+      'Export 4-sheet Excel workbooks or import up to 50 requests from spreadsheet files.',
+      'Pull shared Google Docs directly into Company Vision, Product Specs, or Roadmap plans in one paste.',
+      'Generate AI Leadership Summaries and automatic Monday 9:00 AM reminders to Google Chat or Slack.',
     ],
     targetTab: 'intake',
     actionLabel: 'Open AI & Tools Hub',
     visualKind: 'ai_tools',
     roleTips: {
       employee:
-        'Download an Excel (.xlsx) snapshot anytime from Requests or submit via Google Forms & Google Chat.',
+        'Download an Excel snapshot anytime from Requests or submit via Google Forms and Google Chat.',
       unit_lead:
-        'Export unit-filtered workbooks or read AI Executive Digests ahead of weekly operational syncs.',
+        'Export unit-filtered workbooks or read AI Leadership Summaries ahead of weekly team check-ins.',
       admin:
-        'Import Google Docs into PRDs/Roadmap, bulk-load spreadsheet backlogs, and run manual sweeps.',
+        'Import Google Docs into Product Specs or Roadmap, load spreadsheet backlogs, and run weekly reminders.',
       super_admin:
-        'Configure Firebase AI models, SSRF-validated outbound webhooks, and Google Chat/Form secrets here.',
+        'Manage Vitara AI settings, connected tools, and Google Chat/Form security keys here.',
     },
   },
 ];
@@ -260,9 +260,9 @@ export function getOnboardingChecklist(role: UserRole): OnboardingStep[] {
         },
         {
           id: 'adm_product',
-          title: 'Inspect PRDs & Sprint Candidates',
+          title: 'Review Product Specs & Sprint Candidates',
           description:
-            'Review decision matrix rankings and draft a PRD with AI.',
+            'Check sprint priority rankings and draft a Product Spec with AI.',
           ctaLabel: 'Product Hub',
           targetTab: 'product',
         },
@@ -270,7 +270,7 @@ export function getOnboardingChecklist(role: UserRole): OnboardingStep[] {
           id: 'adm_tools',
           title: 'Try Excel export or Google Doc import',
           description:
-            'Download a 4-sheet workbook or ingest a shared Google Doc.',
+            'Download a 4-sheet workbook or import a shared Google Doc.',
           ctaLabel: 'AI & Tools',
           targetTab: 'intake',
         },
@@ -287,26 +287,26 @@ export function getOnboardingChecklist(role: UserRole): OnboardingStep[] {
       return [
         {
           id: 'sa_ai',
-          title: 'Configure Firebase AI model',
+          title: 'Configure Vitara AI settings',
           description:
-            'Select Gemini 2.5 Flash/Pro and toggle automatic triage.',
-          ctaLabel: 'AI Studio',
+            'Choose AI speed & depth and turn on automatic triage.',
+          ctaLabel: 'AI Assistant',
           targetTab: 'intake',
         },
         {
           id: 'sa_connectors',
           title: 'Connect Google Chat or Slack',
           description:
-            'Register an HTTPS webhook for Cards v2 status dispatches.',
+            'Add a connection link for automatic status updates.',
           ctaLabel: 'Connected Tools',
           targetTab: 'intake',
         },
         {
           id: 'sa_sweep',
-          title: 'Run an Automation Sweep',
+          title: 'Run a Weekly Check reminder',
           description:
-            'Trigger staleness & unit-check alerts and inspect delivery logs.',
-          ctaLabel: 'Sweeps & Logs',
+            'Send overdue timing & unit-check alerts and review activity logs.',
+          ctaLabel: 'Weekly Checks',
           targetTab: 'intake',
         },
         {

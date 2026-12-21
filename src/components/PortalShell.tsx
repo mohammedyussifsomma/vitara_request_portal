@@ -34,6 +34,7 @@ import {
   type OnboardingTabKey,
 } from '@/domain/onboarding';
 import {
+  AI_MODEL_LABELS,
   REQUEST_STATUSES,
   ROLE_LABELS,
   TEAMS,
@@ -264,11 +265,11 @@ export function PortalShell() {
       ],
     },
     product: {
-      title: 'Product Hub: PRDs, Roadmap & Decision Matrix',
+      title: 'Product Hub: Specs, Roadmap & Sprint Planning',
       subtitle:
-        'Central PRD bucket, ingested quarterly roadmap lanes, and weighted sprint candidate ranking.',
+        'Central product specs, quarterly roadmap plans, and weighted sprint candidate ranking.',
       kpis: [
-        { label: 'PRDs in bucket', value: state.prds.length },
+        { label: 'Product specs', value: state.prds.length },
         { label: 'Roadmap items', value: state.roadmap.length },
         {
           label: 'Sprint capacity',
@@ -277,26 +278,26 @@ export function PortalShell() {
       ],
     },
     issues: {
-      title: 'TreeSyt Field Issues & Storage Telemetry',
+      title: 'TreeSyt Mobile Field Issues',
       subtitle:
-        'Read-only root-cause analytics from (default) Firestore error collections & Firebase Storage.',
+        'Read-only summary of mobile issue reports, connection errors, and attached screenshots.',
       kpis: [
-        { label: 'Source DB', value: '(default) read-only' },
-        { label: 'Storage', value: 'treesyt-3bac7' },
-        { label: 'AI model', value: state.aiSettings.model },
+        { label: 'Source', value: 'TreeSyt Mobile' },
+        { label: 'Mode', value: 'Read-only' },
+        { label: 'AI mode', value: AI_MODEL_LABELS[state.aiSettings.model] },
       ],
     },
     intake: {
-      title: 'Firebase AI Studio, Connected Tools & Automations',
+      title: 'AI Assistant, Connected Tools & Automations',
       subtitle:
-        'Configure Firebase AI models, sync Google Chat, Excel, Google Docs, Sheets, Slack, Teams, Forms, and scheduled sweeps.',
+        'Manage Vitara AI settings, Google Chat, Excel, Google Docs, Sheets, Slack, Teams, Forms, and weekly reminders.',
       kpis: [
-        { label: 'AI model', value: state.aiSettings.model },
+        { label: 'AI mode', value: AI_MODEL_LABELS[state.aiSettings.model] },
         {
           label: 'Active tools',
           value: state.connectors.filter((c) => c.enabled).length,
         },
-        { label: 'Automation runs', value: state.automationLogs.length },
+        { label: 'Activity logs', value: state.automationLogs.length },
       ],
     },
     notifications: {
@@ -309,11 +310,11 @@ export function PortalShell() {
       ],
     },
     admin: {
-      title: 'Admin, Roles & Portal Governance',
+      title: 'Admin, Roles & Portal Access',
       subtitle:
-        'Manage Employee, Unit Lead, Product Admin, and Super Admin permissions on isolated request-tracker infrastructure.',
+        'Manage Employee, Unit Lead, Product Admin, and Super Admin permissions across the portal.',
       kpis: [
-        { label: 'Directory users', value: state.users.length },
+        { label: 'Team members', value: state.users.length },
         { label: 'Your role', value: ROLE_LABELS[state.persona.role] },
       ],
     },
@@ -509,7 +510,7 @@ export function PortalShell() {
                         {state.isStaging
                           ? state.isLive
                             ? ' · Live Staging'
-                            : ' · Staging Sandbox'
+                            : ' · Staging Preview'
                           : ' · Live Production'}
                       </p>
                     </div>
@@ -553,7 +554,7 @@ export function PortalShell() {
                           htmlFor="staging-persona-select"
                           className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
                         >
-                          Preview Role (Sandbox)
+                          Preview Role
                         </label>
                         <select
                           id="staging-persona-select"
@@ -614,7 +615,7 @@ export function PortalShell() {
                         <span>
                           {state.isStaging
                             ? 'Switch to Production'
-                            : 'Open Staging Sandbox'}
+                            : 'Open Staging Site'}
                         </span>
                         <ExternalLink className="h-3 w-3" />
                       </a>
@@ -644,7 +645,7 @@ export function PortalShell() {
                           className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-3 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                         >
                           <LogIn className="h-3.5 w-3.5" />
-                          Sign in for Live Staging
+                          Sign in to Staging
                         </button>
                       )}
                     </div>

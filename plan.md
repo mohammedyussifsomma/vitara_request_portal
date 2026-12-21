@@ -50,6 +50,9 @@
   - [x] Created isolated Staging hosting (`https://vitararequestportal-staging.web.app`) and isolated Staging Firestore database (`request-tracker-staging`) alongside Production (`https://vitararequestportal.web.app` / `request-tracker`), routed dynamically in Cloud Functions via `AsyncLocalStorage` (`withPortalEnv` / `onVrpRequest` in [functions/src/index.ts](functions/src/index.ts)) and static builds (`build:prod`, `build:staging`, `build:all`).
   - [x] Turned Production into a clean authenticated workspace via [ProductionAuthGate.tsx](src/components/ProductionAuthGate.tsx) (verified `@vitara.ag` / `@sommalife.com` or Super Admin invite), while Staging supports both interactive role-preview sandbox and live isolated Staging Firebase sync.
   - [x] Minimalized [PortalShell.tsx](src/components/PortalShell.tsx) into a calm header with a single Account & Preferences menu (themes, role preview on Staging, tour, checklist toggle, prod/staging switch, auth) and streamlined Tier-2 filter controls.
+- [x] **Plain-English Copy Pass & Fresh HTML Cache Headers:**
+  - [x] Replaced all technical developer jargon (`Firestore`, `Firebase`, `Sandbox`, `RBAC`, `Custom Claims`, `rtRole`/`rtUnit`, `Zod`, `Cloud Functions`, `SHA-256`, `HMAC`, `SSRF`, `Telemetry`, `Webhook`, `Endpoint`, `Payload`, `Storage Artifact`, `Bucket`, `Apps Script`, `Markdown`, `UTC`, `Seed`, `gemini-*`, `UID`) across every user-facing tab, modal, tour, checklist, permission label, and toast message with clear, plain language.
+  - [x] Configured `Cache-Control: no-cache, no-store, must-revalidate` on `/` and `/index.html` in [firebase.json](firebase.json) across both Production and Staging sites.
 
 ## Pending (Post-Deploy Manual Actions)
 - [x] **Firebase AI Logic (`treesyt-3bac7`):** Enabled on project `treesyt-3bac7`.

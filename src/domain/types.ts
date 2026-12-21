@@ -317,31 +317,31 @@ export const PORTAL_PERMISSION_META: Record<
 > = {
   view_vision: {
     label: 'Vision & Priorities',
-    description: 'View Company Vision document and quarterly priority weights.',
+    description: 'View Company Vision and quarterly priority weights.',
   },
   view_product_hub: {
     label: 'Product Hub',
-    description: 'View PRDs, Roadmap ingestion, and Sprint Decision Matrix.',
+    description: 'View Product Specs, Roadmap plans, and Sprint priorities.',
   },
   view_field_issues: {
-    label: 'Field Issues & Storage',
+    label: 'Field Issues',
     description:
-      'View TreeSyt mobile error reports, API failures, and Storage attachments.',
+      'View TreeSyt mobile issue reports, connection errors, and attached screenshots.',
   },
   view_ai_tools: {
-    label: 'AI & Tools Hub',
+    label: 'AI & Tools',
     description:
-      'Access Firebase AI Studio, connectors, Excel/Docs import, Forms & logs.',
+      'Manage AI assistant settings, connected tools, Excel/Docs imports, Forms & activity logs.',
   },
   promote_field_issues: {
     label: 'Promote Field Issues',
     description:
-      'Promote TreeSyt reported issue clusters into tracked Product Requests.',
+      'Turn TreeSyt mobile issue groups into tracked Product Requests.',
   },
   export_data: {
     label: 'Export CSV / Excel',
     description:
-      'Download CSV and 4-sheet Excel (.xlsx) workbooks from Requests.',
+      'Download spreadsheet reports and 4-sheet Excel workbooks from Requests.',
   },
 };
 
@@ -361,8 +361,19 @@ export const AI_MODELS = [
 ] as const;
 export type AiModel = (typeof AI_MODELS)[number];
 
+export const AI_MODEL_LABELS: Record<AiModel, string> = {
+  'gemini-2.5-flash': 'Balanced (Fast)',
+  'gemini-2.5-pro': 'Deep Analysis',
+  'gemini-2.5-flash-lite': 'Lightweight',
+};
+
 export const AI_BACKENDS = ['firebase_google_ai', 'firebase_vertex_ai'] as const;
 export type AiBackend = (typeof AI_BACKENDS)[number];
+
+export const AI_BACKEND_LABELS: Record<AiBackend, string> = {
+  firebase_google_ai: 'Standard Cloud',
+  firebase_vertex_ai: 'Enterprise Cloud',
+};
 
 export interface AiSettings {
   model: AiModel;
@@ -386,10 +397,10 @@ export type ConnectorProvider = (typeof CONNECTOR_PROVIDERS)[number];
 
 export const CONNECTOR_PROVIDER_LABELS: Record<ConnectorProvider, string> = {
   google_chat: 'Google Chat',
-  google_sheets: 'Google Sheets Sync',
+  google_sheets: 'Google Sheets',
   slack: 'Slack',
   microsoft_teams: 'Microsoft Teams',
-  generic_webhook: 'Webhook (Zapier / Make / n8n / ClickUp)',
+  generic_webhook: 'Other Tools (Zapier / Make / ClickUp)',
 };
 
 export const AUTOMATION_EVENTS = [

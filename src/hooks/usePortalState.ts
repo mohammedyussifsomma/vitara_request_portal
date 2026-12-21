@@ -654,7 +654,7 @@ export function usePortalState() {
     }
 
     showToast(
-      `${displayId} submitted (Sandbox) · AI Alignment ${aiAssessment.alignmentScore}/100`
+      `${displayId} submitted (Preview) · AI Alignment ${aiAssessment.alignmentScore}/100`
     );
     return { id, displayId, aiAssessment };
   };
@@ -843,7 +843,7 @@ export function usePortalState() {
     if (newNotifs.length > 0) {
       setSandboxNotifications((n) => [...newNotifs, ...n]);
     }
-    showToast('Request updated (Sandbox) & watchers notified.');
+    showToast('Request updated (Preview) & watchers notified.');
   };
 
   const declineRequest = async (input: {
@@ -920,7 +920,7 @@ export function usePortalState() {
     if (watcherNotifs.length > 0) {
       setSandboxNotifications((n) => [...watcherNotifs, ...n]);
     }
-    showToast('Request declined (Sandbox).');
+    showToast('Request declined (Preview).');
   };
 
   const withdrawRequest = async (input: {
@@ -996,7 +996,7 @@ export function usePortalState() {
     if (watcherNotifs.length > 0) {
       setSandboxNotifications((n) => [...watcherNotifs, ...n]);
     }
-    showToast('Request withdrawn (Sandbox).');
+    showToast('Request withdrawn (Preview).');
   };
 
   const toggleWatch = async (requestId: string) => {
@@ -1130,7 +1130,7 @@ export function usePortalState() {
     if (watcherNotifs.length > 0) {
       setSandboxNotifications((n) => [...watcherNotifs, ...n]);
     }
-    showToast(`${input.unit} unit ${input.decision} (Sandbox).`);
+    showToast(`${input.unit} unit ${input.decision} (Preview).`);
   };
 
   const rescoreRequest = async (requestId: string) => {
@@ -1205,7 +1205,7 @@ export function usePortalState() {
       updatedAt: new Date().toISOString(),
       updatedBy: persona.displayName,
     });
-    showToast('Company vision & priorities updated (Sandbox).');
+    showToast('Company vision & priorities updated (Preview).');
   };
 
   const upsertPrd = async (
@@ -1213,7 +1213,7 @@ export function usePortalState() {
   ) => {
     if (isLive) {
       await api.upsertPrd(prd);
-      showToast(`${prd.code} saved to PRDs bucket.`);
+      showToast(`${prd.code} saved to Product Specs.`);
       return;
     }
     const nowIso = new Date().toISOString();
@@ -1233,13 +1233,13 @@ export function usePortalState() {
       }
       return [docItem, ...prev];
     });
-    showToast(`${prd.code} saved (Sandbox).`);
+    showToast(`${prd.code} saved (Preview).`);
   };
 
   const ingestRoadmap = async (sourceDoc: string, rawText: string) => {
     if (isLive) {
       const res = await api.ingestRoadmapDoc({ sourceDoc, rawText });
-      showToast(`Ingested ${res.count} roadmap items from "${sourceDoc}".`);
+      showToast(`Imported ${res.count} roadmap items from "${sourceDoc}".`);
       return res.count;
     }
     const parsed = parseRoadmapText(rawText, sourceDoc);
@@ -1254,7 +1254,7 @@ export function usePortalState() {
       linkedRequestIds: [],
     }));
     setSandboxRoadmap((prev) => [...created, ...prev]);
-    showToast(`Ingested ${created.length} roadmap items (Sandbox).`);
+    showToast(`Imported ${created.length} roadmap items (Preview).`);
     return created.length;
   };
 
@@ -1272,7 +1272,7 @@ export function usePortalState() {
       updatedAt: new Date().toISOString(),
       updatedBy: persona.displayName,
     });
-    showToast('Decision-making framework saved (Sandbox).');
+    showToast('Decision-making framework saved (Preview).');
   };
 
   const markNotificationsRead = async (opts: {
@@ -1338,7 +1338,7 @@ export function usePortalState() {
         ? prev.map((u, idx) => (idx === existingIdx ? updatedUser : u))
         : [updatedUser, ...prev]
     );
-    showToast(`Assigned ${role} & permissions in Sandbox directory.`);
+    showToast(`Assigned ${role} & permissions in Preview directory.`);
   };
 
   const configureIntake = async (
@@ -1352,7 +1352,7 @@ export function usePortalState() {
       });
       showToast(
         rotateSecret
-          ? 'Webhook secret rotated — copy it now!'
+          ? 'Security key updated — copy it now!'
           : 'Google Form intake settings updated.'
       );
       return res.plainSecret;
@@ -1365,7 +1365,7 @@ export function usePortalState() {
       hasSecret: Boolean(rotateSecret || prev.hasSecret),
       updatedAt: new Date().toISOString(),
     }));
-    showToast('Intake settings updated (Sandbox).');
+    showToast('Intake settings updated (Preview).');
     return fakeSecret;
   };
 
@@ -1374,10 +1374,10 @@ export function usePortalState() {
       const res = await api.seedPortalData(mode);
       showToast(
         mode === 'reset'
-          ? `Reset and seeded ${res.count} Vitara sample requests into Firestore.`
+          ? `Restored ${res.count} starter Vitara requests.`
           : res.count > 0
-            ? `Seeded ${res.count} missing Vitara sample requests into Firestore.`
-            : 'All Vitara sample records are already present in Firestore.'
+            ? `Added ${res.count} starter Vitara requests.`
+            : 'All starter Vitara records are already present.'
       );
       return;
     }
@@ -1394,7 +1394,7 @@ export function usePortalState() {
     setSandboxConnectors(SEED_CONNECTORS);
     setSandboxAutomationLogs(SEED_AUTOMATION_LOGS);
     setSandboxNextSeq(105);
-    showToast('Sandbox data reset to Vitara defaults.');
+    showToast('Preview data restored to Vitara defaults.');
   };
 
   const configureAiSettings = async (
@@ -1402,7 +1402,7 @@ export function usePortalState() {
   ) => {
     if (isLive) {
       await api.configureAiSettings(next);
-      showToast(`Firebase AI updated (${next.model}).`);
+      showToast('AI assistant settings updated.');
       return;
     }
     setSandboxAiSettings({
@@ -1410,7 +1410,7 @@ export function usePortalState() {
       updatedAt: new Date().toISOString(),
       updatedBy: persona.displayName,
     });
-    showToast(`Firebase AI updated (${next.model}) (Sandbox).`);
+    showToast('AI assistant settings updated (Preview).');
   };
 
   const upsertConnector = async (input: {
@@ -1425,7 +1425,7 @@ export function usePortalState() {
   }) => {
     if (isLive) {
       await api.upsertConnector(input);
-      showToast(`Connector "${input.name}" saved.`);
+      showToast(`Tool "${input.name}" saved.`);
       return;
     }
     const nowIso = new Date().toISOString();
@@ -1451,17 +1451,17 @@ export function usePortalState() {
         ? prev.map((c) => (c.id === id ? nextItem : c))
         : [nextItem, ...prev]
     );
-    showToast(`Connector "${input.name}" saved (Sandbox).`);
+    showToast(`Tool "${input.name}" saved (Preview).`);
   };
 
   const deleteConnector = async (connectorId: string) => {
     if (isLive) {
       await api.deleteConnector(connectorId);
-      showToast('Connector removed.');
+      showToast('Tool connection removed.');
       return;
     }
     setSandboxConnectors((prev) => prev.filter((c) => c.id !== connectorId));
-    showToast('Connector removed (Sandbox).');
+    showToast('Tool connection removed (Preview).');
   };
 
   const testConnector = async (connectorId: string) => {
@@ -1622,7 +1622,7 @@ export function usePortalState() {
       },
       ...prev,
     ]);
-    showToast(`Imported ${createdRecords.length} request(s) (Sandbox).`);
+    showToast(`Imported ${createdRecords.length} request(s) (Preview).`);
     return {
       count: createdRecords.length,
       displayIds: createdRecords.map((r) => r.displayId),
@@ -1638,7 +1638,7 @@ export function usePortalState() {
   }) => {
     if (isLive) {
       const res = await api.importGoogleDoc(input);
-      showToast(`Imported "${res.title}" from Google Docs into ${res.target}.`);
+      showToast(`Imported "${res.title}" from Google Docs.`);
       return res;
     }
     const nowIso = new Date().toISOString();
@@ -1660,7 +1660,7 @@ export function usePortalState() {
           ownerTeam: input.ownerTeam,
           status: 'Draft',
           summary: `Imported from Google Doc (${input.docUrl})`,
-          content: `# ${title}\n\nImported cleanly from Google Docs in Sandbox preview.\nSource: ${input.docUrl}`,
+          content: `# ${title}\n\nImported cleanly from Google Docs in Preview mode.\nSource: ${input.docUrl}`,
           externalUrl: input.docUrl,
           linkedRequestIds: [],
           updatedAt: nowIso,
@@ -1694,13 +1694,13 @@ export function usePortalState() {
         provider: 'google_docs_import',
         event: `gdoc.import.${input.target}`,
         status: 'sent',
-        detail: `Simulated Google Doc import into ${input.target} (Sandbox).`,
+        detail: `Simulated Google Doc import into ${input.target} (Preview).`,
         requestDisplayId: null,
         createdAt: nowIso,
       },
       ...prev,
     ]);
-    showToast(`Imported Google Doc into ${input.target} (Sandbox).`);
+    showToast(`Imported Google Doc into ${input.target} (Preview).`);
     return { ok: true, target: input.target, title, chars: 120 };
   };
 
@@ -1725,7 +1725,7 @@ export function usePortalState() {
       {
         id: `alog-${Date.now()}`,
         connectorId: 'scheduled_sweep',
-        connectorName: 'Automated Staleness & Unit-Lead Sweep',
+        connectorName: 'Weekly Timing & Unit Check',
         provider: 'scheduled_sweep',
         event: 'digest.stale_requests',
         status: 'sent',
@@ -1735,7 +1735,7 @@ export function usePortalState() {
       },
       ...prev,
     ]);
-    showToast(`Automation sweep complete: ${stale.length} stale item(s) flagged.`);
+    showToast(`Weekly check complete: ${stale.length} item(s) need an update.`);
     return {
       openCount: open.length,
       staleCount: stale.length,
@@ -1752,7 +1752,7 @@ export function usePortalState() {
   }): Promise<IssuesAnalysisReport> => {
     if (!canViewFieldIssues) {
       throw new Error(
-        'Permission denied: Field Issues & Storage access is restricted to Admins or permitted users.'
+        'Access denied: Field Issues is restricted to Admins or team members granted access.'
       );
     }
     if (isLive) {
@@ -1766,7 +1766,7 @@ export function usePortalState() {
       await signOut(firebaseAuth);
       showToast(
         IS_STAGING
-          ? 'Signed out — switched to Staging Sandbox.'
+          ? 'Signed out — switched to Staging Preview.'
           : 'Signed out successfully.'
       );
     }

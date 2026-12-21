@@ -140,7 +140,7 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
 
         {!hasFirebaseConfig ? (
           <div className="rounded-2xl p-3.5 text-xs badge-warning">
-            Firebase credentials are not configured in this build.
+            Sign-in is not available in this preview.
           </div>
         ) : verificationSent ? (
           <div className="space-y-3 rounded-2xl p-4 text-xs badge-success">
@@ -274,7 +274,7 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
         <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4 text-[11px] text-[var(--text-muted)]">
           <span className="inline-flex items-center gap-1">
             <Lock className="h-3 w-3" />
-            DB: request-tracker
+            Protected Vitara Workspace
           </span>
           <a
             href="https://vitararequestportal-staging.web.app"

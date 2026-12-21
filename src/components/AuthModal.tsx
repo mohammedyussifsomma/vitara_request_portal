@@ -160,7 +160,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
 
       {!hasFirebaseConfig ? (
         <div className="mt-4 rounded-xl p-3 text-xs badge-warning">
-          Firebase config missing. Continue using Interactive Sandbox Mode.
+          Sign-in is unavailable here. Continue using Preview Mode.
         </div>
       ) : verificationSent ? (
         <div className="mt-5 space-y-4">
@@ -171,7 +171,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             </div>
             <p className="leading-relaxed">
               Click the verification link in your inbox, then sign in again to
-              activate live Firestore access.
+              open your live team workspace.
             </p>
           </div>
           <button
@@ -301,7 +301,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
           onClick={onClose}
           className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
         >
-          Stay in isolated Interactive Sandbox Mode
+          Continue in Preview Mode
         </button>
       </div>
     </ModalFrame>

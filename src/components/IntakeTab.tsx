@@ -26,7 +26,9 @@ import {
   type ParsedExcelRequestRow,
 } from '@/domain/excelUtils';
 import {
+  AI_BACKEND_LABELS,
   AI_BACKENDS,
+  AI_MODEL_LABELS,
   AI_MODELS,
   AUTOMATION_EVENTS,
   CONNECTOR_PROVIDERS,
@@ -408,7 +410,7 @@ function doPost(e) {
     e.preventDefault();
     if (isLive) {
       onError(
-        'Live Google Form simulation is Sandbox-only so test submissions do not pollute production Firestore.'
+        'Live Google Form simulation is Preview-only so test entries do not affect live production records.'
       );
       return;
     }
@@ -459,7 +461,7 @@ function doPost(e) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           {[
-            { key: 'ai', label: 'Firebase AI Studio', icon: Sparkles },
+            { key: 'ai', label: 'AI Assistant', icon: Sparkles },
             {
               key: 'connectors',
               label: `Connected Tools (${connectors.length})`,
@@ -473,7 +475,7 @@ function doPost(e) {
             { key: 'forms', label: 'Google Forms', icon: FileText },
             {
               key: 'logs',
-              label: `Sweeps & Logs (${automationLogs.length})`,
+              label: `Weekly Checks & Activity (${automationLogs.length})`,
               icon: Activity,
             },
           ].map((item) => {
@@ -518,13 +520,13 @@ function doPost(e) {
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-accent">
                   <Bot className="h-3.5 w-3.5" />
-                  Firebase AI Logic &amp; Vertex AI
+                  Vitara AI Assistant
                 </span>
                 <h3 className="mt-2 font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                  Active AI Model &amp; Automation Policy
+                  Active AI Mode &amp; Automation Policy
                 </h3>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Powers auto-scoring on submit, Google Chat/Form triage, AI PRD drafting, and Roadmap extraction with automatic deterministic fallback.
+                  Powers automatic priority scoring, Google Chat/Form triage, AI Product Spec drafting, and Roadmap organization.
                 </p>
               </div>
             </div>
@@ -532,7 +534,7 @@ function doPost(e) {
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Gemini Model
+                  AI Mode
                 </label>
                 <select
                   value={aiModel}
@@ -542,7 +544,7 @@ function doPost(e) {
                 >
                   {AI_MODELS.map((m) => (
                     <option key={m} value={m}>
-                      {m}
+                      {AI_MODEL_LABELS[m]}
                     </option>
                   ))}
                 </select>
@@ -550,7 +552,7 @@ function doPost(e) {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Firebase AI Backend
+                  AI Service Tier
                 </label>
                 <select
                   value={aiBackend}
@@ -560,9 +562,7 @@ function doPost(e) {
                 >
                   {AI_BACKENDS.map((b) => (
                     <option key={b} value={b}>
-                      {b === 'firebase_google_ai'
-                        ? 'GoogleAIBackend (Gemini API)'
-                        : 'VertexAIBackend (us-central1)'}
+                      {AI_BACKEND_LABELS[b]}
                     </option>
                   ))}
                 </select>
@@ -609,16 +609,7 @@ function doPost(e) {
             </div>
 
             {isSuperAdmin && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <a
-                  href="https://console.firebase.google.com/project/treesyt-3bac7/ailogic"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-                >
-                  Open Firebase AI Logic Console
-                  <ExternalLink className="h-3 w-3" />
-                </a>
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="submit"
                   disabled={savingAi}
@@ -638,7 +629,7 @@ function doPost(e) {
                   AI Weekly Leadership Digest
                 </h3>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Uses Firebase AI Logic to summarize open requests, committed dates, stale estimates, and pending Unit Lead reviews for Google Chat or email.
+                  Uses Vitara AI to summarize open requests, committed dates, overdue estimates, and pending Unit Lead checks for Google Chat or email.
                 </p>
               </div>
               <button
@@ -687,14 +678,14 @@ function doPost(e) {
                 Active Tool Automations ({connectors.length})
               </h3>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Automatically push Google Chat Cards v2, sync Google Sheets rows, or trigger Slack / Teams / Zapier / ClickUp workflows on every portal event.
+                Automatically send Google Chat summary cards, update Google Sheets rows, or notify Slack / Teams / Zapier / ClickUp on every portal update.
               </p>
             </div>
 
             <div className="space-y-3">
               {connectors.length === 0 ? (
                 <p className="text-xs text-[var(--text-muted)]">
-                  No connectors configured yet. Add Google Chat, Google Sheets, Slack, or a webhook on the right.
+                  No tool connections added yet. Add Google Chat, Google Sheets, Slack, or another tool on the right.
                 </p>
               ) : (
                 connectors.map((c) => (
@@ -777,7 +768,7 @@ function doPost(e) {
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs">
                 <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                   <MessageSquare className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  Inbound Google Chat Bot Endpoint (`status REQ-104` or `/request Team | Title | Problem`)
+                  Google Chat Bot Link (`status REQ-104` or `/request Team | Title | Problem`)
                 </div>
                 <div className="mt-1 break-all font-mono-tabular text-[11px] text-[var(--text-secondary)]">
                   {CHAT_WEBHOOK_URL}
@@ -787,7 +778,7 @@ function doPost(e) {
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px]">
                   <span className="font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Google Sheets 2-Way Live Sync Apps Script
+                    Google Sheets Auto-Sync Setup
                   </span>
                   <button
                     type="button"
@@ -815,16 +806,16 @@ function doPost(e) {
           >
             <div>
               <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                Add Outbound Tool Connector
+                Add Tool Connection
               </h3>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Webhook URLs &amp; HMAC signing secrets are stored strictly in server-only <code className="font-mono-tabular">meta/integrations_secrets</code> (SSRF-protected HTTPS only).
+                Connection links and security keys are stored safely on the server and never exposed publicly.
               </p>
             </div>
 
             {!isSuperAdmin ? (
               <div className="rounded-2xl px-4 py-3 text-xs badge-warning">
-                Only Super Admins can create, test, or delete tool webhooks.
+                Only Super Admins can add, test, or remove tool connections.
               </div>
             ) : (
               <>
@@ -864,7 +855,7 @@ function doPost(e) {
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    HTTPS Webhook URL *
+                    Connection Link *
                   </label>
                   <input
                     type="url"
@@ -906,13 +897,13 @@ function doPost(e) {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      HMAC Signing Secret (optional)
+                      Security Key (optional)
                     </label>
                     <input
                       type="password"
                       value={connSecret}
                       onChange={(e) => setConnSecret(e.target.value)}
-                      placeholder="Signs X-Vitara-Signature"
+                      placeholder="Optional security key"
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                     />
                   </div>
@@ -1060,7 +1051,7 @@ function doPost(e) {
                 Google Docs Live Importer
               </h3>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Paste a Google Docs URL (<code className="font-mono-tabular">https://docs.google.com/document/d/...</code>) to ingest directly into Company Vision, PRDs Bucket, or Quarterly Roadmap.
+                Paste a Google Docs link (<code className="font-mono-tabular">https://docs.google.com/document/d/...</code>) to import directly into Company Vision, Product Specs, or Quarterly Roadmap.
               </p>
             </div>
 
@@ -1098,7 +1089,7 @@ function doPost(e) {
                       }
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                     >
-                      <option value="prd">PRDs Bucket</option>
+                      <option value="prd">Product Specs</option>
                       <option value="roadmap">Roadmap Items</option>
                       <option value="vision">Company Vision</option>
                     </select>
@@ -1170,14 +1161,14 @@ function doPost(e) {
                   Connect Employee Google Form
                 </h3>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Submissions authenticate with a SHA-256 hashed secret, trigger AI auto-scoring, and notify impacted Unit Leads + connected Chat/Sheets automatically.
+                  Form submissions are verified with your security key, scored automatically by AI, and routed to impacted Unit Leads and connected tools.
                 </p>
               </div>
             </div>
 
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Authenticated Webhook Endpoint
+                Form Connection Link
               </div>
               <div className="mt-1 break-all font-mono-tabular text-[var(--text-primary)]">
                 {FORM_WEBHOOK_URL}
@@ -1231,7 +1222,7 @@ function doPost(e) {
                 {revealedSecret && (
                   <div className="rounded-2xl p-3 text-xs badge-success">
                     <div className="font-semibold">
-                      New Webhook Secret (shown once — copy into Apps Script):
+                      New Security Key (shown once — copy into your Google Form setup):
                     </div>
                     <div className="mt-1 break-all font-mono-tabular text-[var(--text-primary)]">
                       {revealedSecret}
@@ -1249,7 +1240,7 @@ function doPost(e) {
             <div className="min-w-0">
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Google Apps Script Trigger Snippet
+                  Google Form Auto-Connect Script
                 </span>
                 <button
                   type="button"
@@ -1286,12 +1277,12 @@ function doPost(e) {
             >
               <div>
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Test Google Form Flow {isLive ? '(Sandbox Only)' : ''}
+                  Test Google Form Flow {isLive ? '(Preview Only)' : ''}
                 </h3>
                 <p className="text-xs text-[var(--text-secondary)]">
                   {isLive
-                    ? 'Sign out to Sandbox Mode to simulate Google Form submissions without creating test records in production Firestore.'
-                    : 'Simulates an employee submitting via Google Forms to preview AI auto-scoring and Unit Lead notifications.'}
+                    ? 'Use Staging Preview mode to test Google Form entries without adding test items to your live workspace.'
+                    : 'Simulates an employee submitting via Google Forms to preview AI scoring and Unit Lead alerts.'}
                 </p>
               </div>
 
@@ -1340,10 +1331,10 @@ function doPost(e) {
                 >
                   <Send className="h-3.5 w-3.5" />
                   {simBusy
-                    ? 'Ingesting...'
+                    ? 'Importing...'
                     : isLive
-                      ? 'Available in Sandbox'
-                      : 'Run Google Form Intake'}
+                      ? 'Available in Preview'
+                      : 'Run Google Form Test'}
                 </button>
               </div>
             </form>
@@ -1397,10 +1388,10 @@ function doPost(e) {
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl surface-card p-5">
             <div>
               <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                Scheduled Staleness Sweep &amp; Dispatch Logs
+                Weekly Checks &amp; Activity Log
               </h3>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Runs automatically every Monday at 09:00 Africa/Accra (`vrpScheduledStalenessSweep`) or on demand to flag stale estimates and notify connected tools.
+                Runs automatically every Monday at 9:00 AM or on demand to flag overdue estimates and notify connected tools.
               </p>
               {sweepSummary && (
                 <p className="mt-2 rounded-xl px-3 py-2 text-xs badge-success">
@@ -1417,7 +1408,7 @@ function doPost(e) {
                 className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
               >
                 <Play className="h-3.5 w-3.5" />
-                {sweepBusy ? 'Running Sweep...' : 'Run Sweep Now'}
+                {sweepBusy ? 'Checking...' : 'Run Weekly Check Now'}
               </button>
             )}
           </div>
@@ -1425,7 +1416,7 @@ function doPost(e) {
           <div className="space-y-2.5">
             {automationLogs.length === 0 ? (
               <div className="rounded-3xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
-                No automation dispatches logged yet.
+                No automated activity recorded yet.
               </div>
             ) : (
               automationLogs.map((log) => (

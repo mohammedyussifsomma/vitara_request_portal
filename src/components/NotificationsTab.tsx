@@ -90,8 +90,8 @@ export function NotificationsTab({
       <div className="space-y-2.5">
         {visible.length === 0 ? (
           <div className="rounded-3xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
-            No notifications in this view. Watch a request or switch to the Unit
-            Lead persona in Sandbox to inspect alerts.
+            No notifications in this view. Watch a request or preview the Unit
+            Lead role to inspect alerts.
           </div>
         ) : (
           visible.map((n) => (

@@ -192,20 +192,14 @@ export function FieldIssuesTab({
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
               <Lock className="h-3 w-3" />
-              Read-only Telemetry &middot; treesyt-3bac7 (default) Firestore &amp;
-              Storage
+              Read-only Summary &middot; TreeSyt Mobile
             </div>
             <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-              TreeSyt Mobile Field Issues &amp; Storage Analyzer
+              TreeSyt Mobile Field Issues
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
-              Inspects{' '}
-              <code className="font-mono-tabular">user_error_reports</code>,{' '}
-              <code className="font-mono-tabular">network_errors</code>, and{' '}
-              <code className="font-mono-tabular">
-                treesyt-3bac7.appspot.com
-              </code>{' '}
-              evidence without modifying any dashboard data.
+              Reviews reported mobile issues, connection errors, and attached
+              screenshots without changing any mobile app data.
             </p>
           </div>
 
@@ -219,10 +213,10 @@ export function FieldIssuesTab({
               {ISSUES_ENVIRONMENTS.map((opt) => (
                 <option key={opt} value={opt}>
                   {opt === 'default'
-                    ? 'Env: Default'
+                    ? 'App: Main'
                     : opt === 'production'
-                      ? 'Env: Production (_production)'
-                      : 'Env: Dev / Staging (_dev)'}
+                      ? 'App: Production'
+                      : 'App: Test / Staging'}
                 </option>
               ))}
             </select>
@@ -248,7 +242,7 @@ export function FieldIssuesTab({
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
               />
-              {loading ? 'Analyzing...' : 'Refresh'}
+              {loading ? 'Reviewing...' : 'Refresh'}
             </button>
 
             <button
@@ -262,7 +256,7 @@ export function FieldIssuesTab({
               }}
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {aiLoading ? 'Synthesizing...' : 'Run Firebase AI Synthesis'}
+              {aiLoading ? 'Summarizing...' : 'Summarize with AI'}
             </button>
           </div>
         </div>
@@ -283,12 +277,12 @@ export function FieldIssuesTab({
               },
               {
                 id: 'network',
-                label: 'Network Errors',
+                label: 'Connection Errors',
                 count: report?.kpis.totalNetworkErrors ?? 0,
               },
               {
                 id: 'storage',
-                label: 'Storage Evidence',
+                label: 'Screenshots & Files',
                 count: report?.kpis.totalStorageFiles ?? 0,
               },
             ] as Array<{ id: IssuesSubTab; label: string; count: number }>
@@ -317,7 +311,7 @@ export function FieldIssuesTab({
 
       {!report ? (
         <div className="rounded-3xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
-          Loading TreeSyt field issues telemetry...
+          Loading TreeSyt field issues...
         </div>
       ) : (
         <>
@@ -340,14 +334,14 @@ export function FieldIssuesTab({
             <div className="rounded-2xl surface-card p-4">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <ServerCrash className="h-3.5 w-3.5 text-rose-500" />
-                Network Errors
+                Connection Errors
               </div>
               <div className="mt-1.5 font-mono-tabular text-2xl font-bold text-[var(--text-primary)]">
                 {report.kpis.totalNetworkErrors}
               </div>
               <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                {report.kpis.criticalNetwork5xx} HTTP 5xx &middot;{' '}
-                {report.kpis.authFailures4xx} HTTP 4xx
+                {report.kpis.criticalNetwork5xx} server errors &middot;{' '}
+                {report.kpis.authFailures4xx} sign-in errors
               </p>
             </div>
 
@@ -367,14 +361,14 @@ export function FieldIssuesTab({
             <div className="rounded-2xl surface-card p-4">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
-                Storage Evidence
+                Attached Files
               </div>
               <div className="mt-1.5 font-mono-tabular text-2xl font-bold text-[var(--text-primary)]">
                 {report.kpis.totalStorageFiles} files
               </div>
               <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
                 {formatBytes(report.kpis.totalStorageBytes)} &middot;{' '}
-                {report.kpis.missingStorageRefs} missing ref(s)
+                {report.kpis.missingStorageRefs} incomplete upload(s)
               </p>
             </div>
 
@@ -412,7 +406,7 @@ export function FieldIssuesTab({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--accent)]">
                       <Sparkles className="h-4 w-4" />
-                      AI Telemetry Synthesis
+                      AI Issue Summary
                     </div>
                     <span className="rounded-full bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[var(--text-secondary)]">
                       {aiSynthesis.engine}
@@ -558,11 +552,8 @@ export function FieldIssuesTab({
                   </h4>
                   {!canPromote && (
                     <span className="text-[11px] text-[var(--text-muted)]">
-                      Promotion locked — ask a Super Admin for{' '}
-                      <code className="font-mono-tabular">
-                        promote_field_issues
-                      </code>{' '}
-                      permission.
+                      Ask a Super Admin to enable Promote Field Issues access
+                      for your account.
                     </span>
                   )}
                 </div>
@@ -602,7 +593,7 @@ export function FieldIssuesTab({
                             </span>
                             {cluster.attachmentCount > 0 && (
                               <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5">
-                                {cluster.attachmentCount} Storage file(s)
+                                {cluster.attachmentCount} attached file(s)
                               </span>
                             )}
                             {cluster.topVersions.slice(0, 2).map((v) => (
@@ -778,7 +769,7 @@ export function FieldIssuesTab({
             <div className="space-y-4">
               <div className="rounded-3xl surface-card p-5 space-y-3">
                 <h4 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Top Failing Endpoints
+                  Most Affected Features
                 </h4>
                 <div className="grid gap-3 md:grid-cols-2">
                   {report.topEndpoints.map((ep) => (
@@ -807,8 +798,8 @@ export function FieldIssuesTab({
                             type="button"
                             onClick={() =>
                               onPromoteToRequest({
-                                title: `Fix API failures on ${ep.method} ${ep.endpoint}`,
-                                problem: `Endpoint ${ep.method} ${ep.endpoint} recorded ${ep.count} failure(s) (HTTP ${ep.errorCodes.join(', ')}) affecting ${ep.affectedUsers} user(s).\n\nSample message: ${ep.sampleMessage}`,
+                                title: `Fix connection errors on ${ep.endpoint}`,
+                                problem: `${ep.method} ${ep.endpoint} recorded ${ep.count} failure(s) (error code ${ep.errorCodes.join(', ')}) affecting ${ep.affectedUsers} user(s).\n\nSample error: ${ep.sampleMessage}`,
                                 team: 'Engineering',
                                 priority: 'Requester scored P1',
                               })
@@ -830,7 +821,7 @@ export function FieldIssuesTab({
                   type="text"
                   value={netQuery}
                   onChange={(e) => setNetQuery(e.target.value)}
-                  placeholder="Search network errors by endpoint, HTTP code, message, or user..."
+                  placeholder="Search connection errors by feature, error code, message, or user..."
                   className="min-w-0 flex-1 bg-transparent text-[var(--text-primary)] outline-none"
                 />
               </div>
@@ -848,7 +839,7 @@ export function FieldIssuesTab({
                             n.errorCode >= 500 ? 'badge-danger' : 'badge-warning'
                           }`}
                         >
-                          HTTP {n.errorCode}
+                          Error {n.errorCode}
                         </span>
                         <code className="font-mono-tabular font-semibold text-[var(--text-primary)] break-all">
                           {n.method} {n.normalizedEndpoint}
@@ -869,7 +860,7 @@ export function FieldIssuesTab({
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-[11px] font-semibold text-[var(--accent)] hover:underline"
                       >
-                        Payload
+                        View file
                         <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
@@ -916,15 +907,15 @@ export function FieldIssuesTab({
 
                 <div className="rounded-2xl surface-card p-4">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Missing / Broken Refs
+                    Incomplete Uploads
                   </p>
                   <p className="mt-1 font-mono-tabular text-xl font-bold text-rose-500">
                     {report.storageBreakdown.missingRefs}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
                     {report.storageBreakdown.bucketPrefixFileCount !== null
-                      ? `${report.storageBreakdown.bucketPrefixFileCount}+ objects in bucket`
-                      : 'Bucket index checked'}
+                      ? `${report.storageBreakdown.bucketPrefixFileCount}+ files stored`
+                      : 'Files checked'}
                   </p>
                 </div>
               </div>
@@ -965,8 +956,8 @@ export function FieldIssuesTab({
                       ) : (
                         <div className="flex h-24 items-center justify-center rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-center text-[11px] text-[var(--text-muted)]">
                           {att.exists
-                            ? `${att.contentType || 'Storage artifact'} · Preview on click`
-                            : 'Object path missing from Firebase Storage'}
+                            ? `${att.contentType || 'Attached file'} · Click to preview`
+                            : 'File was not uploaded'}
                         </div>
                       )}
                       <p className="truncate font-mono-tabular text-[11px] text-[var(--text-primary)]">
@@ -1008,7 +999,7 @@ export function FieldIssuesTab({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-                  Storage Artifact &middot; Report {lightboxAttachment.reportId}
+                  Attached File &middot; Report {lightboxAttachment.reportId}
                 </p>
                 <h4
                   id="storage-lightbox-title"
@@ -1052,13 +1043,13 @@ export function FieldIssuesTab({
                             ? formatBytes(lightboxAttachment.sizeBytes)
                             : 'size unknown'
                         })`
-                      : 'Referenced file was not found in treesyt-3bac7.appspot.com.'}
+                      : 'This attached file could not be found.'}
                   </p>
                   {!lightboxAttachment.url && lightboxAttachment.exists && (
                     <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                       {isLive
-                        ? 'Object lacks a public download token; view in Firebase Console Storage.'
-                        : 'Live binary preview requires signing into Firebase.'}
+                        ? 'This file requires direct admin access to preview.'
+                        : 'Sign in to preview attached files.'}
                     </p>
                   )}
                 </div>

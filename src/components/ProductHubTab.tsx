@@ -282,12 +282,12 @@ export function ProductHubTab({
         {[
           {
             key: 'prds',
-            label: `PRDs Bucket (${prds.length})`,
+            label: `Product Specs (${prds.length})`,
             icon: BookOpen,
           },
           {
             key: 'roadmap',
-            label: `Roadmap & Ingestion (${roadmap.length})`,
+            label: `Roadmap & Import (${roadmap.length})`,
             icon: GitBranch,
           },
           {
@@ -342,8 +342,8 @@ export function ProductHubTab({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                   {editingPrdId
-                    ? `Edit PRD (${prdCode})`
-                    : 'New PRD in Product Bucket'}
+                    ? `Edit Product Spec (${prdCode})`
+                    : 'New Product Spec'}
                 </h3>
                 <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-xs text-[var(--text-secondary)] cursor-pointer">
                   <Upload className="h-3 w-3" />
@@ -453,7 +453,7 @@ export function ProductHubTab({
                 required
                 value={prdContent}
                 onChange={(e) => setPrdContent(e.target.value)}
-                placeholder="# PRD Markdown content..."
+                placeholder="Write product requirements, goals, and notes..."
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 font-mono-tabular text-xs text-[var(--text-primary)]"
               />
 
@@ -479,8 +479,8 @@ export function ProductHubTab({
                   {prdSaving
                     ? 'Saving...'
                     : editingPrdId
-                      ? 'Update PRD'
-                      : 'Save PRD to Bucket'}
+                      ? 'Update Spec'
+                      : 'Save Product Spec'}
                 </button>
               </div>
             </form>
@@ -490,7 +490,7 @@ export function ProductHubTab({
             <div className="min-w-0 space-y-2.5 lg:col-span-2">
               {prds.length === 0 ? (
                 <div className="rounded-3xl surface-card p-8 text-center text-xs text-[var(--text-muted)]">
-                  No PRDs in the bucket yet.
+                  No product specs added yet.
                 </div>
               ) : (
                 prds.map((p) => (
@@ -596,7 +596,7 @@ export function ProductHubTab({
                 </div>
               ) : (
                 <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-                  Select a PRD from the bucket to read its specification.
+                  Select a product spec to read its details.
                 </div>
               )}
             </div>
@@ -615,12 +615,11 @@ export function ProductHubTab({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                    Ingest Existing Roadmap Document (.md, .csv, or bulleted
-                    outline)
+                    Import Existing Roadmap Document (.md, .csv, or outline)
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Parsed bullet items or CSV rows feed the quarterly roadmap
-                    lanes and the AI Alignment Engine&apos;s overlap check.
+                    Turns notes or spreadsheet rows into quarterly roadmap lanes
+                    and checks overlap for AI alignment scoring.
                   </p>
                 </div>
                 <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)]">

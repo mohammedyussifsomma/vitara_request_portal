@@ -230,7 +230,7 @@ export function VisionTab({
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                External Vision Doc URL (https:// only, optional)
+                Link to Vision Document (optional)
               </label>
               <input
                 type="url"

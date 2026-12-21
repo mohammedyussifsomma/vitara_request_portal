@@ -102,17 +102,15 @@ export function AdminUsersTab({
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
               <UserPlus className="h-3.5 w-3.5" />
-              RBAC Custom Claims (
-              <code className="font-mono-tabular">rtRole</code> /{' '}
-              <code className="font-mono-tabular">rtUnit</code>)
+              Team Roles &amp; Access
             </div>
             <h3 className="mt-1 font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
               Assign Portal Roles &amp; Unit Leads
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
               Super Admins assign Employee, Unit Lead, Product Admin, and Super
-              Admin permissions without modifying claims from other TreeSyt
-              apps. Demotions revoke active refresh tokens immediately.
+              Admin permissions without affecting access to other TreeSyt
+              apps. Access reductions take effect immediately.
             </p>
           </div>
 
@@ -227,7 +225,7 @@ export function AdminUsersTab({
                 disabled={saving}
                 className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
               >
-                {saving ? 'Updating claims...' : 'Save Role & Permissions'}
+                {saving ? 'Saving access...' : 'Save Role & Permissions'}
               </button>
             </form>
           ) : (
@@ -267,8 +265,8 @@ export function AdminUsersTab({
                 <strong className="text-[var(--text-primary)]">
                   Super Admin:
                 </strong>{' '}
-                Full Admin access + user role assignments, webhook secrets &amp;
-                seed governance.
+                Full Admin access + user role assignments, tool connections
+                &amp; starter data.
               </li>
             </ul>
           </div>
@@ -286,30 +284,20 @@ export function AdminUsersTab({
                 <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span>
                   <strong className="text-[var(--text-primary)]">
-                    Zero Direct Client Writes:
+                    Protected Updates:
                   </strong>{' '}
-                  Every collection in{' '}
-                  <code className="font-mono-tabular">request-tracker</code>{' '}
-                  denies client writes; all mutations run through Zod-validated
-                  Cloud Functions v2 (
-                  <code className="font-mono-tabular">vrp*</code>).
+                  Every change is checked by the server and permanently recorded
+                  in request history.
                 </span>
               </li>
               <li className="flex items-start gap-2">
                 <Database className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span>
                   <strong className="text-[var(--text-primary)]">
-                    100% Isolated Resources:
+                    Separate Workspace:
                   </strong>{' '}
-                  Uses dedicated database{' '}
-                  <code className="font-mono-tabular">request-tracker</code>,
-                  hosting site{' '}
-                  <code className="font-mono-tabular">vitararequestportal</code>
-                  , and codebase{' '}
-                  <code className="font-mono-tabular">request-tracker</code>.
-                  Existing{' '}
-                  <code className="font-mono-tabular">(default)</code> rules,
-                  indexes, functions, and storage are untouched.
+                  VitaraRequestPortal records are stored separately from all
+                  other TreeSyt apps so nothing else is affected.
                 </span>
               </li>
             </ul>
@@ -325,7 +313,7 @@ export function AdminUsersTab({
                   >
                     <Database className="h-3.5 w-3.5" />
                     {isLive
-                      ? 'Seed Missing Sample Data'
+                      ? 'Add Starter Examples'
                       : 'Load Sample Data'}
                   </button>
                   {!confirmReset && (
@@ -336,7 +324,7 @@ export function AdminUsersTab({
                       className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
-                      Reset Seeded Records
+                      Restore Default Examples
                     </button>
                   )}
                 </div>
@@ -346,8 +334,8 @@ export function AdminUsersTab({
                     <div className="flex items-start gap-2 font-semibold">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>
-                        Confirm destructive reset: this overwrites seeded sample
-                        requests, Vision Charter, PRDs, Roadmap items, and
+                        Confirm reset: this restores the starter sample
+                        requests, Vision, Product Specs, Roadmap items, and
                         Decision Framework back to defaults.
                       </span>
                     </div>
@@ -365,7 +353,7 @@ export function AdminUsersTab({
                         onClick={() => void handleSeed('reset')}
                         className="rounded-full bg-[#b4232c] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#991b26] disabled:opacity-50 cursor-pointer"
                       >
-                        {seeding ? 'Resetting...' : 'Yes, Reset Seeded Data'}
+                        {seeding ? 'Restoring...' : 'Yes, Restore Defaults'}
                       </button>
                     </div>
                   </div>
@@ -398,8 +386,13 @@ export function AdminUsersTab({
                           <div className="font-semibold text-[var(--text-primary)]">
                             {u.displayName}
                           </div>
-                          <div className="truncate font-mono-tabular text-[10px] text-[var(--text-muted)]">
-                            {u.uid}
+                          <div className="text-[10px] text-[var(--text-muted)]">
+                            Updated{' '}
+                            {new Date(u.updatedAt).toLocaleDateString('en-GB', {
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">

@@ -381,7 +381,7 @@ export function buildIssuesAnalysis(params: {
       topVersions: versions,
       sampleReportIds: sampleIds,
       attachmentCount: bucket.attachments,
-      summary: `${occurrences} open field report(s) from ${affectedUsers} user(s) across ${orgs.join(', ') || 'multiple orgs'} with ${bucket.attachments} Firebase Storage evidence file(s).`,
+      summary: `${occurrences} open field report(s) from ${affectedUsers} user(s) across ${orgs.join(', ') || 'multiple teams'} with ${bucket.attachments} attached screenshot/log file(s).`,
       suggestedTeam: bucket.rule.suggestedTeam,
       suggestedPriority:
         severity === 'Critical'
@@ -390,7 +390,7 @@ export function buildIssuesAnalysis(params: {
             ? 'Requester scored P1'
             : 'Requester scored P2',
       draftRequestTitle: `Fix TreeSyt ${bucket.rule.title}`,
-      draftRequestProblem: `Field issue analysis (${collectionsRead.userReports}, ${days}d window) surfaced ${occurrences} open user reports affecting ${affectedUsers} user(s) across ${orgs.join(', ') || 'TreeSyt field orgs'} (${bucket.attachments} Storage attachment(s)).\n\nTop reported symptoms:\n${sampleQuotes}\n\nSample Firestore IDs: ${sampleIds.join(', ')}.`,
+      draftRequestProblem: `Field issue review (last ${days} days) surfaced ${occurrences} open reports affecting ${affectedUsers} user(s) across ${orgs.join(', ') || 'TreeSyt field teams'} (${bucket.attachments} attached file(s)).\n\nTop reported symptoms:\n${sampleQuotes}\n\nReference IDs: ${sampleIds.join(', ')}.`,
     });
   }
 
@@ -409,8 +409,8 @@ export function buildIssuesAnalysis(params: {
 
     clusters.push({
       id: `cluster-net-${ep.key.replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase()}`,
-      title: `API Failure: ${ep.method} ${ep.endpoint}`,
-      category: 'Backend & Network Errors',
+      title: `Connection Failure: ${ep.method} ${ep.endpoint}`,
+      category: 'Connection Errors',
       severity,
       source: 'network_errors',
       occurrences: ep.count,
@@ -426,7 +426,7 @@ export function buildIssuesAnalysis(params: {
           ? 'Requester scored P1'
           : 'Requester scored P2',
       draftRequestTitle: `Stabilize ${ep.method} ${ep.endpoint} (${codes.join('/')})`,
-      draftRequestProblem: `Network telemetry (${collectionsRead.networkErrors}) logged ${ep.count} failure(s) for ${ep.method} ${ep.endpoint} with HTTP status ${codes.join(', ')}, affecting ${ep.users.size} field user(s) across ${orgs.join(', ') || 'TreeSyt orgs'}.\n\nRepresentative error response: ${ep.sampleMessage}\nSample log IDs: ${ep.ids.slice(0, 4).join(', ')}.`,
+      draftRequestProblem: `Mobile connection logs recorded ${ep.count} failure(s) for ${ep.method} ${ep.endpoint} (error code ${codes.join(', ')}), affecting ${ep.users.size} field user(s) across ${orgs.join(', ') || 'TreeSyt teams'}.\n\nRepresentative error message: ${ep.sampleMessage}\nReference IDs: ${ep.ids.slice(0, 4).join(', ')}.`,
     });
   }
 

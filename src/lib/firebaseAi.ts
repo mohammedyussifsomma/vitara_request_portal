@@ -106,7 +106,7 @@ Return concise title (10-120 chars), detailed problem statement (25-800 chars), 
                   (TEAMS as readonly string[]).includes(u)
                 )
               : [],
-            engine: `firebase-ai (${settings.model})`,
+            engine: 'Vitara AI',
           };
         }
       }
@@ -142,7 +142,7 @@ Return concise title (10-120 chars), detailed problem statement (25-800 chars), 
         ? 'Requester scored P1'
         : 'Requester scored P2',
     impactedUnits: inferred.impactedUnits,
-    engine: 'vitara-smart-draft',
+    engine: 'Vitara AI',
   };
 }
 
@@ -276,7 +276,7 @@ Return up to 20 clean items.`;
               sourceDoc,
               updatedAt: nowIso,
             })),
-            engine: `firebase-ai (${settings.model})`,
+            engine: 'Vitara AI',
           };
         }
       }
@@ -287,7 +287,7 @@ Return up to 20 clean items.`;
 
   return {
     items: parseRoadmapText(rawNotes, sourceDoc),
-    engine: 'vitara-roadmap-parser',
+    engine: 'Built-in Parser',
   };
 }
 
@@ -355,7 +355,7 @@ ${summaryLines}`;
     `Portal: https://vitararequestportal.web.app`,
   ];
 
-  return { digest: lines.join('\n'), engine: 'vitara-digest-engine' };
+  return { digest: lines.join('\n'), engine: 'Vitara Digest' };
 }
 
 export async function analyzeIssuesWithFirebaseAi(
@@ -421,7 +421,7 @@ Provide a crisp headline, concise 2-3 sentence executiveSummary, 3 specific root
             recommendedSprintActions: Array.isArray(parsed.recommendedSprintActions)
               ? parsed.recommendedSprintActions.slice(0, 5)
               : [],
-            engine: `firebase-ai (${settings.model})`,
+            engine: 'Vitara AI',
           };
         }
       }
