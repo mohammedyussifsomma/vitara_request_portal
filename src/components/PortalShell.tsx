@@ -726,7 +726,7 @@ export function PortalShell() {
             {/* Desktop Centered Tab Nav */}
             <nav
               aria-label="Primary portal sections"
-              className="hidden min-w-0 flex-1 items-center justify-center gap-0.5 xl:flex"
+              className="hidden min-w-0 flex-1 items-center justify-center gap-0.5 min-[1400px]:flex"
             >
               {tabs.map((tab) => {
                 const active = activeTab === tab.key;
@@ -1126,7 +1126,7 @@ export function PortalShell() {
 
           {/* Mobile / Tablet Horizontal Tab Strip */}
           <div
-            className="flex items-center gap-1 overflow-x-auto border-t px-4 xl:hidden sm:px-6"
+            className="flex items-center gap-1 overflow-x-auto border-t px-4 min-[1400px]:hidden sm:px-6"
             style={{ borderColor: 'var(--header-border)' }}
           >
             {tabs.map((tab) => {
