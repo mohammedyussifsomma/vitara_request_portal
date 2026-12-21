@@ -393,6 +393,240 @@ function normalizeWebhookPriority(raw: unknown): unknown {
   return typeof raw === 'string' ? raw.trim() : raw;
 }
 
+export const AI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-2.5-flash-lite',
+] as const;
+
+export const AI_BACKENDS = ['firebase_google_ai', 'firebase_vertex_ai'] as const;
+
+export const CONNECTOR_PROVIDERS = [
+  'google_chat',
+  'google_sheets',
+  'slack',
+  'microsoft_teams',
+  'generic_webhook',
+] as const;
+export type ConnectorProvider = (typeof CONNECTOR_PROVIDERS)[number];
+
+export const AUTOMATION_EVENTS = [
+  'request.created',
+  'request.updated',
+  'request.declined',
+  'request.withdrawn',
+  'unit.impact_requested',
+  'unit.impact_responded',
+  'digest.stale_requests',
+] as const;
+export type AutomationEvent = (typeof AUTOMATION_EVENTS)[number];
+
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  if (/^(fe80|fc00|fd[0-9a-f]{2}|::ffff:)/i.test(host)) return true;
+  return false;
+}
+
+export function validateConnectorWebhookUrl(
+  url: string,
+  provider: ConnectorProvider
+): { ok: true } | { ok: false; message: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return { ok: false, message: 'Enter a valid HTTPS webhook URL.' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, message: 'Webhook URL must use HTTPS.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, message: 'Webhook URL cannot contain credentials.' };
+  }
+  if (isPrivateOrLocalHostname(parsed.hostname)) {
+    return {
+      ok: false,
+      message: 'Private, loopback, or local webhook hosts are blocked.',
+    };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (provider === 'google_chat' && host !== 'chat.googleapis.com') {
+    return {
+      ok: false,
+      message: 'Google Chat webhooks must target https://chat.googleapis.com/...',
+    };
+  }
+  if (
+    provider === 'google_sheets' &&
+    host !== 'script.google.com' &&
+    host !== 'script.googleusercontent.com'
+  ) {
+    return {
+      ok: false,
+      message:
+        'Google Sheets Web App URL must target https://script.google.com/... or https://script.googleusercontent.com/...',
+    };
+  }
+  if (provider === 'slack' && host !== 'hooks.slack.com') {
+    return {
+      ok: false,
+      message: 'Slack webhooks must target https://hooks.slack.com/...',
+    };
+  }
+  if (
+    provider === 'microsoft_teams' &&
+    !host.endsWith('.webhook.office.com') &&
+    !host.endsWith('.logic.azure.com') &&
+    !host.endsWith('.api.powerplatform.com')
+  ) {
+    return {
+      ok: false,
+      message:
+        'Microsoft Teams webhooks must target *.webhook.office.com, *.logic.azure.com, or *.api.powerplatform.com.',
+    };
+  }
+  return { ok: true };
+}
+
+export const configureAiSettingsSchema = z
+  .object({
+    model: z.enum(AI_MODELS),
+    backend: z.enum(AI_BACKENDS),
+    autoScoreOnSubmit: z.boolean(),
+    autoDetectImpactedUnits: z.boolean(),
+    autoFlagCompliance: z.boolean(),
+    autoWeeklyDigest: z.boolean(),
+  })
+  .strict();
+
+export const upsertConnectorSchema = z
+  .object({
+    id: docIdSchema.optional(),
+    name: z.string().trim().min(2).max(80),
+    provider: z.enum(CONNECTOR_PROVIDERS),
+    enabled: z.boolean().default(true),
+    webhookUrl: z.string().trim().min(12).max(600).optional(),
+    signingSecret: z.string().trim().max(200).nullable().optional(),
+    events: z.array(z.enum(AUTOMATION_EVENTS)).min(1).max(7),
+    teamFilter: z.union([z.literal('ALL'), z.enum(TEAMS)]).default('ALL'),
+  })
+  .strict()
+  .superRefine((d, ctx) => {
+    if (!d.id && !d.webhookUrl) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['webhookUrl'],
+        message: 'Provide an HTTPS webhook URL for the new connector.',
+      });
+    }
+    if (d.webhookUrl) {
+      const check = validateConnectorWebhookUrl(d.webhookUrl, d.provider);
+      if (!check.ok) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['webhookUrl'],
+          message: check.message,
+        });
+      }
+    }
+  });
+
+export const deleteConnectorSchema = z
+  .object({
+    connectorId: docIdSchema,
+  })
+  .strict();
+
+export const testConnectorSchema = z
+  .object({
+    connectorId: docIdSchema,
+  })
+  .strict();
+
+export const bulkImportRequestsSchema = z
+  .object({
+    sourceLabel: z.string().trim().min(2).max(120).default('Excel Workbook (.xlsx)'),
+    rows: z
+      .array(
+        z
+          .object({
+            title: z.string().trim().min(5).max(160),
+            problem: z.string().trim().min(10).max(3000),
+            team: z.preprocess(normalizeWebhookTeam, z.enum(TEAMS)),
+            requesterName: z.string().trim().min(2).max(80).default('Excel Import'),
+            priority: z.preprocess(
+              normalizeWebhookPriority,
+              z.enum(REQUESTER_PRIORITIES).default('Not yet assigned')
+            ),
+            visibility: z.enum(VISIBILITIES).default('team'),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(50),
+  })
+  .strict();
+
+export const googleDocUrlRegex =
+  /^https:\/\/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]{10,120})(?:\/.*)?$/;
+
+export const importGoogleDocSchema = z
+  .object({
+    docUrl: z
+      .string()
+      .trim()
+      .max(400)
+      .refine((v) => googleDocUrlRegex.test(v), {
+        message:
+          'Provide a valid Google Docs URL (https://docs.google.com/document/d/...).',
+      }),
+    target: z.enum(['vision', 'prd', 'roadmap']),
+    ownerTeam: z.enum(TEAMS).default('Product Committee'),
+    prdCode: z.string().trim().min(2).max(30).optional(),
+    titleOverride: z.string().trim().max(160).optional(),
+  })
+  .strict();
+
+export const googleChatInboundSchema = z
+  .object({
+    text: z.string().trim().min(2).max(4000).optional(),
+    message: z
+      .object({
+        text: z.string().trim().max(4000).optional(),
+        argumentText: z.string().trim().max(4000).optional(),
+        sender: z
+          .object({
+            displayName: z.string().trim().max(100).optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
+    senderName: z.string().trim().max(80).optional(),
+  })
+  .passthrough();
+
 export const googleFormWebhookSchema = z
   .object({
     formResponseId: z.string().trim().min(2).max(120).optional(),

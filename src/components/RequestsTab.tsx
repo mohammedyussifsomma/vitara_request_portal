@@ -23,26 +23,34 @@ import {
   Table2,
   X,
 } from 'lucide-react';
+import { exportPortalWorkbook } from '@/domain/excelUtils';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import {
   REQUEST_STATUSES,
   ROLE_LABELS,
+  type AiSettings,
   type HistoryEntry,
   type PrdDocument,
   type RequestRecord,
   type RequestStatus,
+  type RoadmapItem,
   type TeamName,
   type UnitImpactStatus,
+  type VisionConfig,
 } from '@/domain/types';
 import { sanitizeCsvCell } from '@/domain/validation';
 import type { ActivePersona } from '@/hooks/usePortalState';
 import { subscribeToHistory } from '@/lib/api';
+import { draftPrdWithFirebaseAi } from '@/lib/firebaseAi';
 import { GlossaryFooter } from './GlossaryFooter';
 import { ModalFrame } from './ModalFrame';
 
 interface RequestsTabProps {
   requests: RequestRecord[];
   prds: PrdDocument[];
+  roadmap: RoadmapItem[];
+  vision: VisionConfig;
+  aiSettings: AiSettings;
   persona: ActivePersona;
   isAdmin: boolean;
   isLive: boolean;
@@ -71,6 +79,9 @@ interface RequestsTabProps {
     note: string | null;
   }) => Promise<void>;
   onRescore: (requestId: string) => Promise<void>;
+  onDraftPrd: (
+    prd: Omit<PrdDocument, 'id' | 'updatedAt' | 'updatedBy'>
+  ) => Promise<void>;
   onError: (err: unknown) => void;
 }
 
@@ -122,6 +133,9 @@ function hashTintIndex(id: string): number {
 export function RequestsTab({
   requests,
   prds,
+  roadmap,
+  vision,
+  aiSettings,
   persona,
   isAdmin,
   isLive,
@@ -145,6 +159,7 @@ export function RequestsTab({
   onToggleWatch,
   onRespondUnit,
   onRescore,
+  onDraftPrd,
   onError,
 }: RequestsTabProps) {
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
@@ -745,6 +760,19 @@ export function RequestsTab({
                 <Download className="h-3.5 w-3.5" />
                 Export CSV
               </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void exportPortalWorkbook(requests, roadmap, vision).catch(
+                    onError
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Excel (.xlsx)
+              </button>
             </div>
           </div>
 
@@ -1159,6 +1187,35 @@ export function RequestsTab({
                       className="rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                     >
                       Update request
+                    </button>
+                  )}
+
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      disabled={busyAction === `prd-${req.id}`}
+                      onClick={async () => {
+                        setBusyAction(`prd-${req.id}`);
+                        try {
+                          const drafted = await draftPrdWithFirebaseAi(
+                            req,
+                            vision,
+                            aiSettings,
+                            isLive
+                          );
+                          await onDraftPrd(drafted);
+                        } catch (err) {
+                          onError(err);
+                        } finally {
+                          setBusyAction(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {busyAction === `prd-${req.id}`
+                        ? 'Drafting PRD...'
+                        : 'Draft PRD with AI'}
                     </button>
                   )}
 

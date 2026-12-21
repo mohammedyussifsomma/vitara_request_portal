@@ -108,11 +108,26 @@ rules_version = '2';
 // Fields:
 //   - source, displayId, title, team, requesterName, aiScore, status, createdAt
 //
+// Collection: integrations_public
+// Document ID: 'ai_settings' | 'connectors'
+// Fields (NO secrets or PII):
+//   - 'ai_settings': active AI model & backend selection (e.g., gemini-2.5-flash,
+//     firebase_google_ai), updatedAt, updatedBy
+//   - 'connectors': items (id, name, provider, enabled, maskedUrl, events,
+//     teamFilter, hasSigningSecret, lastStatus, lastDispatchedAt, updatedAt)
+//
+// Collection: automation_logs
+// Document ID: Auto-generated
+// Fields:
+//   - connectorId, connectorName, provider, event, status, detail,
+//     requestDisplayId, createdAt
+//
 // Collection: meta
-// Document ID: 'counters' | 'intake_config'
+// Document ID: 'counters' | 'intake_config' | 'integrations_secrets'
 // Fields:
 //   - 'counters': nextRequestNumber
 //   - 'intake_config': googleFormUrl, webhookSecretHash, hasSecret, updatedAt
+//   - 'integrations_secrets': items (full webhookUrl, signingSecret), updatedAt
 //   - Strictly server-only (no client read or write)
 //
 // ===============================================================
@@ -273,7 +288,28 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Internal Metadata & Secrets ('counters', 'intake_config' with webhookSecretHash):
+    // Public Integrations Config ('ai_settings', 'connectors' - zero secrets):
+    // - 'ai_settings': readable by authorized portal users for AI Logic drafting
+    // - Other docs (e.g. 'connectors' with masked URLs & status): readable only by admins
+    match /integrations_public/ai_settings {
+      allow read: if isAuthorizedPortalUser();
+      allow create, update, delete: if false;
+    }
+
+    match /integrations_public/{docId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Automation Logs:
+    // - Readable only by Product Admins and Super Admins
+    // - Supports query: orderBy('createdAt', 'desc'), limit(50)
+    match /automation_logs/{docId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Internal Metadata & Secrets ('counters', 'intake_config', 'integrations_secrets'):
     // - Completely inaccessible from clients
     match /meta/{docId} {
       allow read, write: if false;

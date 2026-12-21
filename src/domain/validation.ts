@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import {
+  AI_BACKENDS,
+  AI_MODELS,
+  AUTOMATION_EVENTS,
+  CONNECTOR_PROVIDERS,
   REQUESTER_PRIORITIES,
   ROADMAP_ITEM_STATUSES,
   ROADMAP_QUARTERS,
@@ -7,6 +11,7 @@ import {
   TIMING_TYPES,
   USER_ROLES,
   VISIBILITIES,
+  type ConnectorProvider,
 } from './types';
 
 export const DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -362,3 +367,192 @@ export function sanitizeCsvCell(value: string): string {
   const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;
 }
+
+export function sanitizeSpreadsheetValue(value: string): string {
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
+
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  // IPv4 literal check
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  // IPv6 ULA / link-local
+  if (/^(fe80|fc00|fd[0-9a-f]{2}|::ffff:)/i.test(host)) return true;
+  return false;
+}
+
+export function validateConnectorWebhookUrl(
+  url: string,
+  provider: ConnectorProvider
+): { ok: true } | { ok: false; message: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return { ok: false, message: 'Enter a valid HTTPS webhook URL.' };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, message: 'Webhook URL must use HTTPS.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, message: 'Webhook URL cannot contain embedded credentials.' };
+  }
+  if (isPrivateOrLocalHostname(parsed.hostname)) {
+    return {
+      ok: false,
+      message: 'Private, loopback, or local network webhook hosts are blocked.',
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (provider === 'google_chat' && host !== 'chat.googleapis.com') {
+    return {
+      ok: false,
+      message: 'Google Chat webhooks must target https://chat.googleapis.com/...',
+    };
+  }
+  if (
+    provider === 'google_sheets' &&
+    host !== 'script.google.com' &&
+    host !== 'script.googleusercontent.com'
+  ) {
+    return {
+      ok: false,
+      message:
+        'Google Sheets Web App URL must target https://script.google.com/... or https://script.googleusercontent.com/...',
+    };
+  }
+  if (provider === 'slack' && host !== 'hooks.slack.com') {
+    return {
+      ok: false,
+      message: 'Slack incoming webhooks must target https://hooks.slack.com/...',
+    };
+  }
+  if (
+    provider === 'microsoft_teams' &&
+    !host.endsWith('.webhook.office.com') &&
+    !host.endsWith('.logic.azure.com') &&
+    !host.endsWith('.api.powerplatform.com')
+  ) {
+    return {
+      ok: false,
+      message:
+        'Microsoft Teams webhooks must target *.webhook.office.com, *.logic.azure.com, or *.api.powerplatform.com.',
+    };
+  }
+
+  return { ok: true };
+}
+
+export const configureAiSettingsSchema = z
+  .object({
+    model: z.enum(AI_MODELS),
+    backend: z.enum(AI_BACKENDS),
+    autoScoreOnSubmit: z.boolean(),
+    autoDetectImpactedUnits: z.boolean(),
+    autoFlagCompliance: z.boolean(),
+    autoWeeklyDigest: z.boolean(),
+  })
+  .strict();
+
+export const upsertConnectorSchema = z
+  .object({
+    id: docIdSchema.optional(),
+    name: z.string().trim().min(2).max(80),
+    provider: z.enum(CONNECTOR_PROVIDERS),
+    enabled: z.boolean().default(true),
+    webhookUrl: z.string().trim().min(12).max(600).optional(),
+    signingSecret: z.string().trim().max(200).nullable().optional(),
+    events: z.array(z.enum(AUTOMATION_EVENTS)).min(1).max(7),
+    teamFilter: z.union([z.literal('ALL'), z.enum(TEAMS)]).default('ALL'),
+  })
+  .strict()
+  .superRefine((d, ctx) => {
+    if (!d.id && !d.webhookUrl) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['webhookUrl'],
+        message: 'Provide an HTTPS webhook URL for the new connector.',
+      });
+    }
+    if (d.webhookUrl) {
+      const check = validateConnectorWebhookUrl(d.webhookUrl, d.provider);
+      if (!check.ok) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['webhookUrl'],
+          message: check.message,
+        });
+      }
+    }
+  });
+
+export const deleteConnectorSchema = z
+  .object({
+    connectorId: docIdSchema,
+  })
+  .strict();
+
+export const testConnectorSchema = z
+  .object({
+    connectorId: docIdSchema,
+  })
+  .strict();
+
+export const bulkImportRequestRowSchema = z
+  .object({
+    title: z.string().trim().min(5).max(160),
+    problem: z.string().trim().min(10).max(3000),
+    team: z.enum(TEAMS),
+    requesterName: z.string().trim().min(2).max(80).default('Excel Import'),
+    priority: z.enum(REQUESTER_PRIORITIES).default('Not yet assigned'),
+    visibility: z.enum(VISIBILITIES).default('team'),
+  })
+  .strict();
+
+export const bulkImportRequestsSchema = z
+  .object({
+    sourceLabel: z.string().trim().min(2).max(120).default('Excel Workbook (.xlsx)'),
+    rows: z.array(bulkImportRequestRowSchema).min(1).max(50),
+  })
+  .strict();
+
+export const googleDocUrlRegex =
+  /^https:\/\/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]{10,120})(?:\/.*)?$/;
+
+export const importGoogleDocSchema = z
+  .object({
+    docUrl: z
+      .string()
+      .trim()
+      .max(400)
+      .refine((v) => googleDocUrlRegex.test(v), {
+        message:
+          'Provide a valid Google Docs URL (https://docs.google.com/document/d/...).',
+      }),
+    target: z.enum(['vision', 'prd', 'roadmap']),
+    ownerTeam: z.enum(TEAMS).default('Product Committee'),
+    prdCode: z.string().trim().min(2).max(30).optional(),
+    titleOverride: z.string().trim().max(160).optional(),
+  })
+  .strict();

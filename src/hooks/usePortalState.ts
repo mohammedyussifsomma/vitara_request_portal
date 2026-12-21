@@ -5,6 +5,9 @@ import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { computeDeterministicAlignment } from '@/domain/aiScoring';
 import { parseRoadmapText } from '@/domain/roadmapParser';
 import {
+  SEED_AI_SETTINGS,
+  SEED_AUTOMATION_LOGS,
+  SEED_CONNECTORS,
   SEED_FRAMEWORK,
   SEED_HISTORY,
   SEED_INTAKE_LOGS,
@@ -23,9 +26,12 @@ import {
   SANDBOX_UNIT_LEAD_NAME,
   SANDBOX_UNIT_LEAD_UID,
 } from '@/domain/seedData';
-import { isOpenStatus } from '@/domain/staleness';
+import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import { respondUnitImpactSchema } from '@/domain/validation';
 import type {
+  AiSettings,
+  AutomationLogEntry,
+  ConnectorPublicConfig,
   DecisionFramework,
   HistoryEntry,
   IntakeLogEntry,
@@ -43,6 +49,9 @@ import type {
 import {
   api,
   extractErrorMessage,
+  subscribeToAiSettings,
+  subscribeToAutomationLogs,
+  subscribeToConnectors,
   subscribeToFramework,
   subscribeToIntakeLogs,
   subscribeToNotifications,
@@ -145,6 +154,13 @@ export function usePortalState() {
       hasSecret: true,
       updatedAt: '2026-12-20T09:00:00Z',
     });
+  const [sandboxAiSettings, setSandboxAiSettings] =
+    useState<AiSettings>(SEED_AI_SETTINGS);
+  const [sandboxConnectors, setSandboxConnectors] =
+    useState<ConnectorPublicConfig[]>(SEED_CONNECTORS);
+  const [sandboxAutomationLogs, setSandboxAutomationLogs] = useState<
+    AutomationLogEntry[]
+  >(SEED_AUTOMATION_LOGS);
   const [sandboxNextSeq, setSandboxNextSeq] = useState(105);
 
   const [liveRequests, setLiveRequests] = useState<RequestRecord[]>([]);
@@ -161,6 +177,13 @@ export function usePortalState() {
   const [liveUsers, setLiveUsers] = useState<UserProfile[]>([]);
   const [liveIntakeSettings, setLiveIntakeSettings] =
     useState<IntakeSettings | null>(null);
+  const [liveAiSettings, setLiveAiSettings] = useState<AiSettings | null>(null);
+  const [liveConnectors, setLiveConnectors] = useState<ConnectorPublicConfig[]>(
+    []
+  );
+  const [liveAutomationLogs, setLiveAutomationLogs] = useState<
+    AutomationLogEntry[]
+  >([]);
 
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [toast, setToast] = useState<{
@@ -211,6 +234,9 @@ export function usePortalState() {
       setLiveRoadmap([]);
       setLiveFramework(null);
       setLiveIntakeSettings(null);
+      setLiveAiSettings(null);
+      setLiveConnectors([]);
+      setLiveAutomationLogs([]);
       if (clearBanner) {
         setErrorBanner(null);
       }
@@ -328,6 +354,9 @@ export function usePortalState() {
       ),
       subscribeToIntakeLogs(isAdminNow, setLiveIntakeLogs, onSubErr),
       subscribeToUserProfiles(isSuperNow, setLiveUsers, onSubErr),
+      subscribeToAiSettings(setLiveAiSettings, onSubErr),
+      subscribeToConnectors(isAdminNow, setLiveConnectors, onSubErr),
+      subscribeToAutomationLogs(isAdminNow, setLiveAutomationLogs, onSubErr),
     ];
 
     return () => {
@@ -355,6 +384,11 @@ export function usePortalState() {
         updatedAt: null,
       }
     : sandboxIntakeSettings;
+  const aiSettings = isLive
+    ? liveAiSettings ?? SEED_AI_SETTINGS
+    : sandboxAiSettings;
+  const connectors = isLive ? liveConnectors : sandboxConnectors;
+  const automationLogs = isLive ? liveAutomationLogs : sandboxAutomationLogs;
 
   const isAdmin = persona.role === 'admin' || persona.role === 'super_admin';
   const isSuperAdmin = persona.role === 'super_admin';
@@ -1216,8 +1250,358 @@ export function usePortalState() {
     setSandboxNotifications(SEED_NOTIFICATIONS);
     setSandboxIntakeLogs(SEED_INTAKE_LOGS);
     setSandboxUsers(SEED_USERS);
+    setSandboxAiSettings(SEED_AI_SETTINGS);
+    setSandboxConnectors(SEED_CONNECTORS);
+    setSandboxAutomationLogs(SEED_AUTOMATION_LOGS);
     setSandboxNextSeq(105);
     showToast('Sandbox data reset to Vitara defaults.');
+  };
+
+  const configureAiSettings = async (
+    next: Omit<AiSettings, 'updatedAt' | 'updatedBy'>
+  ) => {
+    if (isLive) {
+      await api.configureAiSettings(next);
+      showToast(`Firebase AI updated (${next.model}).`);
+      return;
+    }
+    setSandboxAiSettings({
+      ...next,
+      updatedAt: new Date().toISOString(),
+      updatedBy: persona.displayName,
+    });
+    showToast(`Firebase AI updated (${next.model}) (Sandbox).`);
+  };
+
+  const upsertConnector = async (input: {
+    id?: string;
+    name: string;
+    provider: ConnectorPublicConfig['provider'];
+    enabled: boolean;
+    webhookUrl?: string;
+    signingSecret?: string | null;
+    events: ConnectorPublicConfig['events'];
+    teamFilter: TeamName | 'ALL';
+  }) => {
+    if (isLive) {
+      await api.upsertConnector(input);
+      showToast(`Connector "${input.name}" saved.`);
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const id = input.id || `conn-${Date.now()}`;
+    const maskedUrl = input.webhookUrl
+      ? `${input.webhookUrl.slice(0, 38)}***`
+      : sandboxConnectors.find((c) => c.id === id)?.maskedUrl ?? 'https://***';
+    const nextItem: ConnectorPublicConfig = {
+      id,
+      name: input.name,
+      provider: input.provider,
+      enabled: input.enabled,
+      maskedUrl,
+      events: input.events,
+      teamFilter: input.teamFilter,
+      hasSigningSecret: Boolean(input.signingSecret),
+      lastStatus: 'never',
+      lastDispatchedAt: null,
+      updatedAt: nowIso,
+    };
+    setSandboxConnectors((prev) =>
+      prev.some((c) => c.id === id)
+        ? prev.map((c) => (c.id === id ? nextItem : c))
+        : [nextItem, ...prev]
+    );
+    showToast(`Connector "${input.name}" saved (Sandbox).`);
+  };
+
+  const deleteConnector = async (connectorId: string) => {
+    if (isLive) {
+      await api.deleteConnector(connectorId);
+      showToast('Connector removed.');
+      return;
+    }
+    setSandboxConnectors((prev) => prev.filter((c) => c.id !== connectorId));
+    showToast('Connector removed (Sandbox).');
+  };
+
+  const testConnector = async (connectorId: string) => {
+    if (isLive) {
+      const res = await api.testConnector(connectorId);
+      showToast(
+        res.detail,
+        res.ok ? 'success' : 'error'
+      );
+      return res;
+    }
+    const target = sandboxConnectors.find((c) => c.id === connectorId);
+    if (!target) throw new Error('Connector not found.');
+    const nowIso = new Date().toISOString();
+    setSandboxConnectors((prev) =>
+      prev.map((c) =>
+        c.id === connectorId
+          ? { ...c, lastStatus: 'ok', lastDispatchedAt: nowIso }
+          : c
+      )
+    );
+    setSandboxAutomationLogs((prev) => [
+      {
+        id: `alog-${Date.now()}`,
+        connectorId: target.id,
+        connectorName: target.name,
+        provider: target.provider,
+        event: 'request.updated',
+        status: 'sent',
+        detail: `Test payload simulated for ${target.provider}.`,
+        requestDisplayId: 'REQ-TEST',
+        createdAt: nowIso,
+      },
+      ...prev,
+    ]);
+    showToast(`Simulated test delivery to ${target.name}.`);
+    return { ok: true, statusCode: 200, detail: 'Simulated OK (Sandbox)' };
+  };
+
+  const bulkImportRequests = async (
+    sourceLabel: string,
+    rows: Array<{
+      title: string;
+      problem: string;
+      team: TeamName;
+      requesterName: string;
+      priority: string;
+      visibility: 'team' | 'restricted';
+    }>
+  ) => {
+    if (isLive) {
+      const res = await api.bulkImportRequests({ sourceLabel, rows });
+      showToast(`Imported & AI-scored ${res.count} request(s) from ${sourceLabel}.`);
+      return res;
+    }
+    let seq = sandboxNextSeq;
+    const nowIso = new Date().toISOString();
+    const createdRecords: RequestRecord[] = [];
+    const createdHist: Record<string, HistoryEntry[]> = {};
+    const createdLogs: IntakeLogEntry[] = [];
+
+    for (const row of rows) {
+      const displayId = `REQ-${String(seq).padStart(3, '0')}`;
+      const id = `sb-imp-${Date.now()}-${seq}`;
+      seq += 1;
+      const aiAssessment = computeDeterministicAlignment(
+        {
+          title: row.title,
+          problem: row.problem,
+          team: row.team,
+          priority: row.priority,
+        },
+        sandboxVision,
+        sandboxRoadmap,
+        sandboxFramework
+      );
+      const impactedUnitNames = Array.from(
+        new Set<TeamName>([row.team, ...aiAssessment.impactedUnits])
+      ).slice(0, MAX_IMPACTED_UNITS);
+      createdRecords.push({
+        id,
+        displayId,
+        title: row.title,
+        problem: row.problem,
+        team: row.team,
+        requesterUid: persona.uid,
+        requesterName: row.requesterName,
+        source: sourceLabel,
+        status: 'Submitted',
+        priority: row.priority,
+        roadmapLink: aiAssessment.roadmapOverlap,
+        timingType: 'not_estimated',
+        timingLabel: null,
+        timingEndDate: null,
+        nextReview: 'Next weekly triage',
+        complianceCheck: aiAssessment.complianceRisk,
+        complianceNote: aiAssessment.complianceHint,
+        visibility: row.visibility,
+        latestUpdate: `Imported from ${sourceLabel}. AI alignment: ${aiAssessment.alignmentScore}/100.`,
+        latestUpdateAt: nowIso,
+        latestUpdateBy: persona.displayName,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        aiAssessment,
+        impactedUnits: impactedUnitNames.map((unit) => ({
+          unit,
+          status: 'pending',
+          leadName: null,
+          leadUid: null,
+          note: null,
+          updatedAt: null,
+        })),
+        impactedUnitNames,
+        watchers: [persona.uid],
+        linkedPrdIds: [],
+        linkedRoadmapId: null,
+      });
+      createdHist[id] = [
+        {
+          id: `h-${id}`,
+          type: 'created',
+          actorUid: persona.uid,
+          actorName: persona.displayName,
+          actorRole: persona.role,
+          reason: `Bulk imported from ${sourceLabel}`,
+          changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+          createdAt: nowIso,
+        },
+      ];
+      createdLogs.push({
+        id: `in-${id}`,
+        source: 'Portal',
+        displayId,
+        title: row.title,
+        team: row.team,
+        requesterName: row.requesterName,
+        aiScore: aiAssessment.alignmentScore,
+        status: 'accepted',
+        createdAt: nowIso,
+      });
+    }
+
+    setSandboxNextSeq(seq);
+    setSandboxRequests((prev) => [...createdRecords, ...prev]);
+    setSandboxHistory((prev) => ({ ...prev, ...createdHist }));
+    setSandboxIntakeLogs((prev) => [...createdLogs, ...prev]);
+    setSandboxAutomationLogs((prev) => [
+      {
+        id: `alog-${Date.now()}`,
+        connectorId: 'excel_import',
+        connectorName: sourceLabel,
+        provider: 'excel_import',
+        event: 'bulk.import',
+        status: 'sent',
+        detail: `Imported & AI-scored ${createdRecords.length} rows in Sandbox.`,
+        requestDisplayId: createdRecords[0]?.displayId ?? null,
+        createdAt: nowIso,
+      },
+      ...prev,
+    ]);
+    showToast(`Imported ${createdRecords.length} request(s) (Sandbox).`);
+    return {
+      count: createdRecords.length,
+      displayIds: createdRecords.map((r) => r.displayId),
+    };
+  };
+
+  const importGoogleDoc = async (input: {
+    docUrl: string;
+    target: 'vision' | 'prd' | 'roadmap';
+    ownerTeam: TeamName;
+    prdCode?: string;
+    titleOverride?: string;
+  }) => {
+    if (isLive) {
+      const res = await api.importGoogleDoc(input);
+      showToast(`Imported "${res.title}" from Google Docs into ${res.target}.`);
+      return res;
+    }
+    const nowIso = new Date().toISOString();
+    const title = input.titleOverride?.trim() || 'Imported Google Doc Spec';
+    if (input.target === 'vision') {
+      setSandboxVision((prev) => ({
+        ...prev,
+        documentTitle: title,
+        externalDocUrl: input.docUrl,
+        updatedAt: nowIso,
+        updatedBy: persona.displayName,
+      }));
+    } else if (input.target === 'prd') {
+      setSandboxPrds((prev) => [
+        {
+          id: `prd-${Date.now()}`,
+          code: input.prdCode || 'PRD-GDOC',
+          title,
+          ownerTeam: input.ownerTeam,
+          status: 'Draft',
+          summary: `Imported from Google Doc (${input.docUrl})`,
+          content: `# ${title}\n\nImported cleanly from Google Docs in Sandbox preview.\nSource: ${input.docUrl}`,
+          externalUrl: input.docUrl,
+          linkedRequestIds: [],
+          updatedAt: nowIso,
+          updatedBy: persona.displayName,
+        },
+        ...prev,
+      ]);
+    } else {
+      setSandboxRoadmap((prev) => [
+        {
+          id: `rm-${Date.now()}`,
+          code: 'GD-01',
+          title,
+          quarter: 'Q1 2027',
+          pillar: 'Core Operations',
+          ownerTeam: input.ownerTeam,
+          status: 'Planned',
+          description: `Imported from ${input.docUrl}`,
+          sourceDoc: `Google Doc: ${title}`,
+          linkedRequestIds: [],
+          updatedAt: nowIso,
+        },
+        ...prev,
+      ]);
+    }
+    setSandboxAutomationLogs((prev) => [
+      {
+        id: `alog-${Date.now()}`,
+        connectorId: 'google_docs_import',
+        connectorName: title,
+        provider: 'google_docs_import',
+        event: `gdoc.import.${input.target}`,
+        status: 'sent',
+        detail: `Simulated Google Doc import into ${input.target} (Sandbox).`,
+        requestDisplayId: null,
+        createdAt: nowIso,
+      },
+      ...prev,
+    ]);
+    showToast(`Imported Google Doc into ${input.target} (Sandbox).`);
+    return { ok: true, target: input.target, title, chars: 120 };
+  };
+
+  const runAutomationSweep = async () => {
+    if (isLive) {
+      const res = await api.runAutomationSweep();
+      showToast(res.summary);
+      return res;
+    }
+    const open = sandboxRequests.filter((r) => isOpenStatus(r.status));
+    const stale = open.filter((r) => computeNeedsUpdate(r).needed);
+    const pendingUnits = Array.from(
+      new Set(
+        open.flatMap((r) =>
+          r.impactedUnits.filter((u) => u.status === 'pending').map((u) => u.unit)
+        )
+      )
+    );
+    const summary = `${stale.length} open request(s) need timing updates. Pending Unit checks: ${pendingUnits.join(', ') || 'None'}.`;
+    const nowIso = new Date().toISOString();
+    setSandboxAutomationLogs((prev) => [
+      {
+        id: `alog-${Date.now()}`,
+        connectorId: 'scheduled_sweep',
+        connectorName: 'Automated Staleness & Unit-Lead Sweep',
+        provider: 'scheduled_sweep',
+        event: 'digest.stale_requests',
+        status: 'sent',
+        detail: summary,
+        requestDisplayId: stale[0]?.displayId ?? null,
+        createdAt: nowIso,
+      },
+      ...prev,
+    ]);
+    showToast(`Automation sweep complete: ${stale.length} stale item(s) flagged.`);
+    return {
+      openCount: open.length,
+      staleCount: stale.length,
+      pendingUnits,
+      summary,
+    };
   };
 
   const signOutUser = async () => {
@@ -1245,6 +1629,9 @@ export function usePortalState() {
     intakeLogs,
     users,
     intakeSettings,
+    aiSettings,
+    connectors,
+    automationLogs,
     errorBanner,
     toast,
     showToast,
@@ -1265,6 +1652,13 @@ export function usePortalState() {
     setUserRole,
     configureIntake,
     seedData,
+    configureAiSettings,
+    upsertConnector,
+    deleteConnector,
+    testConnector,
+    bulkImportRequests,
+    importGoogleDoc,
+    runAutomationSweep,
     signOutUser,
   };
 }

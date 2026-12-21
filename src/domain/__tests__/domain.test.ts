@@ -4,17 +4,23 @@ import { parseRoadmapText } from '../roadmapParser';
 import { SEED_FRAMEWORK, SEED_ROADMAP, SEED_VISION } from '../seedData';
 import { computeNeedsUpdate } from '../staleness';
 import {
+  bulkImportRequestsSchema,
+  configureAiSettingsSchema,
   configureIntakeSettingsSchema,
   createRequestSchema,
   declineRequestSchema,
   DOC_ID_REGEX,
+  importGoogleDocSchema,
   isValidHttpsUrl,
   respondUnitImpactSchema,
   sanitizeCsvCell,
+  sanitizeSpreadsheetValue,
   updateDecisionFrameworkSchema,
   updateRequestSchema,
   updateVisionConfigSchema,
+  upsertConnectorSchema,
   upsertPrdSchema,
+  validateConnectorWebhookUrl,
 } from '../validation';
 
 describe('computeNeedsUpdate', () => {
@@ -433,5 +439,213 @@ describe('sanitizeCsvCell', () => {
     expect(sanitizeCsvCell('Normal "quoted" text')).toBe(
       `"Normal ""quoted"" text"`
     );
+  });
+});
+
+describe('sanitizeSpreadsheetValue', () => {
+  it('neutralizes formula prefixes for Excel cells while keeping clean values intact', () => {
+    expect(sanitizeSpreadsheetValue('=HYPERLINK("https://evil.com")')).toBe(
+      `'=HYPERLINK("https://evil.com")`
+    );
+    expect(sanitizeSpreadsheetValue('+SUM(A1)')).toBe(`'+SUM(A1)`);
+    expect(sanitizeSpreadsheetValue('-10')).toBe(`'-10`);
+    expect(sanitizeSpreadsheetValue('@cmd')).toBe(`'@cmd`);
+    expect(sanitizeSpreadsheetValue('\t=1')).toBe(`'\t=1`);
+    expect(sanitizeSpreadsheetValue('\r=1')).toBe(`'\r=1`);
+    expect(sanitizeSpreadsheetValue('Normal Vitara title')).toBe(
+      'Normal Vitara title'
+    );
+  });
+});
+
+describe('validateConnectorWebhookUrl SSRF and host rules', () => {
+  it('accepts valid HTTPS provider endpoints', () => {
+    expect(
+      validateConnectorWebhookUrl(
+        'https://chat.googleapis.com/v1/spaces/AAA/messages?key=1&token=2',
+        'google_chat'
+      ).ok
+    ).toBe(true);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://hooks.slack.com/services/T000/B000/XXX',
+        'slack'
+      ).ok
+    ).toBe(true);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://vitara.webhook.office.com/webhookb2/abc/IncomingWebhook/def/ghi',
+        'microsoft_teams'
+      ).ok
+    ).toBe(true);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://script.google.com/macros/s/AKfycb123/exec',
+        'google_sheets'
+      ).ok
+    ).toBe(true);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://hooks.zapier.com/hooks/catch/123456/abcdef/',
+        'generic_webhook'
+      ).ok
+    ).toBe(true);
+  });
+
+  it('rejects non-HTTPS, loopback, link-local metadata, private IPs, and mismatched provider hosts', () => {
+    expect(
+      validateConnectorWebhookUrl(
+        'http://chat.googleapis.com/v1/spaces/AAA/messages',
+        'google_chat'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://localhost:8443/hook',
+        'generic_webhook'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://127.0.0.1/hook',
+        'generic_webhook'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://169.254.169.254/latest/meta-data/',
+        'generic_webhook'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://10.0.0.1/internal',
+        'generic_webhook'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://192.168.1.1/admin',
+        'generic_webhook'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://172.16.0.1/admin',
+        'generic_webhook'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl('https://[::1]/hook', 'generic_webhook').ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://metadata.google.internal/computeMetadata/v1/',
+        'generic_webhook'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://printer.local/hook',
+        'generic_webhook'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl(
+        'https://evil.example.com/webhook',
+        'google_chat'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateConnectorWebhookUrl('https://evil.example.com/webhook', 'slack')
+        .ok
+    ).toBe(false);
+  });
+});
+
+describe('AI, connector, Google Docs, and Excel bulk import schemas', () => {
+  it('validates configureAiSettingsSchema and upsertConnectorSchema', () => {
+    expect(
+      configureAiSettingsSchema.safeParse({
+        backend: 'firebase_vertex_ai',
+        model: 'gemini-2.5-flash',
+        autoScoreOnSubmit: true,
+        autoDetectImpactedUnits: true,
+        autoFlagCompliance: true,
+        autoWeeklyDigest: true,
+      }).success
+    ).toBe(true);
+
+    expect(
+      configureAiSettingsSchema.safeParse({
+        backend: 'firebase_vertex_ai',
+        model: 'gemini-1.5-pro',
+        autoScoreOnSubmit: true,
+        autoDetectImpactedUnits: true,
+        autoFlagCompliance: true,
+        autoWeeklyDigest: true,
+      }).success
+    ).toBe(false);
+
+    expect(
+      upsertConnectorSchema.safeParse({
+        provider: 'google_chat',
+        name: 'Product Ops Room',
+        enabled: true,
+        webhookUrl: 'https://chat.googleapis.com/v1/spaces/AAA/messages',
+        events: ['request.created', 'unit.impact_requested'],
+        signingSecret: null,
+        teamFilter: 'ALL',
+      }).success
+    ).toBe(true);
+  });
+
+  it('validates importGoogleDocSchema URL format and strict fields', () => {
+    expect(
+      importGoogleDocSchema.safeParse({
+        docUrl:
+          'https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit',
+        target: 'vision',
+      }).success
+    ).toBe(true);
+
+    expect(
+      importGoogleDocSchema.safeParse({
+        docUrl: 'https://example.com/not-a-google-doc',
+        target: 'vision',
+      }).success
+    ).toBe(false);
+
+    expect(
+      importGoogleDocSchema.safeParse({
+        docUrl:
+          'https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit',
+        target: 'prd',
+        extraField: 'nope',
+      }).success
+    ).toBe(false);
+  });
+
+  it('validates bulkImportRequestsSchema row count bounds', () => {
+    const validRow = {
+      title: 'Excel bulk warehouse QR scan check',
+      problem: 'Warehouse officers need instant QR scan validation on stock receipts.',
+      team: 'Logistics' as const,
+      requesterName: 'Michael Kyei',
+      priority: 'Requester scored P1' as const,
+      visibility: 'team' as const,
+    };
+
+    expect(
+      bulkImportRequestsSchema.safeParse({ rows: [validRow] }).success
+    ).toBe(true);
+    expect(
+      bulkImportRequestsSchema.safeParse({ rows: [] }).success
+    ).toBe(false);
+    expect(
+      bulkImportRequestsSchema.safeParse({
+        rows: Array.from({ length: 51 }, () => validRow),
+      }).success
+    ).toBe(false);
   });
 });

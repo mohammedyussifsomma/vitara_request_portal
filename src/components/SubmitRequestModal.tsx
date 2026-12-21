@@ -6,6 +6,7 @@ import { computeDeterministicAlignment } from '@/domain/aiScoring';
 import {
   REQUESTER_PRIORITIES,
   TEAMS,
+  type AiSettings,
   type DecisionFramework,
   type RoadmapItem,
   type TeamName,
@@ -13,6 +14,7 @@ import {
 } from '@/domain/types';
 import { createRequestSchema } from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
+import { draftRequestWithFirebaseAi } from '@/lib/firebaseAi';
 import { ModalFrame } from './ModalFrame';
 
 interface SubmitRequestModalProps {
@@ -21,6 +23,8 @@ interface SubmitRequestModalProps {
   vision: VisionConfig;
   roadmap: RoadmapItem[];
   framework: DecisionFramework;
+  aiSettings: AiSettings;
+  isLive: boolean;
   onSubmit: (input: {
     title: string;
     problem: string;
@@ -39,8 +43,13 @@ export function SubmitRequestModal({
   vision,
   roadmap,
   framework,
+  aiSettings,
+  isLive,
   onSubmit,
 }: SubmitRequestModalProps) {
+  const [roughIdea, setRoughIdea] = useState('');
+  const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiDraftEngine, setAiDraftEngine] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [problem, setProblem] = useState('');
   const [team, setTeam] = useState<TeamName>('Ops');
@@ -52,6 +61,8 @@ export function SubmitRequestModal({
 
   useEffect(() => {
     if (!open) {
+      setRoughIdea('');
+      setAiDraftEngine(null);
       setTitle('');
       setProblem('');
       setTeam('Ops');
@@ -146,6 +157,57 @@ export function SubmitRequestModal({
       </div>
 
       <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
+          <label className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" />
+              Auto-draft from rough idea or Google Chat message (Firebase AI)
+            </span>
+            {aiDraftEngine && (
+              <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                {aiDraftEngine}
+              </span>
+            )}
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={roughIdea}
+              onChange={(e) => setRoughIdea(e.target.value)}
+              placeholder="Paste a message or idea, e.g., Finance & Logistics need automated bag weight mismatch alerts..."
+              className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              type="button"
+              disabled={aiDrafting || roughIdea.trim().length < 5}
+              onClick={async () => {
+                setAiDrafting(true);
+                try {
+                  const res = await draftRequestWithFirebaseAi(
+                    roughIdea,
+                    vision,
+                    roadmap,
+                    framework,
+                    aiSettings,
+                    isLive
+                  );
+                  setTitle(res.title);
+                  setProblem(res.problem);
+                  setTeam(res.team);
+                  setPriority(res.priority);
+                  setImpactedUnits(res.impactedUnits.slice(0, MAX_UNITS));
+                  setAiDraftEngine(res.engine);
+                } finally {
+                  setAiDrafting(false);
+                }
+              }}
+              className="rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            >
+              {aiDrafting ? 'Drafting...' : 'Auto-fill'}
+            </button>
+          </div>
+        </div>
+
         <div>
           <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
             Request title *

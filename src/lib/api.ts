@@ -12,6 +12,9 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import type {
   AiAssessment,
+  AiSettings,
+  AutomationLogEntry,
+  ConnectorPublicConfig,
   DecisionFramework,
   HistoryEntry,
   IntakeLogEntry,
@@ -448,6 +451,97 @@ export function subscribeToIntakeLogs(
   );
 }
 
+export function subscribeToAiSettings(
+  onData: (settings: AiSettings | null) => void,
+  onError?: (msg: string) => void
+): Unsubscribe {
+  if (!firestoreDb) return () => {};
+  return onSnapshot(
+    doc(firestoreDb, 'integrations_public', 'ai_settings'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      onData({
+        model: (d.model as AiSettings['model']) ?? 'gemini-2.5-flash',
+        backend: (d.backend as AiSettings['backend']) ?? 'firebase_google_ai',
+        autoScoreOnSubmit: d.autoScoreOnSubmit !== false,
+        autoDetectImpactedUnits: d.autoDetectImpactedUnits !== false,
+        autoFlagCompliance: d.autoFlagCompliance !== false,
+        autoWeeklyDigest: d.autoWeeklyDigest !== false,
+        updatedAt: toIso(d.updatedAt),
+        updatedBy: String(d.updatedBy ?? ''),
+      });
+    },
+    (err) => onError?.(extractErrorMessage(err))
+  );
+}
+
+export function subscribeToConnectors(
+  isAdmin: boolean,
+  onData: (items: ConnectorPublicConfig[]) => void,
+  onError?: (msg: string) => void
+): Unsubscribe {
+  if (!firestoreDb || !isAdmin) {
+    onData([]);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(firestoreDb, 'integrations_public', 'connectors'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData([]);
+        return;
+      }
+      const items = Array.isArray(snap.data()?.items)
+        ? (snap.data()?.items as ConnectorPublicConfig[])
+        : [];
+      onData(items);
+    },
+    (err) => onError?.(extractErrorMessage(err))
+  );
+}
+
+export function subscribeToAutomationLogs(
+  isAdmin: boolean,
+  onData: (items: AutomationLogEntry[]) => void,
+  onError?: (msg: string) => void
+): Unsubscribe {
+  if (!firestoreDb || !isAdmin) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(firestoreDb, 'automation_logs'),
+    orderBy('createdAt', 'desc'),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            connectorId: String(x.connectorId ?? ''),
+            connectorName: String(x.connectorName ?? ''),
+            provider: (x.provider as AutomationLogEntry['provider']) ?? 'generic_webhook',
+            event: String(x.event ?? ''),
+            status: (x.status as AutomationLogEntry['status']) ?? 'sent',
+            detail: String(x.detail ?? ''),
+            requestDisplayId: (x.requestDisplayId as string | null) ?? null,
+            createdAt: toIso(x.createdAt),
+          };
+        })
+      );
+    },
+    (err) => onError?.(extractErrorMessage(err))
+  );
+}
+
 export function subscribeToUserProfiles(
   isSuperAdmin: boolean,
   onData: (items: UserProfile[]) => void,
@@ -554,4 +648,41 @@ export const api = {
       'vrpSeedPortalData',
       { mode }
     ),
+  configureAiSettings: (payload: Omit<AiSettings, 'updatedAt' | 'updatedBy'>) =>
+    callFn<typeof payload, AiSettings>('vrpConfigureAiSettings', payload),
+  upsertConnector: (payload: unknown) =>
+    callFn<unknown, { connector: ConnectorPublicConfig }>(
+      'vrpUpsertConnector',
+      payload
+    ),
+  deleteConnector: (connectorId: string) =>
+    callFn<{ connectorId: string }, { ok: boolean }>(
+      'vrpDeleteConnector',
+      { connectorId }
+    ),
+  testConnector: (connectorId: string) =>
+    callFn<
+      { connectorId: string },
+      { ok: boolean; statusCode: number; detail: string }
+    >('vrpTestConnector', { connectorId }),
+  bulkImportRequests: (payload: unknown) =>
+    callFn<unknown, { count: number; displayIds: string[] }>(
+      'vrpBulkImportRequests',
+      payload
+    ),
+  importGoogleDoc: (payload: unknown) =>
+    callFn<
+      unknown,
+      { ok: boolean; target: string; title: string; chars: number }
+    >('vrpImportGoogleDoc', payload),
+  runAutomationSweep: () =>
+    callFn<
+      Record<string, never>,
+      {
+        openCount: number;
+        staleCount: number;
+        pendingUnits: string[];
+        summary: string;
+      }
+    >('vrpRunAutomationSweep', {}),
 };

@@ -108,7 +108,7 @@ export function PortalShell() {
     },
     { key: 'vision', label: 'Vision & Priorities', icon: Compass },
     { key: 'product', label: 'Product Hub', icon: BookOpen },
-    { key: 'intake', label: 'Intake & Forms', icon: FileSpreadsheet },
+    { key: 'intake', label: 'AI & Tools', icon: FileSpreadsheet },
     {
       key: 'notifications',
       label: 'Notifications',
@@ -152,15 +152,16 @@ export function PortalShell() {
       ],
     },
     intake: {
-      title: 'Request Intake & Google Forms Bridge',
+      title: 'Firebase AI Studio, Connected Tools & Automations',
       subtitle:
-        'Submit in-portal or route Google Forms via SHA-256 authenticated webhook with instant AI scoring.',
+        'Configure Firebase AI models, sync Google Chat, Excel, Google Docs, Sheets, Slack, Teams, Forms, and scheduled sweeps.',
       kpis: [
-        { label: 'Intake logs', value: state.intakeLogs.length },
+        { label: 'AI model', value: state.aiSettings.model },
         {
-          label: 'Webhook secret',
-          value: state.intakeSettings.hasSecret ? 'Configured' : 'Not set',
+          label: 'Active tools',
+          value: state.connectors.filter((c) => c.enabled).length,
         },
+        { label: 'Automation runs', value: state.automationLogs.length },
       ],
     },
     notifications: {
@@ -741,6 +742,9 @@ export function PortalShell() {
           <RequestsTab
             requests={state.requests}
             prds={state.prds}
+            roadmap={state.roadmap}
+            vision={state.vision}
+            aiSettings={state.aiSettings}
             persona={state.persona}
             isAdmin={state.isAdmin}
             isLive={state.isLive}
@@ -764,6 +768,7 @@ export function PortalShell() {
             onToggleWatch={state.toggleWatch}
             onRespondUnit={state.respondUnitImpact}
             onRescore={state.rescoreRequest}
+            onDraftPrd={state.upsertPrd}
             onError={state.reportError}
           />
         )}
@@ -783,6 +788,8 @@ export function PortalShell() {
             roadmap={state.roadmap}
             framework={state.framework}
             requests={state.requests}
+            aiSettings={state.aiSettings}
+            isLive={state.isLive}
             isAdmin={state.isAdmin}
             onUpsertPrd={state.upsertPrd}
             onIngestRoadmap={state.ingestRoadmap}
@@ -795,11 +802,26 @@ export function PortalShell() {
           <IntakeTab
             intakeSettings={state.intakeSettings}
             intakeLogs={state.intakeLogs}
+            aiSettings={state.aiSettings}
+            connectors={state.connectors}
+            automationLogs={state.automationLogs}
+            requests={state.requests}
+            roadmap={state.roadmap}
+            vision={state.vision}
+            isAdmin={state.isAdmin}
             isSuperAdmin={state.isSuperAdmin}
             isLive={state.isLive}
             onOpenSubmitModal={() => setSubmitOpen(true)}
             onSimulateGoogleForm={state.createRequest}
             onConfigureIntake={state.configureIntake}
+            onConfigureAiSettings={state.configureAiSettings}
+            onUpsertConnector={state.upsertConnector}
+            onDeleteConnector={state.deleteConnector}
+            onTestConnector={state.testConnector}
+            onBulkImportRequests={state.bulkImportRequests}
+            onImportGoogleDoc={state.importGoogleDoc}
+            onRunAutomationSweep={state.runAutomationSweep}
+            onError={state.reportError}
           />
         )}
 
@@ -832,6 +854,8 @@ export function PortalShell() {
         vision={state.vision}
         roadmap={state.roadmap}
         framework={state.framework}
+        aiSettings={state.aiSettings}
+        isLive={state.isLive}
         onSubmit={state.createRequest}
       />
 

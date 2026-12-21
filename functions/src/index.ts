@@ -5,28 +5,43 @@ import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { onRequest } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import {
   scoreRequestWithAi,
   type FrameworkContext,
   type RoadmapContextItem,
   type VisionContext,
 } from './aiEngine';
+import {
+  dispatchAutomationEvent,
+  dispatchToSingleConnector,
+  maskWebhookUrl,
+  type StoredConnectorSecret,
+} from './automations';
 import { parseRoadmapText } from './roadmapParser';
 import {
+  bulkImportRequestsSchema,
+  configureAiSettingsSchema,
   configureIntakeSettingsSchema,
   createRequestSchema,
   declineRequestSchema,
+  deleteConnectorSchema,
+  googleChatInboundSchema,
+  googleDocUrlRegex,
   googleFormWebhookSchema,
+  importGoogleDocSchema,
   ingestRoadmapSchema,
   markNotificationsReadSchema,
   rescoreRequestSchema,
   respondUnitImpactSchema,
   seedPortalSchema,
   setUserRoleSchema,
+  testConnectorSchema,
   toggleWatchSchema,
   updateDecisionFrameworkSchema,
   updateRequestSchema,
   updateVisionConfigSchema,
+  upsertConnectorSchema,
   upsertPrdSchema,
   USER_ROLES,
   withdrawRequestSchema,
@@ -104,7 +119,12 @@ function isAdminRole(role: UserRole): boolean {
 }
 
 function isSyntheticUid(uid: string): boolean {
-  return !uid || uid === 'google-form-intake' || uid.startsWith('seed-');
+  return (
+    !uid ||
+    uid === 'google-form-intake' ||
+    uid === 'google-chat-intake' ||
+    uid.startsWith('seed-')
+  );
 }
 
 function requireAuth(request: CallableRequest<unknown>) {
@@ -192,11 +212,13 @@ async function loadAiContext(): Promise<{
   vision: VisionContext;
   roadmap: RoadmapContextItem[];
   framework: FrameworkContext;
+  model: string;
 }> {
-  const [visionSnap, roadmapSnap, frameworkSnap] = await Promise.all([
+  const [visionSnap, roadmapSnap, frameworkSnap, aiSnap] = await Promise.all([
     db.collection('vision_config').doc('active').get(),
     db.collection('roadmap_items').limit(50).get(),
     db.collection('decision_framework').doc('active').get(),
+    db.collection('integrations_public').doc('ai_settings').get(),
   ]);
 
   const vision = visionSnap.exists
@@ -208,8 +230,12 @@ async function loadAiContext(): Promise<{
   const framework = frameworkSnap.exists
     ? (frameworkSnap.data() as FrameworkContext)
     : SEED_FRAMEWORK_DOC;
+  const model =
+    aiSnap.exists && typeof aiSnap.data()?.model === 'string'
+      ? String(aiSnap.data()?.model)
+      : 'gemini-2.5-flash';
 
-  return { vision, roadmap, framework };
+  return { vision, roadmap, framework, model };
 }
 
 async function notifyUnitLeads(
@@ -371,7 +397,7 @@ export const vrpCreateRequest = onCall(async (request) => {
   const caller = requireAuth(request);
   const input = parseOrThrow(createRequestSchema, request.data);
 
-  const { vision, roadmap, framework } = await loadAiContext();
+  const { vision, roadmap, framework, model } = await loadAiContext();
   const aiAssessment = await scoreRequestWithAi(
     {
       title: input.title,
@@ -382,7 +408,8 @@ export const vrpCreateRequest = onCall(async (request) => {
     },
     vision,
     roadmap,
-    framework
+    framework,
+    { model }
   );
 
   const impactedUnitNames = Array.from(
@@ -480,12 +507,27 @@ export const vrpCreateRequest = onCall(async (request) => {
     return { id: reqRef.id, displayId };
   });
 
-  await notifyUnitLeads(
-    impactedUnitNames,
-    created.id,
-    created.displayId,
-    input.title
-  );
+  await Promise.all([
+    notifyUnitLeads(
+      impactedUnitNames,
+      created.id,
+      created.displayId,
+      input.title
+    ),
+    dispatchAutomationEvent(db, 'request.created', {
+      displayId: created.displayId,
+      title: input.title,
+      team: input.team,
+      status: 'Submitted',
+      timing: 'Not estimated',
+      nextReview: 'Next weekly triage',
+      aiScore: aiAssessment.alignmentScore,
+      summary: `Submitted by ${caller.displayName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
+      requesterName: caller.displayName,
+      impactedUnits: impactedUnitNames,
+      complianceCheck: aiAssessment.complianceRisk,
+    }),
+  ]);
 
   return {
     id: created.id,
@@ -713,6 +755,19 @@ export const vrpUpdateRequest = onCall(async (request) => {
     return {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
+      team: String(existing.team ?? 'Ops'),
+      timingLabel:
+        effectiveTimingType === 'not_estimated'
+          ? 'Not estimated'
+          : `${effectiveTimingType === 'committed' ? 'Committed: ' : 'Estimate: '}${effectiveTimingLabel ?? ''}`,
+      nextReview: effectiveNextReview,
+      aiScore:
+        typeof existing.aiAssessment?.alignmentScore === 'number'
+          ? (existing.aiAssessment.alignmentScore as number)
+          : null,
+      impactedUnits: nextImpactedNames,
+      complianceCheck: input.complianceCheck,
+      requesterName: String(existing.requesterName ?? ''),
       watchers: Array.isArray(existing.watchers)
         ? (existing.watchers as string[])
         : [],
@@ -744,6 +799,24 @@ export const vrpUpdateRequest = onCall(async (request) => {
           result.title
         )
       : Promise.resolve(),
+    dispatchAutomationEvent(
+      db,
+      input.status === 'Declined' ? 'request.declined' : 'request.updated',
+      {
+        displayId: result.displayId,
+        title: result.title,
+        team: result.team,
+        status: input.status,
+        timing: result.timingLabel,
+        nextReview: result.nextReview,
+        aiScore: result.aiScore,
+        summary: input.reason,
+        actorName: caller.displayName,
+        requesterName: result.requesterName,
+        impactedUnits: result.impactedUnits,
+        complianceCheck: result.complianceCheck,
+      }
+    ),
   ]);
 
   return { ok: true };
@@ -806,21 +879,39 @@ export const vrpDeclineRequest = onCall(async (request) => {
     return {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
+      team: String(existing.team ?? 'Ops'),
+      requesterName: String(existing.requesterName ?? ''),
+      impactedUnits: Array.isArray(existing.impactedUnitNames)
+        ? (existing.impactedUnitNames as string[])
+        : [],
       watchers: Array.isArray(existing.watchers)
         ? (existing.watchers as string[])
         : [],
     };
   });
 
-  await notifyWatchers(
-    info.watchers,
-    caller.uid,
-    'declined',
-    input.requestId,
-    info.displayId,
-    info.title,
-    `${info.displayId} was declined: ${input.reason}`
-  );
+  await Promise.all([
+    notifyWatchers(
+      info.watchers,
+      caller.uid,
+      'declined',
+      input.requestId,
+      info.displayId,
+      info.title,
+      `${info.displayId} was declined: ${input.reason}`
+    ),
+    dispatchAutomationEvent(db, 'request.declined', {
+      displayId: info.displayId,
+      title: info.title,
+      team: info.team,
+      status: 'Declined',
+      timing: 'Not estimated',
+      summary: `Declined: ${input.reason}`,
+      actorName: caller.displayName,
+      requesterName: info.requesterName,
+      impactedUnits: info.impactedUnits,
+    }),
+  ]);
 
   return { ok: true };
 });
@@ -838,13 +929,15 @@ export const vrpWithdrawRequest = onCall(async (request) => {
     const existing = snap.data()!;
 
     const isOwner = existing.requesterUid === caller.uid;
-    const isAdminWithdrawingGoogleForm =
-      isAdminRole(caller.role) && existing.requesterUid === 'google-form-intake';
+    const isAdminWithdrawingExternalIntake =
+      isAdminRole(caller.role) &&
+      (existing.requesterUid === 'google-form-intake' ||
+        existing.requesterUid === 'google-chat-intake');
 
-    if (!isOwner && !isAdminWithdrawingGoogleForm) {
+    if (!isOwner && !isAdminWithdrawingExternalIntake) {
       throw new HttpsError(
         'permission-denied',
-        'Only the original requester (or a Product Admin for Google Form submissions) can withdraw this request.'
+        'Only the original requester (or a Product Admin for Form/Chat submissions) can withdraw this request.'
       );
     }
 
@@ -857,8 +950,8 @@ export const vrpWithdrawRequest = onCall(async (request) => {
 
     const reasonText =
       input.reason ??
-      (isAdminWithdrawingGoogleForm && !isOwner
-        ? 'Withdrawn on behalf of Google Form requester.'
+      (isAdminWithdrawingExternalIntake && !isOwner
+        ? 'Withdrawn on behalf of external Form/Chat requester.'
         : 'Requester confirmed this work is no longer needed.');
     const nowTs = FieldValue.serverTimestamp();
 
@@ -868,7 +961,7 @@ export const vrpWithdrawRequest = onCall(async (request) => {
       timingLabel: null,
       timingEndDate: null,
       nextReview: null,
-      latestUpdate: isAdminWithdrawingGoogleForm && !isOwner
+      latestUpdate: isAdminWithdrawingExternalIntake && !isOwner
         ? `Withdrawn (on behalf of requester): ${reasonText}`
         : `Withdrawn by requester: ${reasonText}`,
       latestUpdateAt: nowTs,
@@ -895,6 +988,8 @@ export const vrpWithdrawRequest = onCall(async (request) => {
     return {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
+      team: String(existing.team ?? 'Ops'),
+      requesterName: String(existing.requesterName ?? ''),
       watchers: Array.isArray(existing.watchers)
         ? (existing.watchers as string[])
         : [],
@@ -902,15 +997,27 @@ export const vrpWithdrawRequest = onCall(async (request) => {
     };
   });
 
-  await notifyWatchers(
-    info.watchers,
-    caller.uid,
-    'withdrawn',
-    input.requestId,
-    info.displayId,
-    info.title,
-    `${info.displayId} was withdrawn: ${info.reasonText}`
-  );
+  await Promise.all([
+    notifyWatchers(
+      info.watchers,
+      caller.uid,
+      'withdrawn',
+      input.requestId,
+      info.displayId,
+      info.title,
+      `${info.displayId} was withdrawn: ${info.reasonText}`
+    ),
+    dispatchAutomationEvent(db, 'request.withdrawn', {
+      displayId: info.displayId,
+      title: info.title,
+      team: info.team,
+      status: 'Withdrawn',
+      timing: 'Not estimated',
+      summary: `Withdrawn: ${info.reasonText}`,
+      actorName: caller.displayName,
+      requesterName: info.requesterName,
+    }),
+  ]);
 
   return { ok: true };
 });
@@ -1073,6 +1180,8 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
     return {
       displayId: String(existing.displayId ?? input.requestId),
       title: String(existing.title ?? ''),
+      team: String(existing.team ?? 'Ops'),
+      status: String(existing.status ?? 'Under review'),
       watchers: Array.isArray(existing.watchers)
         ? (existing.watchers as string[])
         : [],
@@ -1080,15 +1189,27 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
     };
   });
 
-  await notifyWatchers(
-    info.watchers,
-    caller.uid,
-    'unit_confirmed',
-    input.requestId,
-    info.displayId,
-    info.title,
-    `${input.unit} Unit Lead ${input.decision} ${info.displayId}: ${info.reasonText}`
-  );
+  await Promise.all([
+    notifyWatchers(
+      info.watchers,
+      caller.uid,
+      'unit_confirmed',
+      input.requestId,
+      info.displayId,
+      info.title,
+      `${input.unit} Unit Lead ${input.decision} ${info.displayId}: ${info.reasonText}`
+    ),
+    dispatchAutomationEvent(db, 'unit.impact_responded', {
+      displayId: info.displayId,
+      title: info.title,
+      team: info.team,
+      status: info.status,
+      timing: `${input.unit} Unit: ${input.decision}`,
+      summary: `${input.unit} Unit Lead (${caller.displayName}) ${input.decision}: ${info.reasonText}`,
+      actorName: caller.displayName,
+      impactedUnits: [input.unit],
+    }),
+  ]);
 
   return { ok: true };
 });
@@ -1102,7 +1223,7 @@ export const vrpRescoreRequest = onCall(async (request) => {
   if (!snap.exists) throw new HttpsError('not-found', 'Request not found.');
   const existing = snap.data()!;
 
-  const { vision, roadmap, framework } = await loadAiContext();
+  const { vision, roadmap, framework, model } = await loadAiContext();
   const aiAssessment = await scoreRequestWithAi(
     {
       title: String(existing.title),
@@ -1115,7 +1236,8 @@ export const vrpRescoreRequest = onCall(async (request) => {
     },
     vision,
     roadmap,
-    framework
+    framework,
+    { model }
   );
 
   const nowTs = FieldValue.serverTimestamp();
@@ -1561,7 +1683,7 @@ export const vrpGoogleFormWebhook = onRequest(async (req, res) => {
     }
   }
 
-  const { vision, roadmap, framework } = await loadAiContext();
+  const { vision, roadmap, framework, model } = await loadAiContext();
   const aiAssessment = await scoreRequestWithAi(
     {
       title: input.title,
@@ -1572,7 +1694,8 @@ export const vrpGoogleFormWebhook = onRequest(async (req, res) => {
     },
     vision,
     roadmap,
-    framework
+    framework,
+    { model }
   );
 
   const impactedUnitNames = Array.from(
@@ -1665,16 +1788,769 @@ export const vrpGoogleFormWebhook = onRequest(async (req, res) => {
     return { id: reqRef.id, displayId };
   });
 
-  await notifyUnitLeads(
-    impactedUnitNames,
-    created.id,
-    created.displayId,
-    input.title
-  );
+  await Promise.all([
+    notifyUnitLeads(
+      impactedUnitNames,
+      created.id,
+      created.displayId,
+      input.title
+    ),
+    dispatchAutomationEvent(db, 'request.created', {
+      displayId: created.displayId,
+      title: input.title,
+      team: input.team,
+      status: 'Submitted',
+      timing: 'Not estimated',
+      nextReview: 'Next weekly triage',
+      aiScore: aiAssessment.alignmentScore,
+      summary: `Google Form submission by ${input.requesterName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
+      requesterName: input.requesterName,
+      impactedUnits: impactedUnitNames,
+      complianceCheck: aiAssessment.complianceRisk,
+    }),
+  ]);
 
   res.status(201).json({
     id: created.id,
     displayId: created.displayId,
     aiAssessment,
+  });
+});
+
+// ─── AI Settings, Tool Connectors, Excel/Docs Import & Automated Sweeps ────────
+
+export const vrpConfigureAiSettings = onCall(async (request) => {
+  const caller = requireSuperAdmin(request);
+  const input = parseOrThrow(configureAiSettingsSchema, request.data);
+
+  const payload = {
+    ...input,
+    updatedAt: new Date().toISOString(),
+    updatedBy: caller.displayName,
+  };
+
+  await db
+    .collection('integrations_public')
+    .doc('ai_settings')
+    .set(payload);
+
+  return payload;
+});
+
+export const vrpUpsertConnector = onCall(async (request) => {
+  requireSuperAdmin(request);
+  const input = parseOrThrow(upsertConnectorSchema, request.data);
+
+  const secretsRef = db.collection('meta').doc('integrations_secrets');
+  const publicRef = db.collection('integrations_public').doc('connectors');
+  const nowIso = new Date().toISOString();
+
+  const savedPublic = await db.runTransaction(async (tx) => {
+    const [secretSnap, pubSnap] = await Promise.all([
+      tx.get(secretsRef),
+      tx.get(publicRef),
+    ]);
+
+    const secretItems = secretSnap.exists
+      ? ((secretSnap.data()?.items ?? []) as StoredConnectorSecret[])
+      : [];
+    const pubItems = pubSnap.exists
+      ? ((pubSnap.data()?.items ?? []) as Array<Record<string, unknown>>)
+      : [];
+
+    const id = input.id || `conn-${crypto.randomBytes(6).toString('hex')}`;
+    const existingSecret = secretItems.find((c) => c.id === id);
+    const existingPub = pubItems.find((c) => c.id === id);
+
+    const webhookUrl = input.webhookUrl ?? existingSecret?.webhookUrl;
+    if (!webhookUrl) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Webhook URL is required for a new connector.'
+      );
+    }
+
+    const signingSecret =
+      input.signingSecret !== undefined
+        ? input.signingSecret
+        : existingSecret?.signingSecret ?? null;
+
+    const secretRecord: StoredConnectorSecret = {
+      id,
+      name: input.name,
+      provider: input.provider,
+      enabled: input.enabled,
+      webhookUrl,
+      signingSecret,
+      events: input.events,
+      teamFilter: input.teamFilter,
+    };
+
+    const publicRecord = {
+      id,
+      name: input.name,
+      provider: input.provider,
+      enabled: input.enabled,
+      maskedUrl: maskWebhookUrl(webhookUrl),
+      events: input.events,
+      teamFilter: input.teamFilter,
+      hasSigningSecret: Boolean(signingSecret),
+      lastStatus: (existingPub?.lastStatus as string) || 'never',
+      lastDispatchedAt: (existingPub?.lastDispatchedAt as string | null) ?? null,
+      updatedAt: nowIso,
+    };
+
+    const nextSecrets = existingSecret
+      ? secretItems.map((c) => (c.id === id ? secretRecord : c))
+      : [secretRecord, ...secretItems];
+    const nextPubs = existingPub
+      ? pubItems.map((c) => (c.id === id ? publicRecord : c))
+      : [publicRecord, ...pubItems];
+
+    tx.set(secretsRef, { items: nextSecrets, updatedAt: nowIso });
+    tx.set(publicRef, { items: nextPubs, updatedAt: nowIso });
+
+    return publicRecord;
+  });
+
+  return { connector: savedPublic };
+});
+
+export const vrpDeleteConnector = onCall(async (request) => {
+  requireSuperAdmin(request);
+  const input = parseOrThrow(deleteConnectorSchema, request.data);
+
+  const secretsRef = db.collection('meta').doc('integrations_secrets');
+  const publicRef = db.collection('integrations_public').doc('connectors');
+  const nowIso = new Date().toISOString();
+
+  await db.runTransaction(async (tx) => {
+    const [secretSnap, pubSnap] = await Promise.all([
+      tx.get(secretsRef),
+      tx.get(publicRef),
+    ]);
+    const secretItems = secretSnap.exists
+      ? ((secretSnap.data()?.items ?? []) as StoredConnectorSecret[])
+      : [];
+    const pubItems = pubSnap.exists
+      ? ((pubSnap.data()?.items ?? []) as Array<Record<string, unknown>>)
+      : [];
+
+    tx.set(secretsRef, {
+      items: secretItems.filter((c) => c.id !== input.connectorId),
+      updatedAt: nowIso,
+    });
+    tx.set(publicRef, {
+      items: pubItems.filter((c) => c.id !== input.connectorId),
+      updatedAt: nowIso,
+    });
+  });
+
+  return { ok: true };
+});
+
+export const vrpTestConnector = onCall(async (request) => {
+  const caller = requireSuperAdmin(request);
+  const input = parseOrThrow(testConnectorSchema, request.data);
+
+  const secretSnap = await db
+    .collection('meta')
+    .doc('integrations_secrets')
+    .get();
+  const items = secretSnap.exists
+    ? ((secretSnap.data()?.items ?? []) as StoredConnectorSecret[])
+    : [];
+  const connector = items.find((c) => c.id === input.connectorId);
+
+  if (!connector) {
+    throw new HttpsError('not-found', 'Connector not found.');
+  }
+
+  return dispatchToSingleConnector(db, connector, 'request.updated', {
+    displayId: 'REQ-TEST',
+    title: 'VitaraRequestPortal Automated Connector Test',
+    team: 'Product Committee',
+    status: 'Planned',
+    timing: 'Committed: Live Test',
+    aiScore: 92,
+    summary: `Automation test triggered by ${caller.displayName}. Your ${connector.provider} integration is live and receiving events.`,
+    actorName: caller.displayName,
+    requesterName: caller.displayName,
+    impactedUnits: ['Ops', 'Finance'],
+  });
+});
+
+export const vrpBulkImportRequests = onCall(async (request) => {
+  const caller = requireAdmin(request);
+  const input = parseOrThrow(bulkImportRequestsSchema, request.data);
+
+  const { vision, roadmap, framework, model } = await loadAiContext();
+  const createdIds: string[] = [];
+
+  for (const row of input.rows) {
+    const aiAssessment = await scoreRequestWithAi(
+      {
+        title: row.title,
+        problem: row.problem,
+        team: row.team,
+        priority: row.priority,
+        requestedImpactedUnits: [row.team],
+      },
+      vision,
+      roadmap,
+      framework,
+      { model }
+    );
+
+    const impactedUnitNames = Array.from(
+      new Set<TeamName>([row.team, ...aiAssessment.impactedUnits])
+    ).slice(0, MAX_IMPACTED_UNITS);
+
+    const impactedUnits = impactedUnitNames.map((unit) => ({
+      unit,
+      status: 'pending' as const,
+      leadName: null,
+      leadUid: null,
+      note: null,
+      updatedAt: null,
+    }));
+
+    const reqRef = db.collection('requests').doc();
+    const counterRef = db.collection('meta').doc('counters');
+    const historyRef = reqRef.collection('history').doc();
+    const intakeRef = db.collection('intake_logs').doc();
+
+    const created = await db.runTransaction(async (tx) => {
+      const counterSnap = await tx.get(counterRef);
+      const currentNext = counterSnap.exists
+        ? Number(counterSnap.data()?.nextRequestNumber ?? MIN_REQUEST_SEQ)
+        : MIN_REQUEST_SEQ;
+      const seq =
+        Number.isFinite(currentNext) && currentNext >= MIN_REQUEST_SEQ
+          ? currentNext
+          : MIN_REQUEST_SEQ;
+      const displayId = `REQ-${String(seq).padStart(3, '0')}`;
+      tx.set(counterRef, { nextRequestNumber: seq + 1 }, { merge: true });
+
+      const nowTs = FieldValue.serverTimestamp();
+      tx.set(reqRef, {
+        displayId,
+        title: row.title,
+        problem: row.problem,
+        team: row.team,
+        requesterUid: caller.uid,
+        requesterName: row.requesterName,
+        source: input.sourceLabel,
+        status: 'Submitted',
+        priority: row.priority,
+        roadmapLink: aiAssessment.roadmapOverlap,
+        timingType: 'not_estimated',
+        timingLabel: null,
+        timingEndDate: null,
+        nextReview: 'Next weekly triage',
+        complianceCheck: aiAssessment.complianceRisk,
+        complianceNote: aiAssessment.complianceHint,
+        visibility: row.visibility,
+        latestUpdate: `Imported from ${input.sourceLabel}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
+        latestUpdateAt: nowTs,
+        latestUpdateBy: caller.displayName,
+        createdAt: nowTs,
+        updatedAt: nowTs,
+        aiAssessment,
+        impactedUnits,
+        impactedUnitNames,
+        watchers: [caller.uid],
+        linkedPrdIds: [],
+        linkedRoadmapId: null,
+      });
+
+      tx.set(historyRef, {
+        type: 'created',
+        actorUid: caller.uid,
+        actorName: caller.displayName,
+        actorRole: caller.role,
+        reason: `Bulk imported from ${input.sourceLabel}`,
+        changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+        createdAt: nowTs,
+      });
+
+      tx.set(intakeRef, {
+        source: 'Portal',
+        displayId,
+        title: row.title,
+        team: row.team,
+        requesterName: row.requesterName,
+        aiScore: aiAssessment.alignmentScore,
+        status: 'accepted',
+        createdAt: nowTs,
+      });
+
+      return { id: reqRef.id, displayId };
+    });
+
+    createdIds.push(created.displayId);
+    await notifyUnitLeads(
+      impactedUnitNames,
+      created.id,
+      created.displayId,
+      row.title
+    );
+  }
+
+  await db.collection('automation_logs').doc().set({
+    connectorId: 'excel_import',
+    connectorName: input.sourceLabel,
+    provider: 'excel_import',
+    event: 'bulk.import',
+    status: 'sent',
+    detail: `Imported & AI-scored ${createdIds.length} request(s): ${createdIds.slice(0, 5).join(', ')}`,
+    requestDisplayId: createdIds[0] ?? null,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  return { count: createdIds.length, displayIds: createdIds };
+});
+
+export const vrpImportGoogleDoc = onCall(async (request) => {
+  const caller = requireAdmin(request);
+  const input = parseOrThrow(importGoogleDocSchema, request.data);
+
+  const match = input.docUrl.match(googleDocUrlRegex);
+  const docId = match?.[1];
+  if (!docId) {
+    throw new HttpsError('invalid-argument', 'Invalid Google Doc ID.');
+  }
+
+  const exportUrl = `https://docs.google.com/document/d/${encodeURIComponent(docId)}/export?format=txt`;
+  let rawText = '';
+
+  try {
+    const res = await fetch(exportUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(12000),
+    });
+    const body = await res.text();
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+
+    if (
+      !res.ok ||
+      contentType.includes('text/html') ||
+      /<!doctype html|<html|ServiceLogin|accounts\.google\.com/i.test(body.slice(0, 500))
+    ) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Could not export this Google Doc directly (it may be restricted to signed-in Workspace users). Set link access to "Anyone with the link can view", or paste/upload the exported .txt/.md content.'
+      );
+    }
+    rawText = body.replace(/^\uFEFF/, '').trim().slice(0, 25000);
+  } catch (err) {
+    if (err instanceof HttpsError) throw err;
+    throw new HttpsError(
+      'unavailable',
+      'Timed out fetching Google Doc export. Verify sharing permissions and retry.'
+    );
+  }
+
+  if (rawText.length < 15) {
+    throw new HttpsError(
+      'invalid-argument',
+      'The exported Google Doc appears empty.'
+    );
+  }
+
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const inferredTitle =
+    input.titleOverride?.trim() ||
+    lines[0]?.replace(/^#+\s*/, '').slice(0, 120) ||
+    `Google Doc ${docId.slice(0, 8)}`;
+
+  const nowIso = new Date().toISOString();
+
+  if (input.target === 'vision') {
+    const existingSnap = await db.collection('vision_config').doc('active').get();
+    const existing = existingSnap.exists
+      ? (existingSnap.data() as Record<string, unknown>)
+      : SEED_VISION_DOC;
+
+    await db
+      .collection('vision_config')
+      .doc('active')
+      .set(
+        {
+          ...existing,
+          documentTitle: inferredTitle,
+          documentContent: rawText.slice(0, 20000),
+          externalDocUrl: input.docUrl,
+          updatedAt: nowIso,
+          updatedBy: caller.displayName,
+        },
+        { merge: true }
+      );
+  } else if (input.target === 'prd') {
+    const code =
+      input.prdCode?.trim() ||
+      `PRD-${docId.slice(0, 5).toUpperCase()}`;
+    await db.collection('product_prds').doc().set({
+      code,
+      title: inferredTitle,
+      ownerTeam: input.ownerTeam,
+      status: 'Draft',
+      summary: lines.slice(1, 3).join(' ').slice(0, 500) || inferredTitle,
+      content: rawText,
+      externalUrl: input.docUrl,
+      linkedRequestIds: [],
+      updatedAt: nowIso,
+      updatedBy: caller.displayName,
+    });
+  } else {
+    const parsedItems = parseRoadmapText(rawText, `Google Doc: ${inferredTitle}`);
+    if (parsedItems.length === 0) {
+      throw new HttpsError(
+        'invalid-argument',
+        'No bulleted or CSV roadmap items were found in that Google Doc.'
+      );
+    }
+    const batch = db.batch();
+    for (const item of parsedItems.slice(0, 50)) {
+      batch.set(db.collection('roadmap_items').doc(), {
+        ...item,
+        linkedRequestIds: [],
+      });
+    }
+    await batch.commit();
+  }
+
+  await db.collection('automation_logs').doc().set({
+    connectorId: 'google_docs_import',
+    connectorName: inferredTitle,
+    provider: 'google_docs_import',
+    event: `gdoc.import.${input.target}`,
+    status: 'sent',
+    detail: `Imported "${inferredTitle}" (${rawText.length} chars) into ${input.target}.`,
+    requestDisplayId: null,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  return {
+    ok: true,
+    target: input.target,
+    title: inferredTitle,
+    chars: rawText.length,
+  };
+});
+
+async function executeStalenessSweep(actorName: string) {
+  const openStatuses = ['Submitted', 'Under review', 'Backlog', 'Planned', 'In progress'];
+  const snap = await db
+    .collection('requests')
+    .where('status', 'in', openStatuses)
+    .limit(200)
+    .get();
+
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const staleList: Array<{ displayId: string; title: string; team: string }> = [];
+  const pendingUnitSet = new Set<string>();
+
+  for (const doc of snap.docs) {
+    const d = doc.data();
+    const timingType = String(d.timingType ?? 'not_estimated');
+    const timingEndDate = (d.timingEndDate as string | null) ?? null;
+    const nextReview = (d.nextReview as string | null) ?? null;
+    const status = String(d.status ?? '');
+
+    const datePassed =
+      timingType !== 'not_estimated' &&
+      Boolean(timingEndDate) &&
+      timingEndDate! < todayUtc;
+    const missingTiming =
+      timingType === 'not_estimated' &&
+      !nextReview?.trim() &&
+      ['Backlog', 'Planned', 'In progress'].includes(status);
+
+    if (datePassed || missingTiming) {
+      staleList.push({
+        displayId: String(d.displayId ?? doc.id),
+        title: String(d.title ?? ''),
+        team: String(d.team ?? 'Ops'),
+      });
+    }
+
+    const impacted = Array.isArray(d.impactedUnits)
+      ? (d.impactedUnits as Array<{ unit?: string; status?: string }>)
+      : [];
+    for (const u of impacted) {
+      if (u.status === 'pending' && u.unit) {
+        pendingUnitSet.add(u.unit);
+      }
+    }
+  }
+
+  const summary =
+    staleList.length === 0
+      ? `All ${snap.size} open requests have current estimates or next review cycles. Pending Unit checks: ${Array.from(pendingUnitSet).join(', ') || 'None'}.`
+      : `${staleList.length} open request(s) need timing updates (${staleList
+          .slice(0, 5)
+          .map((s) => s.displayId)
+          .join(', ')}). Pending Unit Lead checks: ${Array.from(pendingUnitSet).join(', ') || 'None'}.`;
+
+  await dispatchAutomationEvent(db, 'digest.stale_requests', {
+    displayId: null,
+    title: 'VitaraRequestPortal Automated Staleness & Alignment Digest',
+    team: 'Product Committee',
+    status: `${snap.size} Open`,
+    timing: `${staleList.length} Need Update`,
+    summary,
+    actorName,
+    impactedUnits: Array.from(pendingUnitSet),
+  });
+
+  await db.collection('automation_logs').doc().set({
+    connectorId: 'scheduled_sweep',
+    connectorName: 'Automated Staleness & Unit-Lead Sweep',
+    provider: 'scheduled_sweep',
+    event: 'digest.stale_requests',
+    status: 'sent',
+    detail: summary.slice(0, 400),
+    requestDisplayId: staleList[0]?.displayId ?? null,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  return {
+    openCount: snap.size,
+    staleCount: staleList.length,
+    pendingUnits: Array.from(pendingUnitSet),
+    summary,
+  };
+}
+
+export const vrpRunAutomationSweep = onCall(async (request) => {
+  const caller = requireAdmin(request);
+  return executeStalenessSweep(caller.displayName);
+});
+
+export const vrpScheduledStalenessSweep = onSchedule(
+  {
+    schedule: 'every monday 09:00',
+    timeZone: 'Africa/Accra',
+    region: 'us-central1',
+  },
+  async () => {
+    await executeStalenessSweep('Scheduled Monday Sweep');
+  }
+);
+
+export const vrpGoogleChatWebhook = onRequest(async (req, res) => {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const provided =
+    req.header('x-vitara-chat-secret') ??
+    req.header('x-vitara-intake-secret') ??
+    '';
+  if (!provided) {
+    res.status(401).json({ error: 'Missing X-Vitara-Chat-Secret header' });
+    return;
+  }
+
+  const intakeConfigSnap = await db.collection('meta').doc('intake_config').get();
+  const storedHash = intakeConfigSnap.exists
+    ? (intakeConfigSnap.data()?.webhookSecretHash as string | undefined)
+    : undefined;
+  const envSecret = process.env.GOOGLE_FORM_WEBHOOK_SECRET;
+  const providedHash = crypto.createHash('sha256').update(provided).digest('hex');
+  const expectedHash = storedHash
+    ? storedHash
+    : envSecret
+      ? crypto.createHash('sha256').update(envSecret).digest('hex')
+      : null;
+
+  if (!expectedHash) {
+    res.status(503).json({
+      error: 'Webhook secret not configured yet by Super Admin.',
+    });
+    return;
+  }
+
+  const a = Buffer.from(providedHash, 'utf8');
+  const b = Buffer.from(expectedHash, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    res.status(403).json({ error: 'Invalid Google Chat webhook secret' });
+    return;
+  }
+
+  const parsed = googleChatInboundSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid Google Chat event payload' });
+    return;
+  }
+
+  const rawText = (
+    parsed.data.message?.argumentText ||
+    parsed.data.message?.text ||
+    parsed.data.text ||
+    ''
+  ).trim();
+  const senderName = (
+    parsed.data.message?.sender?.displayName ||
+    parsed.data.senderName ||
+    'Google Chat User'
+  ).slice(0, 80);
+
+  const statusMatch = rawText.match(/^status\s+([A-Z]+-?\d+)/i);
+  if (statusMatch) {
+    const queryId = statusMatch[1].toUpperCase();
+    const snap = await db
+      .collection('requests')
+      .where('displayId', '==', queryId)
+      .limit(1)
+      .get();
+    if (snap.empty) {
+      res.status(200).json({
+        text: `No request found with ID *${queryId}*. Check https://vitararequestportal.web.app`,
+      });
+      return;
+    }
+    const d = snap.docs[0].data();
+    const timing =
+      d.timingType === 'not_estimated'
+        ? `Not estimated (Next review: ${d.nextReview || 'TBD'})`
+        : `${d.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${d.timingLabel}`;
+    res.status(200).json({
+      text: `*${d.displayId}* — ${d.title}\n• Status: *${d.status}*\n• Timing: ${timing}\n• AI Score: ${d.aiAssessment?.alignmentScore ?? '—'}/100\n• Latest: ${d.latestUpdate}`,
+    });
+    return;
+  }
+
+  const reqMatch = rawText.match(/^\/?request\s+(.+)$/is);
+  if (reqMatch) {
+    const parts = reqMatch[1].split('|').map((p) => p.trim());
+    const teamRaw = parts.length >= 3 ? parts[0] : 'Ops';
+    const title = (parts.length >= 3 ? parts[1] : parts[0] || '').slice(0, 160);
+    const problem = (
+      parts.length >= 3 ? parts.slice(2).join(' | ') : parts[1] || title
+    ).slice(0, 3000);
+
+    if (title.length < 5 || problem.length < 10) {
+      res.status(200).json({
+        text: 'Format: `/request Ops | Short title | Detailed problem description` or `status REQ-104`',
+      });
+      return;
+    }
+
+    const team =
+      (
+        [
+          'Logistics',
+          'Finance',
+          'Ops',
+          'BD',
+          'Conservation',
+          'Product Committee',
+          'Engineering',
+          'Other',
+        ] as const
+      ).find((t) => t.toLowerCase() === teamRaw.toLowerCase()) ?? 'Ops';
+
+    const { vision, roadmap, framework, model } = await loadAiContext();
+    const aiAssessment = await scoreRequestWithAi(
+      { title, problem, team },
+      vision,
+      roadmap,
+      framework,
+      { model }
+    );
+    const impactedUnitNames = Array.from(
+      new Set<TeamName>([team, ...aiAssessment.impactedUnits])
+    ).slice(0, MAX_IMPACTED_UNITS);
+
+    const reqRef = db.collection('requests').doc();
+    const counterRef = db.collection('meta').doc('counters');
+    const created = await db.runTransaction(async (tx) => {
+      const counterSnap = await tx.get(counterRef);
+      const currentNext = counterSnap.exists
+        ? Number(counterSnap.data()?.nextRequestNumber ?? MIN_REQUEST_SEQ)
+        : MIN_REQUEST_SEQ;
+      const seq =
+        Number.isFinite(currentNext) && currentNext >= MIN_REQUEST_SEQ
+          ? currentNext
+          : MIN_REQUEST_SEQ;
+      const displayId = `REQ-${String(seq).padStart(3, '0')}`;
+      tx.set(counterRef, { nextRequestNumber: seq + 1 }, { merge: true });
+      const nowTs = FieldValue.serverTimestamp();
+      tx.set(reqRef, {
+        displayId,
+        title,
+        problem,
+        team,
+        requesterUid: 'google-chat-intake',
+        requesterName: senderName,
+        source: 'Google Chat',
+        status: 'Submitted',
+        priority: 'Not yet assigned',
+        roadmapLink: aiAssessment.roadmapOverlap,
+        timingType: 'not_estimated',
+        timingLabel: null,
+        timingEndDate: null,
+        nextReview: 'Next weekly triage',
+        complianceCheck: aiAssessment.complianceRisk,
+        complianceNote: aiAssessment.complianceHint,
+        visibility: 'team',
+        latestUpdate: `Submitted from Google Chat. AI alignment: ${aiAssessment.alignmentScore}/100.`,
+        latestUpdateAt: nowTs,
+        latestUpdateBy: senderName,
+        createdAt: nowTs,
+        updatedAt: nowTs,
+        aiAssessment,
+        impactedUnits: impactedUnitNames.map((unit) => ({
+          unit,
+          status: 'pending',
+          leadName: null,
+          leadUid: null,
+          note: null,
+          updatedAt: null,
+        })),
+        impactedUnitNames,
+        watchers: [],
+        linkedPrdIds: [],
+        linkedRoadmapId: null,
+      });
+      tx.set(reqRef.collection('history').doc(), {
+        type: 'created',
+        actorUid: 'google-chat-intake',
+        actorName: senderName,
+        actorRole: 'employee',
+        reason: 'Submitted via Google Chat command',
+        changes: [{ field: 'status', from: '—', to: 'Submitted' }],
+        createdAt: nowTs,
+      });
+      tx.set(db.collection('automation_logs').doc(), {
+        connectorId: 'google_chat_inbound',
+        connectorName: 'Google Chat Bot Command',
+        provider: 'google_chat_inbound',
+        event: 'chat.request_created',
+        status: 'sent',
+        detail: `Logged ${displayId} from Google Chat (${senderName}).`,
+        requestDisplayId: displayId,
+        createdAt: nowTs,
+      });
+      return { id: reqRef.id, displayId };
+    });
+
+    await notifyUnitLeads(impactedUnitNames, created.id, created.displayId, title);
+
+    res.status(200).json({
+      text: `Logged *${created.displayId}* (${team}) · AI Alignment: *${aiAssessment.alignmentScore}/100* (${aiAssessment.alignmentTier}). Track at https://vitararequestportal.web.app`,
+    });
+    return;
+  }
+
+  res.status(200).json({
+    text: 'VitaraRequestPortal Chat Bot commands:\n• `status REQ-104` — Check status, timing & AI score\n• `/request Ops | Title | Problem description` — Log a new request automatically',
   });
 });

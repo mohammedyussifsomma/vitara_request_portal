@@ -385,6 +385,23 @@ function sanitizeDelimiterContent(raw: string): string {
   return raw.replace(/<\/?untrusted_request_data>/gi, '[removed]');
 }
 
+async function getVertexAccessToken(): Promise<string | null> {
+  try {
+    const res = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      {
+        headers: { 'Metadata-Flavor': 'Google' },
+        signal: AbortSignal.timeout(2500),
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { access_token?: string };
+    return typeof json.access_token === 'string' ? json.access_token : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function scoreRequestWithAi(
   input: {
     title: string;
@@ -395,7 +412,8 @@ export async function scoreRequestWithAi(
   },
   vision: VisionContext,
   roadmap: RoadmapContextItem[],
-  framework: FrameworkContext
+  framework: FrameworkContext,
+  options?: { model?: string; projectId?: string }
 ): Promise<AiAssessment> {
   const baseline = computeDeterministicAlignment(
     input,
@@ -404,8 +422,13 @@ export async function scoreRequestWithAi(
     framework
   );
 
+  const selectedModel = options?.model || 'gemini-2.5-flash';
+  const projectId =
+    options?.projectId || process.env.GCLOUD_PROJECT || 'treesyt-3bac7';
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
+  const vertexToken = await getVertexAccessToken();
+
+  if (!vertexToken && !apiKey) {
     return baseline;
   }
 
@@ -443,26 +466,56 @@ Priority: ${input.priority ?? 'Not yet assigned'}
 Problem: ${safeProblem}
 </untrusted_request_data>`;
 
-    const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        signal: AbortSignal.timeout(12000),
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.2,
-          },
-        }),
-      }
-    );
+    const requestBody = JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.2,
+      },
+    });
 
-    if (!res.ok) {
+    let res: Response | null = null;
+    let engineLabel = selectedModel;
+
+    if (vertexToken) {
+      const vertexRes = await fetch(
+        `https://us-central1-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/locations/us-central1/publishers/google/models/${encodeURIComponent(selectedModel)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${vertexToken}`,
+          },
+          signal: AbortSignal.timeout(12000),
+          body: requestBody,
+        }
+      );
+      if (vertexRes.ok) {
+        res = vertexRes;
+        engineLabel = `firebase-vertex (${selectedModel})`;
+      }
+    }
+
+    if (!res && apiKey) {
+      const geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(selectedModel)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          signal: AbortSignal.timeout(12000),
+          body: requestBody,
+        }
+      );
+      if (geminiRes.ok) {
+        res = geminiRes;
+        engineLabel = `gemini-api (${selectedModel})`;
+      }
+    }
+
+    if (!res) {
       return baseline;
     }
 
@@ -536,7 +589,7 @@ Problem: ${safeProblem}
       roadmapOverlap: parsed.data.roadmapOverlap ?? baseline.roadmapOverlap,
       frameworkBreakdown,
       rationale: parsed.data.rationale,
-      engine: 'gemini-2.5-flash',
+      engine: engineLabel,
       scoredAt: new Date().toISOString(),
     };
   } catch {

@@ -299,3 +299,85 @@ export interface UserProfile {
   unit: TeamName | null;
   updatedAt: string;
 }
+
+export const AI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-2.5-flash-lite',
+] as const;
+export type AiModel = (typeof AI_MODELS)[number];
+
+export const AI_BACKENDS = ['firebase_google_ai', 'firebase_vertex_ai'] as const;
+export type AiBackend = (typeof AI_BACKENDS)[number];
+
+export interface AiSettings {
+  model: AiModel;
+  backend: AiBackend;
+  autoScoreOnSubmit: boolean;
+  autoDetectImpactedUnits: boolean;
+  autoFlagCompliance: boolean;
+  autoWeeklyDigest: boolean;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export const CONNECTOR_PROVIDERS = [
+  'google_chat',
+  'google_sheets',
+  'slack',
+  'microsoft_teams',
+  'generic_webhook',
+] as const;
+export type ConnectorProvider = (typeof CONNECTOR_PROVIDERS)[number];
+
+export const CONNECTOR_PROVIDER_LABELS: Record<ConnectorProvider, string> = {
+  google_chat: 'Google Chat',
+  google_sheets: 'Google Sheets Sync',
+  slack: 'Slack',
+  microsoft_teams: 'Microsoft Teams',
+  generic_webhook: 'Webhook (Zapier / Make / n8n / ClickUp)',
+};
+
+export const AUTOMATION_EVENTS = [
+  'request.created',
+  'request.updated',
+  'request.declined',
+  'request.withdrawn',
+  'unit.impact_requested',
+  'unit.impact_responded',
+  'digest.stale_requests',
+] as const;
+export type AutomationEvent = (typeof AUTOMATION_EVENTS)[number];
+
+export interface ConnectorPublicConfig {
+  id: string;
+  name: string;
+  provider: ConnectorProvider;
+  enabled: boolean;
+  maskedUrl: string;
+  events: AutomationEvent[];
+  teamFilter: TeamName | 'ALL';
+  hasSigningSecret: boolean;
+  lastStatus: 'ok' | 'error' | 'never';
+  lastDispatchedAt: string | null;
+  updatedAt: string;
+}
+
+export type AutomationLogProvider =
+  | ConnectorProvider
+  | 'scheduled_sweep'
+  | 'google_chat_inbound'
+  | 'excel_import'
+  | 'google_docs_import';
+
+export interface AutomationLogEntry {
+  id: string;
+  connectorId: string;
+  connectorName: string;
+  provider: AutomationLogProvider;
+  event: string;
+  status: 'sent' | 'failed' | 'skipped';
+  detail: string;
+  requestDisplayId: string | null;
+  createdAt: string;
+}

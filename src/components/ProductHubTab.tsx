@@ -10,6 +10,7 @@ import {
   Layers,
   Plus,
   Scale,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import { parseRoadmapText } from '@/domain/roadmapParser';
 import {
   ROADMAP_QUARTERS,
   TEAMS,
+  type AiSettings,
   type DecisionCriterion,
   type DecisionFramework,
   type PrdDocument,
@@ -32,13 +34,16 @@ import {
   upsertPrdSchema,
 } from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
+import { extractRoadmapWithFirebaseAi } from '@/lib/firebaseAi';
 
 interface ProductHubTabProps {
   prds: PrdDocument[];
   roadmap: RoadmapItem[];
   framework: DecisionFramework;
   requests: RequestRecord[];
+  aiSettings: AiSettings;
   isAdmin: boolean;
+  isLive: boolean;
   onUpsertPrd: (
     prd: Omit<PrdDocument, 'id' | 'updatedAt' | 'updatedBy'> & { id?: string }
   ) => Promise<void>;
@@ -62,12 +67,15 @@ export function ProductHubTab({
   roadmap,
   framework,
   requests,
+  aiSettings,
   isAdmin,
+  isLive,
   onUpsertPrd,
   onIngestRoadmap,
   onUpdateFramework,
   onJumpToRequest,
 }: ProductHubTabProps) {
+  const [aiExtracting, setAiExtracting] = useState(false);
   const [subTab, setSubTab] = useState<'prds' | 'roadmap' | 'framework'>(
     'prds'
   );
@@ -658,7 +666,40 @@ export function ProductHubTab({
                 </div>
               )}
 
-              <div className="flex justify-end">
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={aiExtracting || rawRoadmap.trim().length < 15}
+                  onClick={async () => {
+                    setAiExtracting(true);
+                    setRmError(null);
+                    try {
+                      const res = await extractRoadmapWithFirebaseAi(
+                        rawRoadmap,
+                        sourceDoc,
+                        aiSettings,
+                        isLive
+                      );
+                      if (res.items.length > 0) {
+                        const formatted = res.items
+                          .map(
+                            (it) =>
+                              `## ${it.quarter}\n- [${it.code}] ${it.title} | ${it.ownerTeam} | ${it.status} | ${it.description}`
+                          )
+                          .join('\n');
+                        setRawRoadmap(formatted);
+                      }
+                    } catch (err) {
+                      setRmError(extractErrorMessage(err));
+                    } finally {
+                      setAiExtracting(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2 text-xs font-semibold text-[var(--accent)] disabled:opacity-50 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {aiExtracting ? 'Extracting...' : 'AI Structure Notes'}
+                </button>
                 <button
                   type="submit"
                   disabled={ingesting || parsedPreview.length === 0}
