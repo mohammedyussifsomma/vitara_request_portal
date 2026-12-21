@@ -715,7 +715,7 @@ export async function runReportedIssuesAnalysis(input: {
 
   for (const n of networkErrors) {
     if (n.errorCode >= 500) criticalNetwork5xx += 1;
-    else if (n.errorCode >= 400) authFailures4xx += 1;
+    else if (n.errorCode === 401 || n.errorCode === 403) authFailures4xx += 1;
 
     const userKey = n.userId || n.userName;
     if (userKey && userKey !== 'Anonymous') uniqueUsers.add(userKey);

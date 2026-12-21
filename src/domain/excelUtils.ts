@@ -212,6 +212,63 @@ export async function exportPortalWorkbook(
 
 /**
  * Parses an uploaded .xlsx or .csv file into validated bulk request preview rows.
+/**
+ * RFC-4180 CSV parser supporting quoted fields, embedded commas, escaped quotes (""),
+ * and CRLF/LF newlines inside quotes.
+ */
+export function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  const clean = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell.trim());
+      cell = '';
+    } else if (ch === '\r') {
+      if (clean[i + 1] === '\n') i++;
+      row.push(cell.trim());
+      if (row.some((v) => v.length > 0)) rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell.trim());
+      if (row.some((v) => v.length > 0)) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell.trim());
+    if (row.some((v) => v.length > 0)) rows.push(row);
+  }
+  return rows;
+}
+
+/**
+ * Parses an uploaded Excel (.xlsx) or CSV file into normalized request rows.
  */
 export async function parseExcelWorkbookFile(
   file: File
@@ -222,14 +279,10 @@ export async function parseExcelWorkbookFile(
 
   if (name.endsWith('.csv')) {
     const text = await file.text();
-    const lines = text
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length < 2) return [];
+    const csvRows = parseCsvRows(text);
+    if (csvRows.length < 2) return [];
     const sheet = workbook.addWorksheet('Import');
-    for (const line of lines) {
-      const cols = line.split(',').map((c) => c.replace(/^"|"$/g, '').replace(/""/g, '"').trim());
+    for (const cols of csvRows) {
       sheet.addRow(cols);
     }
   } else {
@@ -253,16 +306,17 @@ export async function parseExcelWorkbookFile(
   };
 
   const titleCol = findCol(['title', 'request', 'subject'], 1);
-  const problemCol = findCol(['problem', 'description', 'need', 'details'], 2);
-  const teamCol = findCol(['team', 'unit', 'department'], 3);
-  const requesterCol = findCol(['requester', 'owner', 'submitted by', 'name'], 4);
-  const priorityCol = findCol(['priority', 'urgency'], 5);
+  const problemCol = findCol(['problem', 'description', 'need', 'details'], 0);
+  const teamCol = findCol(['team', 'unit', 'department'], 0);
+  const requesterCol = findCol(['requester', 'owner', 'submitted by', 'name'], 0);
+  const priorityCol = findCol(['priority', 'urgency'], 0);
 
   const parsed: ParsedExcelRequestRow[] = [];
   for (let rowIdx = 2; rowIdx <= sheet.rowCount && parsed.length < 50; rowIdx++) {
     const row = sheet.getRow(rowIdx);
-    const title = cellText(row.getCell(titleCol).value);
-    const problemRaw = cellText(row.getCell(problemCol).value);
+    const title = titleCol > 0 ? cellText(row.getCell(titleCol).value) : '';
+    const problemRaw =
+      problemCol > 0 ? cellText(row.getCell(problemCol).value) : '';
     if (title.length < 5) continue;
     const problem =
       problemRaw.length >= 10
@@ -272,11 +326,16 @@ export async function parseExcelWorkbookFile(
     parsed.push({
       title: title.slice(0, 160),
       problem: problem.slice(0, 3000),
-      team: normalizeTeam(cellText(row.getCell(teamCol).value) || 'Ops'),
+      team: normalizeTeam(
+        (teamCol > 0 ? cellText(row.getCell(teamCol).value) : '') || 'Ops'
+      ),
       requesterName: (
-        cellText(row.getCell(requesterCol).value) || 'Excel Import'
+        (requesterCol > 0 ? cellText(row.getCell(requesterCol).value) : '') ||
+        'Excel Import'
       ).slice(0, 80),
-      priority: normalizePriority(cellText(row.getCell(priorityCol).value)),
+      priority: normalizePriority(
+        priorityCol > 0 ? cellText(row.getCell(priorityCol).value) : ''
+      ),
       visibility: 'team',
     });
   }

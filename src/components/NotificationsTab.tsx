@@ -3,9 +3,12 @@
 import { useState } from 'react';
 import { Bell, CheckCheck, ExternalLink, Flag } from 'lucide-react';
 import type { PortalNotification } from '@/domain/types';
+import { useLanguage } from './LanguageProvider';
 
 interface NotificationsTabProps {
   notifications: PortalNotification[];
+  isStaging?: boolean;
+  isLive?: boolean;
   onMarkRead: (opts: {
     notificationId?: string;
     markAll?: boolean;
@@ -16,10 +19,13 @@ interface NotificationsTabProps {
 
 export function NotificationsTab({
   notifications,
+  isStaging = false,
+  isLive = false,
   onMarkRead,
   onJumpToRequest,
   onError,
 }: NotificationsTabProps) {
+  const { t, lang, formatDate } = useLanguage();
   const [filter, setFilter] = useState<'all' | 'unread' | 'unit' | 'watch'>(
     'all'
   );
@@ -54,10 +60,10 @@ export function NotificationsTab({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           {[
-            { key: 'all', label: `All (${notifications.length})` },
-            { key: 'unread', label: `Unread (${unreadCount})` },
-            { key: 'unit', label: 'Unit Lead Checks' },
-            { key: 'watch', label: 'Watched Request Evolution' },
+            { key: 'all', label: `${t('notifAll')} (${notifications.length})` },
+            { key: 'unread', label: `${t('notifUnread')} (${unreadCount})` },
+            { key: 'unit', label: t('notifUnit') },
+            { key: 'watch', label: t('notifWatch') },
           ].map((tab) => (
             <button
               key={tab.key}
@@ -82,7 +88,7 @@ export function NotificationsTab({
             className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-50 cursor-pointer"
           >
             <CheckCheck className="h-3.5 w-3.5" />
-            Mark all read
+            {t('markAllRead')}
           </button>
         )}
       </div>
@@ -90,8 +96,13 @@ export function NotificationsTab({
       <div className="space-y-2.5">
         {visible.length === 0 ? (
           <div className="rounded-3xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
-            No notifications in this view. Watch a request or preview the Unit
-            Lead role to inspect alerts.
+            {lang === 'fr'
+              ? isStaging && !isLive
+                ? 'Aucune alerte ici. Suivez une demande ou testez le rôle Chef d’unité.'
+                : 'Aucune alerte dans cette vue. Suivez une demande pour recevoir ses mises à jour ici.'
+              : isStaging && !isLive
+                ? 'No alerts in this view. Watch any request or switch to the Unit Lead preview role to inspect alerts.'
+                : 'No alerts in this view. Watch any request on the Requests tab to receive status and timing notifications here.'}
           </div>
         ) : (
           visible.map((n) => (

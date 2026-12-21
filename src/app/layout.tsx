@@ -1,20 +1,24 @@
 import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono, Newsreader } from 'next/font/google';
 import './globals.css';
+import { LanguageProvider } from '@/components/LanguageProvider';
 import { ThemeProvider } from '@/components/ThemeProvider';
 
 const inter = Inter({
   subsets: ['latin'],
+  display: 'swap',
   variable: '--font-inter',
 });
 
 const newsreader = Newsreader({
   subsets: ['latin'],
+  display: 'swap',
   variable: '--font-newsreader',
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
+  display: 'swap',
   variable: '--font-jetbrains',
 });
 
@@ -41,7 +45,9 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="antialiased">
-        <ThemeProvider>{children}</ThemeProvider>
+        <LanguageProvider>
+          <ThemeProvider>{children}</ThemeProvider>
+        </LanguageProvider>
       </body>
     </html>
   );

@@ -2,9 +2,11 @@
 
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useLanguage } from './LanguageProvider';
 
 export function GlossaryFooter() {
   const [open, setOpen] = useState(false);
+  const { lang } = useLanguage();
 
   return (
     <div className="mt-6 border-t border-[var(--border-subtle)] pt-4">
@@ -19,7 +21,9 @@ export function GlossaryFooter() {
           <ChevronRight className="h-3.5 w-3.5" />
         )}
         <span>
-          What the statuses, timing badges &amp; AI alignment scores mean
+          {lang === 'fr'
+            ? 'Signification des statuts, délais et scores d’alignement IA'
+            : 'What the statuses, timing badges & AI alignment scores mean'}
         </span>
       </button>
 
@@ -34,7 +38,7 @@ export function GlossaryFooter() {
                 <strong className="text-[var(--text-primary)]">
                   Submitted:
                 </strong>{' '}
-                Received; waiting for weekly triage.
+                Received; waiting for weekly review.
               </li>
               <li>
                 <strong className="text-[var(--text-primary)]">
@@ -120,7 +124,7 @@ export function GlossaryFooter() {
                   Auto-Scoring (0–100):
                 </strong>{' '}
                 Computed on submit against the Company Vision, Top Priorities,
-                Existing Roadmap, and Decision Matrix.
+                Existing Roadmap, and Team Scoring Rules.
               </li>
               <li>
                 <strong className="text-[var(--text-primary)]">

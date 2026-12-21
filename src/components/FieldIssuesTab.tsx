@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes } from '@/domain/issuesAnalysis';
+import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
 import {
   ISSUES_ENVIRONMENTS,
   REPORT_ISSUE_STATUSES,
@@ -32,7 +33,13 @@ import {
 } from '@/domain/types';
 import { isValidHttpsUrl } from '@/domain/validation';
 import { analyzeIssuesWithFirebaseAi } from '@/lib/firebaseAi';
+import { InfoHint } from './HelpTooltip';
 import { ModalFrame } from './ModalFrame';
+import {
+  DonutChart,
+  StackedCapsuleChart,
+  VITARA_CHART_GRADIENTS,
+} from './PortalCharts';
 
 interface FieldIssuesTabProps {
   aiSettings: AiSettings;
@@ -49,6 +56,7 @@ interface FieldIssuesTabProps {
     problem: string;
     team: TeamName;
     priority?: string;
+    source?: string;
   }) => void;
   onError: (err: unknown) => void;
 }
@@ -118,10 +126,15 @@ export function FieldIssuesTab({
   const [lightboxAttachment, setLightboxAttachment] =
     useState<IssueStorageAttachment | null>(null);
 
+  const onAnalyzeRef = useRef(onAnalyze);
+  onAnalyzeRef.current = onAnalyze;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+
   const loadIssues = useCallback(async () => {
     setLoading(true);
     try {
-      const next = await onAnalyze({
+      const next = await onAnalyzeRef.current({
         env,
         days,
         limit: 120,
@@ -130,11 +143,11 @@ export function FieldIssuesTab({
       setReport(next);
       setAiSynthesis(null);
     } catch (err) {
-      onError(err);
+      onErrorRef.current(err);
     } finally {
       setLoading(false);
     }
-  }, [env, days, onAnalyze, onError]);
+  }, [env, days]);
 
   useEffect(() => {
     void loadIssues();
@@ -176,12 +189,44 @@ export function FieldIssuesTab({
     });
   }, [report, netQuery]);
 
-  const maxDailyTotal = useMemo(() => {
-    if (!report) return 1;
-    return Math.max(
-      1,
-      ...report.dailyTrend.map((d) => d.userReports + d.networkErrors)
-    );
+  const severitySegments = useMemo(() => {
+    if (!report) return [];
+    const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+    for (const c of report.clusters) counts[c.severity] += 1;
+    return [
+      {
+        key: 'Critical',
+        label: 'Critical',
+        value: counts.Critical,
+        colorFrom: VITARA_CHART_GRADIENTS[5].from,
+        colorTo: VITARA_CHART_GRADIENTS[5].to,
+        hint: 'High-impact blockers needing urgent attention.',
+      },
+      {
+        key: 'High',
+        label: 'High',
+        value: counts.High,
+        colorFrom: VITARA_CHART_GRADIENTS[4].from,
+        colorTo: VITARA_CHART_GRADIENTS[4].to,
+        hint: 'Recurring problems affecting multiple field teams.',
+      },
+      {
+        key: 'Medium',
+        label: 'Medium',
+        value: counts.Medium,
+        colorFrom: VITARA_CHART_GRADIENTS[3].from,
+        colorTo: VITARA_CHART_GRADIENTS[3].to,
+        hint: 'Noticeable friction with reliable workarounds.',
+      },
+      {
+        key: 'Low',
+        label: 'Low',
+        value: counts.Low,
+        colorFrom: VITARA_CHART_GRADIENTS[0].from,
+        colorTo: VITARA_CHART_GRADIENTS[0].to,
+        hint: 'Minor polish items or isolated edge cases.',
+      },
+    ];
   }, [report]);
 
   return (
@@ -194,9 +239,6 @@ export function FieldIssuesTab({
               <Lock className="h-3 w-3" />
               Read-only Summary &middot; TreeSyt Mobile
             </div>
-            <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-              TreeSyt Mobile Field Issues
-            </h3>
             <p className="text-xs text-[var(--text-secondary)]">
               Reviews reported mobile issues, connection errors, and attached
               screenshots without changing any mobile app data.
@@ -317,10 +359,17 @@ export function FieldIssuesTab({
         <>
           {/* KPI Strip */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="rounded-2xl surface-card p-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                <Bug className="h-3.5 w-3.5 text-[var(--accent)]" />
-                User Reports
+            <div className="rounded-2xl surface-card p-4 card-interactive">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Bug className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  User Reports
+                </span>
+                <InfoHint
+                  title={CONCEPT_EXPLANATIONS.field_reports.title}
+                  content={CONCEPT_EXPLANATIONS.field_reports.body}
+                  placement="top"
+                />
               </div>
               <div className="mt-1.5 font-mono-tabular text-2xl font-bold text-[var(--text-primary)]">
                 {report.kpis.totalUserReports}
@@ -331,10 +380,17 @@ export function FieldIssuesTab({
               </p>
             </div>
 
-            <div className="rounded-2xl surface-card p-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                <ServerCrash className="h-3.5 w-3.5 text-rose-500" />
-                Connection Errors
+            <div className="rounded-2xl surface-card p-4 card-interactive">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <ServerCrash className="h-3.5 w-3.5 text-rose-500" />
+                  Connection Errors
+                </span>
+                <InfoHint
+                  title={CONCEPT_EXPLANATIONS.field_connection_errors.title}
+                  content={CONCEPT_EXPLANATIONS.field_connection_errors.body}
+                  placement="top"
+                />
               </div>
               <div className="mt-1.5 font-mono-tabular text-2xl font-bold text-[var(--text-primary)]">
                 {report.kpis.totalNetworkErrors}
@@ -345,10 +401,17 @@ export function FieldIssuesTab({
               </p>
             </div>
 
-            <div className="rounded-2xl surface-card p-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                <Users className="h-3.5 w-3.5 text-[var(--accent)]" />
-                Field Blast Radius
+            <div className="rounded-2xl surface-card p-4 card-interactive">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  Affected Users
+                </span>
+                <InfoHint
+                  title={CONCEPT_EXPLANATIONS.field_affected_users.title}
+                  content={CONCEPT_EXPLANATIONS.field_affected_users.body}
+                  placement="top"
+                />
               </div>
               <div className="mt-1.5 font-mono-tabular text-2xl font-bold text-[var(--text-primary)]">
                 {report.kpis.uniqueAffectedUsers} users
@@ -358,10 +421,17 @@ export function FieldIssuesTab({
               </p>
             </div>
 
-            <div className="rounded-2xl surface-card p-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
-                Attached Files
+            <div className="rounded-2xl surface-card p-4 card-interactive">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  Attached Files
+                </span>
+                <InfoHint
+                  title={CONCEPT_EXPLANATIONS.field_files.title}
+                  content={CONCEPT_EXPLANATIONS.field_files.body}
+                  placement="top"
+                />
               </div>
               <div className="mt-1.5 font-mono-tabular text-2xl font-bold text-[var(--text-primary)]">
                 {report.kpis.totalStorageFiles} files
@@ -372,10 +442,18 @@ export function FieldIssuesTab({
               </p>
             </div>
 
-            <div className="rounded-2xl surface-card p-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />
-                Root-Cause Clusters
+            <div className="rounded-2xl surface-card p-4 card-interactive">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  Root-Cause Groups
+                </span>
+                <InfoHint
+                  title={CONCEPT_EXPLANATIONS.field_clusters.title}
+                  content={CONCEPT_EXPLANATIONS.field_clusters.body}
+                  placement="top"
+                  align="end"
+                />
               </div>
               <div className="mt-1.5 font-mono-tabular text-2xl font-bold text-[var(--text-primary)]">
                 {report.clusters.length}
@@ -443,105 +521,86 @@ export function FieldIssuesTab({
                 </div>
               )}
 
-              {/* 14-day Trend + Top Organisations / Devices */}
+              {/* 14-day Stacked Capsule Trend + Cluster Severity Donut */}
               <div className="grid gap-5 lg:grid-cols-12">
-                <div className="rounded-3xl surface-card p-5 lg:col-span-7 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-semibold text-[var(--text-primary)]">
-                      14-Day Incident Velocity
-                    </h4>
-                    <div className="flex items-center gap-3 text-[11px] text-[var(--text-secondary)]">
-                      <span className="inline-flex items-center gap-1">
-                        <span
-                          className="h-2.5 w-2.5 rounded-sm"
-                          style={{ backgroundColor: 'var(--accent)' }}
-                        />
-                        User Reports
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
-                        Network Errors
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex h-36 items-end gap-1.5 pt-4">
-                    {report.dailyTrend.map((d) => {
-                      const total = d.userReports + d.networkErrors;
-                      const heightPct = Math.round((total / maxDailyTotal) * 100);
-                      const userPct =
-                        total > 0 ? Math.round((d.userReports / total) * 100) : 0;
-                      const netPct = 100 - userPct;
-                      return (
-                        <div
-                          key={d.date}
-                          title={`${d.date}: ${d.userReports} user reports, ${d.networkErrors} network errors`}
-                          className="flex flex-1 flex-col items-center gap-1.5"
-                        >
-                          <div className="flex h-24 w-full flex-col justify-end overflow-hidden rounded-t-md bg-[var(--bg-elevated)]">
-                            {total > 0 && (
-                              <div
-                                className="flex w-full flex-col overflow-hidden rounded-t-md"
-                                style={{ height: `${Math.max(10, heightPct)}%` }}
-                              >
-                                {d.networkErrors > 0 && (
-                                  <div
-                                    className="w-full bg-amber-500"
-                                    style={{ height: `${netPct}%` }}
-                                  />
-                                )}
-                                {d.userReports > 0 && (
-                                  <div
-                                    className="w-full"
-                                    style={{
-                                      height: `${userPct}%`,
-                                      backgroundColor: 'var(--accent)',
-                                    }}
-                                  />
-                                )}
-                              </div>
-                            )}
-                          </div>
-                          <span className="font-mono-tabular text-[9px] text-[var(--text-muted)]">
-                            {d.date.slice(5)}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                <div className="lg:col-span-7">
+                  <StackedCapsuleChart
+                    title="14-Day Issue Trend"
+                    subtitle="Daily user reports and connection errors stacked for quick pattern spotting"
+                    helpTitle="Daily Field Activity"
+                    helpText="Hover any day column to compare direct user bug reports against automatic mobile connection errors."
+                    series={[
+                      {
+                        key: 'reports',
+                        label: 'User Reports',
+                        colorFrom: VITARA_CHART_GRADIENTS[0].from,
+                        colorTo: VITARA_CHART_GRADIENTS[0].to,
+                      },
+                      {
+                        key: 'errors',
+                        label: 'Connection Errors',
+                        colorFrom: VITARA_CHART_GRADIENTS[4].from,
+                        colorTo: VITARA_CHART_GRADIENTS[4].to,
+                      },
+                    ]}
+                    columns={report.dailyTrend.map((d) => ({
+                      key: d.date,
+                      label: d.date,
+                      shortLabel: d.date.slice(5),
+                      values: {
+                        reports: d.userReports,
+                        errors: d.networkErrors,
+                      },
+                    }))}
+                  />
                 </div>
 
-                <div className="rounded-3xl surface-card p-5 lg:col-span-5 space-y-3">
-                  <h4 className="text-sm font-semibold text-[var(--text-primary)]">
-                    Most Impacted Organisations &amp; Builds
-                  </h4>
-                  <div className="space-y-2">
-                    {report.topOrganisations.slice(0, 5).map((org) => (
-                      <div
-                        key={org.name}
-                        className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs"
+                <div className="lg:col-span-5">
+                  <DonutChart
+                    title="Root-Cause Severity Summary"
+                    subtitle="Grouped field issues ranked by urgency"
+                    helpTitle={CONCEPT_EXPLANATIONS.field_clusters.title}
+                    helpText={CONCEPT_EXPLANATIONS.field_clusters.body}
+                    centerValue={report.clusters.length}
+                    centerLabel="Issue groups"
+                    segments={severitySegments}
+                  />
+                </div>
+              </div>
+
+              {/* Top Organisations & Builds */}
+              <div className="rounded-3xl surface-card p-5 space-y-3">
+                <h4 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Most Impacted Organisations &amp; App Versions
+                </h4>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                  {report.topOrganisations.slice(0, 5).map((org) => (
+                    <div
+                      key={org.name}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs"
+                    >
+                      <span className="truncate font-medium text-[var(--text-primary)]">
+                        {org.name}
+                      </span>
+                      <span className="shrink-0 font-mono-tabular text-[11px] text-[var(--text-secondary)]">
+                        {org.userReports} reports &middot; {org.networkErrors}{' '}
+                        errors
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {report.topAppVersions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {report.topAppVersions.slice(0, 5).map((v) => (
+                      <span
+                        key={v.version}
+                        className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]"
                       >
-                        <span className="truncate font-medium text-[var(--text-primary)]">
-                          {org.name}
-                        </span>
-                        <span className="shrink-0 font-mono-tabular text-[11px] text-[var(--text-secondary)]">
-                          {org.userReports}u &middot; {org.networkErrors}n
-                        </span>
-                      </div>
+                        v{v.version} ({v.count})
+                      </span>
                     ))}
                   </div>
-                  {report.topAppVersions.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {report.topAppVersions.slice(0, 5).map((v) => (
-                        <span
-                          key={v.version}
-                          className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]"
-                        >
-                          v{v.version} ({v.count})
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
 
               {/* Root-Cause Issue Clusters */}
@@ -617,6 +676,7 @@ export function FieldIssuesTab({
                                   problem: cluster.draftRequestProblem,
                                   team: cluster.suggestedTeam,
                                   priority: cluster.suggestedPriority,
+                                  source: 'Field Issues',
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-full bg-[var(--pill-active-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
@@ -705,6 +765,7 @@ export function FieldIssuesTab({
                               problem: `Promoted from TreeSyt field report ${r.id}.\nReporter: ${r.userName} (${r.organisationName})\nDevice: ${r.platform} ${r.model} (OS ${r.osVersion}) · App v${r.appVersion}\n\nDescription:\n${r.description}`,
                               team: 'Ops',
                               priority: 'Requester scored P2',
+                              source: 'Field Issues',
                             })
                           }
                           className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"

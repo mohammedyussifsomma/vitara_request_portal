@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertTriangle,
   Database,
@@ -51,10 +51,24 @@ export function AdminUsersTab({
   ]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadedRoleNote, setLoadedRoleNote] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
 
   const isSelectedRoleAdmin = role === 'admin' || role === 'super_admin';
+
+  const handleRoleChange = (nextRole: UserRole) => {
+    setRole(nextRole);
+    setLoadedRoleNote(null);
+    if (nextRole === 'employee') {
+      setPermissions([]);
+    } else if (nextRole === 'unit_lead') {
+      setPermissions(['view_vision', 'export_data']);
+    } else {
+      setPermissions([...PORTAL_PERMISSIONS]);
+    }
+  };
 
   const togglePermission = (perm: PortalPermission) => {
     setPermissions((prev) =>
@@ -121,6 +135,7 @@ export function AdminUsersTab({
                   User Email (must have signed in once)
                 </label>
                 <input
+                  ref={emailInputRef}
                   type="email"
                   required
                   value={email}
@@ -128,6 +143,11 @@ export function AdminUsersTab({
                   placeholder="colleague@vitara.ag"
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
+                {loadedRoleNote && (
+                  <p className="mt-1 text-[11px] font-medium text-[var(--accent)]">
+                    {loadedRoleNote}
+                  </p>
+                )}
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -137,7 +157,7 @@ export function AdminUsersTab({
                   </label>
                   <select
                     value={role}
-                    onChange={(e) => setRole(e.target.value as UserRole)}
+                    onChange={(e) => handleRoleChange(e.target.value as UserRole)}
                     className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                   >
                     {USER_ROLES.map((r) => (
@@ -171,7 +191,7 @@ export function AdminUsersTab({
               <div className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    Module Visibility &amp; Permissions (See What &amp; What)
+                    Portal Section Permissions
                   </span>
                   {isSelectedRoleAdmin && (
                     <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-accent">
@@ -413,6 +433,10 @@ export function AdminUsersTab({
                                 setPermissions(
                                   isRowAdmin ? [...PORTAL_PERMISSIONS] : rowPerms
                                 );
+                                setLoadedRoleNote(
+                                  `Loaded template from ${u.displayName} — enter the team member's email above to apply.`
+                                );
+                                emailInputRef.current?.focus();
                               }}
                               className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)] hover:border-[var(--accent-border)] cursor-pointer"
                             >

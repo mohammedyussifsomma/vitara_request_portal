@@ -12,6 +12,7 @@ import {
 import { MailCheck, ShieldCheck, X } from 'lucide-react';
 import { extractErrorMessage } from '@/lib/api';
 import { firebaseAuth, googleProvider, hasFirebaseConfig } from '@/lib/firebase';
+import { LanguageSelect, useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
 
 interface AuthModalProps {
@@ -27,6 +28,7 @@ function isAllowedWorkEmail(email: string): boolean {
 }
 
 export function AuthModal({ open, onClose }: AuthModalProps) {
+  const { t, lang } = useLanguage();
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -140,13 +142,15 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
               id="auth-modal-title"
               className="font-serif-editorial text-2xl font-medium text-[var(--text-primary)]"
             >
-              Sign in to Vitara
+              {lang === 'fr' ? 'Connexion à Vitara' : 'Sign in to Vitara'}
             </h2>
           </div>
           <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
-            Live data access requires a verified @vitara.ag / @sommalife.com
-            account or a Super Admin role assignment.
+            {t('authSub')}
           </p>
+          <div className="mt-3 max-w-[230px]">
+            <LanguageSelect />
+          </div>
         </div>
         <button
           type="button"
@@ -188,9 +192,9 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             type="button"
             disabled={loading}
             onClick={handleGoogle}
-            className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--pill-active-bg)] px-4 py-2.5 text-sm font-semibold text-[var(--pill-active-text)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--pill-active-bg)] px-4 py-2.5 text-sm font-semibold text-[var(--pill-active-text)] transition-opacity hover:opacity-90 disabled:opacity-50 btn-tactile cursor-pointer"
           >
-            Continue with Google (@vitara.ag)
+            {loading ? t('connecting') : t('continueGoogle')}
           </button>
 
           <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
@@ -212,7 +216,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
                   : 'text-[var(--text-muted)]'
               }`}
             >
-              Sign in
+              {t('signIn')}
             </button>
             <button
               type="button"
@@ -226,7 +230,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
                   : 'text-[var(--text-muted)]'
               }`}
             >
-              Create account
+              {t('createAccount')}
             </button>
           </div>
 

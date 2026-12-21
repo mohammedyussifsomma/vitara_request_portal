@@ -263,7 +263,7 @@ export function buildIssuesAnalysis(params: {
 
   for (const n of networkErrors) {
     if (n.errorCode >= 500) criticalNetwork5xx += 1;
-    else if (n.errorCode === 401 || n.errorCode === 403 || n.errorCode >= 400) {
+    else if (n.errorCode === 401 || n.errorCode === 403) {
       authFailures4xx += 1;
     }
 

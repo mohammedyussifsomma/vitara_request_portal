@@ -340,7 +340,9 @@ export function UpdateRequestModal({
                     const id = e.target.value;
                     setLinkedRoadmapId(id);
                     const found = roadmap.find((r) => r.id === id);
-                    if (found) setRoadmapLink(`${found.code} · ${found.title}`);
+                    setRoadmapLink(
+                      found ? `${found.code} · ${found.title}` : ''
+                    );
                   }}
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
                 >

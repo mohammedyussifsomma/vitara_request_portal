@@ -31,9 +31,10 @@ export interface AutomationPayload {
   impactedUnits?: string[];
   complianceCheck?: boolean;
   nextReview?: string | null;
+  portalUrl?: string;
 }
 
-const PORTAL_URL = 'https://vitararequestportal.web.app';
+const DEFAULT_PORTAL_URL = 'https://vitararequestportal.web.app';
 
 export function maskWebhookUrl(url: string): string {
   try {
@@ -52,6 +53,7 @@ export function buildProviderRequestBody(
   event: AutomationEvent,
   payload: AutomationPayload
 ): Record<string, unknown> {
+  const portalUrl = payload.portalUrl || DEFAULT_PORTAL_URL;
   const headline = payload.displayId
     ? `${payload.displayId} · ${payload.title}`
     : payload.title;
@@ -97,7 +99,7 @@ export function buildProviderRequestBody(
                         {
                           text: 'Open VitaraRequestPortal',
                           onClick: {
-                            openLink: { url: PORTAL_URL },
+                            openLink: { url: portalUrl },
                           },
                         },
                       ],
@@ -152,7 +154,7 @@ export function buildProviderRequestBody(
         {
           '@type': 'OpenUri',
           name: 'Open VitaraRequestPortal',
-          targets: [{ os: 'default', uri: PORTAL_URL }],
+          targets: [{ os: 'default', uri: portalUrl }],
         },
       ],
     };
@@ -173,7 +175,7 @@ export function buildProviderRequestBody(
       complianceCheck: Boolean(payload.complianceCheck),
       impactedUnits: (payload.impactedUnits ?? []).join(', '),
       latestUpdate: payload.summary,
-      portalUrl: PORTAL_URL,
+      portalUrl,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -181,7 +183,7 @@ export function buildProviderRequestBody(
   return {
     event,
     source: 'VitaraRequestPortal',
-    portalUrl: PORTAL_URL,
+    portalUrl,
     timestamp: new Date().toISOString(),
     data: payload,
   };
@@ -225,6 +227,7 @@ export async function dispatchToSingleConnector(
       method: 'POST',
       headers,
       body: bodyJson,
+      redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
     statusCode = res.status;

@@ -78,6 +78,12 @@ function getActiveDb(): Firestore {
   return dbContext.getStore() ?? prodDb;
 }
 
+function getActivePortalUrl(): string {
+  return getActiveDb() === stagingDb
+    ? 'https://vitararequestportal-staging.web.app'
+    : 'https://vitararequestportal.web.app';
+}
+
 const db: Firestore = new Proxy({} as Firestore, {
   get(_target, prop) {
     const active = getActiveDb();
@@ -311,6 +317,9 @@ async function loadAiContext(): Promise<{
   roadmap: RoadmapContextItem[];
   framework: FrameworkContext;
   model: string;
+  autoScoreOnSubmit: boolean;
+  autoDetectImpactedUnits: boolean;
+  autoFlagCompliance: boolean;
 }> {
   const [visionSnap, roadmapSnap, frameworkSnap, aiSnap] = await Promise.all([
     db.collection('vision_config').doc('active').get(),
@@ -328,12 +337,19 @@ async function loadAiContext(): Promise<{
   const framework = frameworkSnap.exists
     ? (frameworkSnap.data() as FrameworkContext)
     : SEED_FRAMEWORK_DOC;
+  const aiData = aiSnap.exists ? aiSnap.data() : undefined;
   const model =
-    aiSnap.exists && typeof aiSnap.data()?.model === 'string'
-      ? String(aiSnap.data()?.model)
-      : 'gemini-2.5-flash';
+    typeof aiData?.model === 'string' ? String(aiData.model) : 'gemini-2.5-flash';
 
-  return { vision, roadmap, framework, model };
+  return {
+    vision,
+    roadmap,
+    framework,
+    model,
+    autoScoreOnSubmit: aiData?.autoScoreOnSubmit !== false,
+    autoDetectImpactedUnits: aiData?.autoDetectImpactedUnits !== false,
+    autoFlagCompliance: aiData?.autoFlagCompliance !== false,
+  };
 }
 
 async function notifyUnitLeads(
@@ -378,6 +394,17 @@ async function notifyUnitLeads(
   if (count > 0) {
     await batch.commit();
   }
+
+  await dispatchAutomationEvent(db, 'unit.impact_requested', {
+    displayId,
+    title,
+    team: impactedUnits[0] ?? 'Ops',
+    status: 'Submitted',
+    timing: 'Not estimated',
+    summary: `Unit Lead impact confirmation requested from: ${impactedUnits.join(', ')}.`,
+    impactedUnits,
+    portalUrl: getActivePortalUrl(),
+  });
 }
 
 async function notifyWatchers(
@@ -506,8 +533,16 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
   const caller = requireAuth(request);
   const input = parseOrThrow(createRequestSchema, request.data);
 
-  const { vision, roadmap, framework, model } = await loadAiContext();
-  const aiAssessment = await scoreRequestWithAi(
+  const {
+    vision,
+    roadmap,
+    framework,
+    model,
+    autoScoreOnSubmit,
+    autoDetectImpactedUnits,
+    autoFlagCompliance,
+  } = await loadAiContext();
+  const rawAssessment = await scoreRequestWithAi(
     {
       title: input.title,
       problem: input.problem,
@@ -521,11 +556,41 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
     { model }
   );
 
+  const detectedUnits = autoDetectImpactedUnits
+    ? rawAssessment.impactedUnits
+    : [];
+  const complianceRisk = autoFlagCompliance
+    ? rawAssessment.complianceRisk
+    : false;
+  const complianceHint = autoFlagCompliance
+    ? rawAssessment.complianceHint
+    : null;
+
+  const aiAssessment = autoScoreOnSubmit
+    ? {
+        ...rawAssessment,
+        impactedUnits: detectedUnits,
+        complianceRisk,
+        complianceHint,
+      }
+    : {
+        ...rawAssessment,
+        alignmentScore: 50,
+        alignmentTier: 'Moderate' as const,
+        matchedPriorities: [],
+        suggestedPriority: 'Not yet assigned',
+        impactedUnits: detectedUnits,
+        complianceRisk,
+        complianceHint,
+        rationale: 'Auto-scoring paused by AI Assistant policy.',
+        engine: 'Manual Intake',
+      };
+
   const impactedUnitNames = Array.from(
     new Set<TeamName>([
       input.team,
       ...input.impactedUnits,
-      ...aiAssessment.impactedUnits,
+      ...detectedUnits,
     ])
   ).slice(0, MAX_IMPACTED_UNITS);
 
@@ -557,8 +622,14 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
     tx.set(counterRef, { nextRequestNumber: seq + 1 }, { merge: true });
 
     const nowTs = FieldValue.serverTimestamp();
-    // Live portal submissions are always attributed to VitaraRequestPortal (Google Forms must arrive via authenticated webhook)
-    const canonicalSource = 'VitaraRequestPortal';
+    const ALLOWED_UI_SOURCES = new Set([
+      'VitaraRequestPortal',
+      'Vitara AI Assistant',
+      'Field Issues',
+    ]);
+    const canonicalSource = ALLOWED_UI_SOURCES.has(input.source)
+      ? input.source
+      : 'VitaraRequestPortal';
     const initialUpdate = `Submitted via ${canonicalSource}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`;
 
     tx.set(reqRef, {
@@ -635,6 +706,7 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       requesterName: caller.displayName,
       impactedUnits: impactedUnitNames,
       complianceCheck: aiAssessment.complianceRisk,
+      portalUrl: getActivePortalUrl(),
     }),
   ]);
 
@@ -1807,8 +1879,16 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
     }
   }
 
-  const { vision, roadmap, framework, model } = await loadAiContext();
-  const aiAssessment = await scoreRequestWithAi(
+  const {
+    vision,
+    roadmap,
+    framework,
+    model,
+    autoScoreOnSubmit,
+    autoDetectImpactedUnits,
+    autoFlagCompliance,
+  } = await loadAiContext();
+  const rawAssessment = await scoreRequestWithAi(
     {
       title: input.title,
       problem: input.problem,
@@ -1822,11 +1902,41 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
     { model }
   );
 
+  const detectedUnits = autoDetectImpactedUnits
+    ? rawAssessment.impactedUnits
+    : [];
+  const complianceRisk = autoFlagCompliance
+    ? rawAssessment.complianceRisk
+    : false;
+  const complianceHint = autoFlagCompliance
+    ? rawAssessment.complianceHint
+    : null;
+
+  const aiAssessment = autoScoreOnSubmit
+    ? {
+        ...rawAssessment,
+        impactedUnits: detectedUnits,
+        complianceRisk,
+        complianceHint,
+      }
+    : {
+        ...rawAssessment,
+        alignmentScore: 50,
+        alignmentTier: 'Moderate' as const,
+        matchedPriorities: [],
+        suggestedPriority: 'Not yet assigned',
+        impactedUnits: detectedUnits,
+        complianceRisk,
+        complianceHint,
+        rationale: 'Auto-scoring paused by AI Assistant policy.',
+        engine: 'Manual Intake',
+      };
+
   const impactedUnitNames = Array.from(
     new Set<TeamName>([
       input.team,
       ...input.impactedUnits,
-      ...aiAssessment.impactedUnits,
+      ...detectedUnits,
     ])
   ).slice(0, MAX_IMPACTED_UNITS);
 
@@ -2221,16 +2331,32 @@ export const vrpBulkImportRequests = onVrpCall(async (request) => {
     );
   }
 
-  await db.collection('automation_logs').doc().set({
-    connectorId: 'excel_import',
-    connectorName: input.sourceLabel,
-    provider: 'excel_import',
-    event: 'bulk.import',
-    status: 'sent',
-    detail: `Imported & AI-scored ${createdIds.length} request(s): ${createdIds.slice(0, 5).join(', ')}`,
-    requestDisplayId: createdIds[0] ?? null,
-    createdAt: FieldValue.serverTimestamp(),
-  });
+  await Promise.all([
+    db.collection('automation_logs').doc().set({
+      connectorId: 'excel_import',
+      connectorName: input.sourceLabel,
+      provider: 'excel_import',
+      event: 'bulk.import',
+      status: 'sent',
+      detail: `Imported & AI-scored ${createdIds.length} request(s): ${createdIds.slice(0, 5).join(', ')}`,
+      requestDisplayId: createdIds[0] ?? null,
+      createdAt: FieldValue.serverTimestamp(),
+    }),
+    ...(createdIds.length > 0
+      ? [
+          dispatchAutomationEvent(db, 'request.created', {
+            displayId: createdIds[0],
+            title: `${createdIds.length} imported request(s) (${input.sourceLabel})`,
+            team: input.rows[0]?.team ?? 'Ops',
+            status: 'Submitted',
+            timing: 'Not estimated',
+            summary: `Bulk imported & AI-scored by ${caller.displayName}: ${createdIds.slice(0, 5).join(', ')}`,
+            requesterName: caller.displayName,
+            portalUrl: getActivePortalUrl(),
+          }),
+        ]
+      : []),
+  ]);
 
   return { count: createdIds.length, displayIds: createdIds };
 });
@@ -2526,7 +2652,8 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
     'Google Chat User'
   ).slice(0, 80);
 
-  const statusMatch = rawText.match(/^status\s+([A-Z]+-?\d+)/i);
+  const portalUrl = getActivePortalUrl();
+  const statusMatch = rawText.match(/^\/?status\s+([A-Z]+-?\d+)/i);
   if (statusMatch) {
     const queryId = statusMatch[1].toUpperCase();
     const snap = await db
@@ -2536,7 +2663,7 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
       .get();
     if (snap.empty) {
       res.status(200).json({
-        text: `No request found with ID *${queryId}*. Check https://vitararequestportal.web.app`,
+        text: `No request found with ID *${queryId}*. Check ${portalUrl}`,
       });
       return;
     }
@@ -2567,19 +2694,22 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
       return;
     }
 
-    const team =
-      (
-        [
-          'Logistics',
-          'Finance',
-          'Ops',
-          'BD',
-          'Conservation',
-          'Product Committee',
-          'Engineering',
-          'Other',
-        ] as const
-      ).find((t) => t.toLowerCase() === teamRaw.toLowerCase()) ?? 'Ops';
+    const teamLower = teamRaw.toLowerCase();
+    const team: TeamName =
+      teamLower === 'operations'
+        ? 'Ops'
+        : teamLower === 'business development'
+          ? 'BD'
+          : ([
+              'Logistics',
+              'Finance',
+              'Ops',
+              'BD',
+              'Conservation',
+              'Product Committee',
+              'Engineering',
+              'Other',
+            ] as const).find((t) => t.toLowerCase() === teamLower) ?? 'Ops';
 
     const { vision, roadmap, framework, model } = await loadAiContext();
     const aiAssessment = await scoreRequestWithAi(
@@ -2653,6 +2783,16 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
         changes: [{ field: 'status', from: '—', to: 'Submitted' }],
         createdAt: nowTs,
       });
+      tx.set(db.collection('intake_logs').doc(), {
+        source: 'Google Chat',
+        displayId,
+        title,
+        team,
+        requesterName: senderName,
+        aiScore: aiAssessment.alignmentScore,
+        status: 'accepted',
+        createdAt: nowTs,
+      });
       tx.set(db.collection('automation_logs').doc(), {
         connectorId: 'google_chat_inbound',
         connectorName: 'Google Chat Bot Command',
@@ -2666,10 +2806,26 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
       return { id: reqRef.id, displayId };
     });
 
-    await notifyUnitLeads(impactedUnitNames, created.id, created.displayId, title);
+    await Promise.all([
+      notifyUnitLeads(impactedUnitNames, created.id, created.displayId, title),
+      dispatchAutomationEvent(db, 'request.created', {
+        displayId: created.displayId,
+        title,
+        team,
+        status: 'Submitted',
+        timing: 'Not estimated',
+        nextReview: 'Next weekly triage',
+        aiScore: aiAssessment.alignmentScore,
+        summary: `Submitted from Google Chat by ${senderName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
+        requesterName: senderName,
+        impactedUnits: impactedUnitNames,
+        complianceCheck: aiAssessment.complianceRisk,
+        portalUrl,
+      }),
+    ]);
 
     res.status(200).json({
-      text: `Logged *${created.displayId}* (${team}) · AI Alignment: *${aiAssessment.alignmentScore}/100* (${aiAssessment.alignmentTier}). Track at https://vitararequestportal.web.app`,
+      text: `Logged *${created.displayId}* (${team}) · AI Alignment: *${aiAssessment.alignmentScore}/100* (${aiAssessment.alignmentTier}). Track at ${portalUrl}`,
     });
     return;
   }

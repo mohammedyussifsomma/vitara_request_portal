@@ -13,8 +13,10 @@ import {
   type VisionConfig,
 } from '@/domain/types';
 import { createRequestSchema } from '@/domain/validation';
+import { translateTeam, translateTier } from '@/domain/i18n';
 import { extractErrorMessage } from '@/lib/api';
 import { draftRequestWithFirebaseAi } from '@/lib/firebaseAi';
+import { useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
 
 interface SubmitRequestModalProps {
@@ -30,6 +32,7 @@ interface SubmitRequestModalProps {
     problem: string;
     team: TeamName;
     priority?: string;
+    source?: string;
   } | null;
   onSubmit: (input: {
     title: string;
@@ -38,6 +41,7 @@ interface SubmitRequestModalProps {
     priority: string;
     visibility: 'team' | 'restricted';
     impactedUnits: TeamName[];
+    source?: string;
   }) => Promise<unknown>;
 }
 
@@ -54,6 +58,7 @@ export function SubmitRequestModal({
   prefill,
   onSubmit,
 }: SubmitRequestModalProps) {
+  const { lang } = useLanguage();
   const [roughIdea, setRoughIdea] = useState('');
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiDraftEngine, setAiDraftEngine] = useState<string | null>(null);
@@ -124,7 +129,7 @@ export function SubmitRequestModal({
       priority,
       visibility,
       impactedUnits,
-      source: 'VitaraRequestPortal',
+      source: prefill?.source || 'VitaraRequestPortal',
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Please check your input.');
@@ -155,11 +160,12 @@ export function SubmitRequestModal({
             id="submit-request-title"
             className="font-serif-editorial text-2xl font-medium text-[var(--text-primary)]"
           >
-            Submit a new request
+            {lang === 'fr' ? 'Soumettre une nouvelle demande' : 'Submit a new request'}
           </h2>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Automatically assigned a unique REQ ID, scored against Vitara&apos;s
-            Vision &amp; Roadmap, and routed to impacted Unit Leads.
+            {lang === 'fr'
+              ? 'Reçoit automatiquement un numéro unique, un score d’alignement IA et notifie les chefs d’unité concernés.'
+              : "Automatically assigned a unique request number, scored against Vitara's Vision & Roadmap, and routed to impacted Unit Leads."}
           </p>
         </div>
         <button
@@ -217,16 +223,22 @@ export function SubmitRequestModal({
                   setAiDrafting(false);
                 }
               }}
-              className="rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              className="rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] hover:opacity-90 disabled:opacity-50 btn-tactile cursor-pointer"
             >
-              {aiDrafting ? 'Drafting...' : 'Auto-fill'}
+              {aiDrafting
+                ? lang === 'fr'
+                  ? 'Rédaction...'
+                  : 'Drafting...'
+                : lang === 'fr'
+                  ? 'Pré-remplir'
+                  : 'Auto-fill'}
             </button>
           </div>
         </div>
 
         <div>
           <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            Request title *
+            {lang === 'fr' ? 'Titre de la demande *' : 'Request title *'}
           </label>
           <input
             type="text"
@@ -346,7 +358,8 @@ export function SubmitRequestModal({
                 Live AI Alignment Preview
               </span>
               <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                {livePreview.alignmentScore}/100 · {livePreview.alignmentTier}
+                {livePreview.alignmentScore}/100 ·{' '}
+                {translateTier(livePreview.alignmentTier, lang)}
               </span>
             </div>
             <p className="mt-1.5 text-[var(--text-secondary)]">
@@ -372,14 +385,20 @@ export function SubmitRequestModal({
             onClick={onClose}
             className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
           >
-            Cancel
+            {lang === 'fr' ? 'Annuler' : 'Cancel'}
           </button>
           <button
             type="submit"
             disabled={submitting}
             className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
-            {submitting ? 'Scoring & Submitting...' : 'Submit request'}
+            {submitting
+              ? lang === 'fr'
+                ? 'Évaluation et envoi...'
+                : 'Scoring & Submitting...'
+              : lang === 'fr'
+                ? 'Soumettre la demande'
+                : 'Submit request'}
           </button>
         </div>
       </form>

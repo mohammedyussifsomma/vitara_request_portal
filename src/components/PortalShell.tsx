@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
@@ -19,9 +20,16 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Users,
   X,
 } from 'lucide-react';
+import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
+import {
+  translateRole,
+  translateStatus,
+  translateTeam,
+} from '@/domain/i18n';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import {
   DEFAULT_ONBOARDING_STATE,
@@ -44,26 +52,64 @@ import {
   type UserRole,
 } from '@/domain/types';
 import { usePortalState, type PortalTab } from '@/hooks/usePortalState';
-import { AdminUsersTab } from './AdminUsersTab';
+import type { PortalToolContext } from '@/lib/portalMcp';
 import { AuthModal } from './AuthModal';
 import { DeclineModal } from './DeclineModal';
-import { FieldIssuesTab } from './FieldIssuesTab';
-import { IntakeTab } from './IntakeTab';
-import { NotificationsTab } from './NotificationsTab';
+import { HelpTooltip } from './HelpTooltip';
+import { LanguageSelect, useLanguage } from './LanguageProvider';
 import { OnboardingChecklist } from './OnboardingChecklist';
-import { OnboardingModal } from './OnboardingModal';
-import { ProductHubTab } from './ProductHubTab';
 import { ProductionAuthGate } from './ProductionAuthGate';
 import { RequestsTab } from './RequestsTab';
 import { SubmitRequestModal } from './SubmitRequestModal';
 import { useTheme, type PortalTheme } from './ThemeProvider';
 import { UpdateRequestModal } from './UpdateRequestModal';
-import { VisionTab } from './VisionTab';
 import { WithdrawModal } from './WithdrawModal';
+
+function TabPanelLoading() {
+  return (
+    <div className="rounded-3xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
+      Loading view...
+    </div>
+  );
+}
+
+const VisionTab = dynamic(
+  () => import('./VisionTab').then((m) => m.VisionTab),
+  { ssr: false, loading: TabPanelLoading }
+);
+const ProductHubTab = dynamic(
+  () => import('./ProductHubTab').then((m) => m.ProductHubTab),
+  { ssr: false, loading: TabPanelLoading }
+);
+const FieldIssuesTab = dynamic(
+  () => import('./FieldIssuesTab').then((m) => m.FieldIssuesTab),
+  { ssr: false, loading: TabPanelLoading }
+);
+const IntakeTab = dynamic(
+  () => import('./IntakeTab').then((m) => m.IntakeTab),
+  { ssr: false, loading: TabPanelLoading }
+);
+const NotificationsTab = dynamic(
+  () => import('./NotificationsTab').then((m) => m.NotificationsTab),
+  { ssr: false, loading: TabPanelLoading }
+);
+const AdminUsersTab = dynamic(
+  () => import('./AdminUsersTab').then((m) => m.AdminUsersTab),
+  { ssr: false, loading: TabPanelLoading }
+);
+const OnboardingModal = dynamic(
+  () => import('./OnboardingModal').then((m) => m.OnboardingModal),
+  { ssr: false }
+);
+const PortalChatbot = dynamic(
+  () => import('./PortalChatbot').then((m) => m.PortalChatbot),
+  { ssr: false }
+);
 
 export function PortalShell() {
   const state = usePortalState();
   const { theme, setTheme } = useTheme();
+  const { locale, lang, localeMeta, t } = useLanguage();
 
   const [activeTab, setActiveTab] = useState<PortalTab>('requests');
   // Start with null so live unseeded DB never triggers PERMISSION_DENIED on history listener
@@ -77,6 +123,7 @@ export function PortalShell() {
     problem: string;
     team: TeamName;
     priority?: string;
+    source?: string;
   } | null>(null);
   const [editTarget, setEditTarget] = useState<RequestRecord | null>(null);
   const [declineTarget, setDeclineTarget] = useState<RequestRecord | null>(
@@ -90,6 +137,7 @@ export function PortalShell() {
   );
   const [onboardingHydrated, setOnboardingHydrated] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [chatbotOpen, setChatbotOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -170,168 +218,368 @@ export function PortalShell() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | RequestStatus>('ALL');
   const [minAiScore, setMinAiScore] = useState(0);
 
-  const allowedTabKeys: OnboardingTabKey[] = [
-    'requests',
-    ...(state.canViewVision ? (['vision'] as const) : []),
-    ...(state.canViewProductHub ? (['product'] as const) : []),
-    ...(state.canViewFieldIssues ? (['issues'] as const) : []),
-    ...(state.canViewAiTools ? (['intake'] as const) : []),
-    'notifications',
-    ...(state.isAdmin ? (['admin'] as const) : []),
-  ];
+  const allowedTabKeys = useMemo<OnboardingTabKey[]>(
+    () => [
+      'requests',
+      ...(state.canViewVision ? (['vision'] as const) : []),
+      ...(state.canViewProductHub ? (['product'] as const) : []),
+      ...(state.canViewFieldIssues ? (['issues'] as const) : []),
+      ...(state.canViewAiTools ? (['intake'] as const) : []),
+      'notifications',
+      ...(state.isAdmin ? (['admin'] as const) : []),
+    ],
+    [
+      state.canViewVision,
+      state.canViewProductHub,
+      state.canViewFieldIssues,
+      state.canViewAiTools,
+      state.isAdmin,
+    ]
+  );
 
   // Never leave unpermitted or non-admin users stranded on a restricted tab
   useEffect(() => {
     if (!allowedTabKeys.includes(activeTab)) {
       setActiveTab('requests');
     }
-  }, [
-    activeTab,
-    state.canViewVision,
-    state.canViewProductHub,
-    state.canViewFieldIssues,
-    state.canViewAiTools,
-    state.isAdmin,
-  ]);
+  }, [activeTab, allowedTabKeys]);
 
-  const unreadNotifs = state.notifications.filter((n) => !n.read).length;
-  const openCount = state.requests.filter((r) => isOpenStatus(r.status)).length;
-  const needsUpdateCount = state.requests.filter(
-    (r) => computeNeedsUpdate(r).needed
-  ).length;
+  const unreadNotifs = useMemo(
+    () => state.notifications.filter((n) => !n.read).length,
+    [state.notifications]
+  );
 
-  // Average ONLY scored requests
-  const scoredRequests = state.requests.filter((r) => r.aiAssessment != null);
-  const avgAlignment = scoredRequests.length
-    ? Math.round(
-        scoredRequests.reduce(
-          (acc, r) => acc + (r.aiAssessment?.alignmentScore ?? 0),
-          0
-        ) / scoredRequests.length
-      )
-    : 0;
+  const openCount = useMemo(
+    () => state.requests.filter((r) => isOpenStatus(r.status)).length,
+    [state.requests]
+  );
 
-  const tabs: Array<{
-    key: PortalTab;
-    label: string;
-    icon: typeof Inbox;
-    badge?: number;
-  }> = [
-    {
-      key: 'requests',
-      label: 'Requests',
-      icon: Inbox,
-      badge: state.requests.length,
-    },
-    ...(state.canViewVision
-      ? [{ key: 'vision' as const, label: 'Vision', icon: Compass }]
-      : []),
-    ...(state.canViewProductHub
-      ? [{ key: 'product' as const, label: 'Product Hub', icon: BookOpen }]
-      : []),
-    ...(state.canViewFieldIssues
-      ? [{ key: 'issues' as const, label: 'Field Issues', icon: Bug }]
-      : []),
-    ...(state.canViewAiTools
-      ? [{ key: 'intake' as const, label: 'AI & Tools', icon: FileSpreadsheet }]
-      : []),
-    {
-      key: 'notifications',
-      label: 'Notifications',
-      icon: Bell,
-      badge: unreadNotifs > 0 ? unreadNotifs : undefined,
-    },
-    ...(state.isAdmin
-      ? [{ key: 'admin' as const, label: 'Admin & Users', icon: Users }]
-      : []),
-  ];
+  const needsUpdateCount = useMemo(
+    () => state.requests.filter((r) => computeNeedsUpdate(r).needed).length,
+    [state.requests]
+  );
 
-  const objectives: Record<
-    Exclude<PortalTab, 'requests'>,
-    {
-      title: string;
-      subtitle: string;
-      kpis: Array<{ label: string; value: string | number }>;
-    }
-  > = {
-    vision: {
-      title: 'Company Vision & Top Priorities',
-      subtitle:
-        'Published Vitara north star and ranked quarterly priorities powering AI auto-scoring.',
-      kpis: [
-        { label: 'Active cycle', value: state.vision.quarterLabel },
-        { label: 'Top priorities', value: state.vision.topPriorities.length },
-        { label: 'Avg AI alignment', value: `${avgAlignment}/100` },
-      ],
-    },
-    product: {
-      title: 'Product Hub: Specs, Roadmap & Sprint Planning',
-      subtitle:
-        'Central product specs, quarterly roadmap plans, and weighted sprint candidate ranking.',
-      kpis: [
-        { label: 'Product specs', value: state.prds.length },
-        { label: 'Roadmap items', value: state.roadmap.length },
-        {
-          label: 'Sprint capacity',
-          value: `${state.framework.sprintCapacityPoints} pts`,
-        },
-      ],
-    },
-    issues: {
-      title: 'TreeSyt Mobile Field Issues',
-      subtitle:
-        'Read-only summary of mobile issue reports, connection errors, and attached screenshots.',
-      kpis: [
-        { label: 'Source', value: 'TreeSyt Mobile' },
-        { label: 'Mode', value: 'Read-only' },
-        { label: 'AI mode', value: AI_MODEL_LABELS[state.aiSettings.model] },
-      ],
-    },
-    intake: {
-      title: 'AI Assistant, Connected Tools & Automations',
-      subtitle:
-        'Manage Vitara AI settings, Google Chat, Excel, Google Docs, Sheets, Slack, Teams, Forms, and weekly reminders.',
-      kpis: [
-        { label: 'AI mode', value: AI_MODEL_LABELS[state.aiSettings.model] },
-        {
-          label: 'Active tools',
-          value: state.connectors.filter((c) => c.enabled).length,
-        },
-        { label: 'Activity logs', value: state.automationLogs.length },
-      ],
-    },
-    notifications: {
-      title: 'Unit Lead Checks & Watched Request Alerts',
-      subtitle:
-        'Real-time alerts when cross-unit impact requires confirmation or watched items change status.',
-      kpis: [
-        { label: 'Unread alerts', value: unreadNotifs },
-        { label: 'Total alerts', value: state.notifications.length },
-      ],
-    },
-    admin: {
-      title: 'Admin, Roles & Portal Access',
-      subtitle:
-        'Manage Employee, Unit Lead, Product Admin, and Super Admin permissions across the portal.',
-      kpis: [
-        { label: 'Team members', value: state.users.length },
-        { label: 'Your role', value: ROLE_LABELS[state.persona.role] },
-      ],
-    },
-  };
+  const avgAlignment = useMemo(() => {
+    const scored = state.requests.filter((r) => r.aiAssessment != null);
+    if (!scored.length) return 0;
+    return Math.round(
+      scored.reduce((acc, r) => acc + (r.aiAssessment?.alignmentScore ?? 0), 0) /
+        scored.length
+    );
+  }, [state.requests]);
 
-  const jumpToRequest = (requestId: string) => {
+  const tabs = useMemo<
+    Array<{
+      key: PortalTab;
+      label: string;
+      icon: typeof Inbox;
+      badge?: number;
+    }>
+  >(
+    () => [
+      {
+        key: 'requests',
+        label: t('tabRequests'),
+        icon: Inbox,
+        badge: state.requests.length,
+      },
+      ...(state.canViewVision
+        ? [{ key: 'vision' as const, label: t('tabVision'), icon: Compass }]
+        : []),
+      ...(state.canViewProductHub
+        ? [{ key: 'product' as const, label: t('tabProduct'), icon: BookOpen }]
+        : []),
+      ...(state.canViewFieldIssues
+        ? [{ key: 'issues' as const, label: t('tabIssues'), icon: Bug }]
+        : []),
+      ...(state.canViewAiTools
+        ? [
+            {
+              key: 'intake' as const,
+              label: t('tabIntake'),
+              icon: FileSpreadsheet,
+            },
+          ]
+        : []),
+      {
+        key: 'notifications',
+        label: t('tabNotifications'),
+        icon: Bell,
+        badge: unreadNotifs > 0 ? unreadNotifs : undefined,
+      },
+      ...(state.isAdmin
+        ? [{ key: 'admin' as const, label: t('tabAdmin'), icon: Users }]
+        : []),
+    ],
+    [
+      state.requests.length,
+      state.canViewVision,
+      state.canViewProductHub,
+      state.canViewFieldIssues,
+      state.canViewAiTools,
+      state.isAdmin,
+      unreadNotifs,
+      t,
+    ]
+  );
+
+  const objectives = useMemo<
+    Record<
+      Exclude<PortalTab, 'requests'>,
+      {
+        title: string;
+        subtitle: string;
+        kpis: Array<{ label: string; value: string | number }>;
+      }
+    >
+  >(
+    () =>
+      lang === 'fr'
+        ? {
+            vision: {
+              title: 'Vision d’entreprise et priorités clés',
+              subtitle:
+                'Cap stratégique Vitara et priorités trimestrielles utilisées pour l’évaluation IA automatique.',
+              kpis: [
+                { label: 'Cycle actif', value: state.vision.quarterLabel },
+                {
+                  label: 'Priorités',
+                  value: state.vision.topPriorities.length,
+                },
+                { label: 'Alignement IA moy.', value: `${avgAlignment}/100` },
+              ],
+            },
+            product: {
+              title: 'Espace Produit : Spécifications, Feuille de route & Cycles',
+              subtitle:
+                'Cahiers des charges, plans trimestriels et classement pondéré des demandes pour la planification.',
+              kpis: [
+                { label: 'Spécifications', value: state.prds.length },
+                { label: 'Éléments feuille de route', value: state.roadmap.length },
+                {
+                  label: 'Capacité cycle',
+                  value: `${state.framework.sprintCapacityPoints} pts`,
+                },
+              ],
+            },
+            issues: {
+              title: 'Incidents Terrain TreeSyt Mobile',
+              subtitle:
+                'Synthèse en lecture seule des signalements terrain, erreurs de connexion et captures jointes.',
+              kpis: [
+                { label: 'Source', value: 'TreeSyt Mobile' },
+                { label: 'Mode', value: 'Lecture seule' },
+                {
+                  label: 'Mode IA',
+                  value: AI_MODEL_LABELS[state.aiSettings.model],
+                },
+              ],
+            },
+            intake: {
+              title: 'Assistant IA, Outils Connectés & Automatisations',
+              subtitle:
+                'Gérez l’IA Vitara, Google Chat, Excel, Google Docs, Sheets, Slack, Teams, Forms et rappels.',
+              kpis: [
+                {
+                  label: 'Mode IA',
+                  value: AI_MODEL_LABELS[state.aiSettings.model],
+                },
+                {
+                  label: 'Outils actifs',
+                  value: state.connectors.filter((c) => c.enabled).length,
+                },
+                { label: 'Journaux', value: state.automationLogs.length },
+              ],
+            },
+            notifications: {
+              title: 'Validations d’unités et alertes suivies',
+              subtitle:
+                'Alertes en temps réel lorsqu’une unité doit confirmer un impact ou qu’une demande suivie évolue.',
+              kpis: [
+                { label: 'Non lues', value: unreadNotifs },
+                { label: 'Total alertes', value: state.notifications.length },
+              ],
+            },
+            admin: {
+              title: 'Administration, Rôles et Accès au Portail',
+              subtitle:
+                'Gérez les accès Employé, Chef d’unité, Admin Produit et Super Admin sur le portail.',
+              kpis: [
+                { label: 'Membres', value: state.users.length },
+                {
+                  label: 'Votre rôle',
+                  value: translateRole(state.persona.role, 'fr'),
+                },
+              ],
+            },
+          }
+        : {
+            vision: {
+              title: 'Company Vision & Top Priorities',
+              subtitle:
+                'Published Vitara north star and ranked quarterly priorities powering AI auto-scoring.',
+              kpis: [
+                { label: 'Active cycle', value: state.vision.quarterLabel },
+                {
+                  label: 'Top priorities',
+                  value: state.vision.topPriorities.length,
+                },
+                { label: 'Avg AI alignment', value: `${avgAlignment}/100` },
+              ],
+            },
+            product: {
+              title: 'Product Hub: Specs, Roadmap & Sprint Planning',
+              subtitle:
+                'Central product specs, quarterly roadmap plans, and weighted sprint candidate ranking.',
+              kpis: [
+                { label: 'Product specs', value: state.prds.length },
+                { label: 'Roadmap items', value: state.roadmap.length },
+                {
+                  label: 'Sprint capacity',
+                  value: `${state.framework.sprintCapacityPoints} pts`,
+                },
+              ],
+            },
+            issues: {
+              title: 'TreeSyt Mobile Field Issues',
+              subtitle:
+                'Read-only summary of mobile issue reports, connection errors, and attached screenshots.',
+              kpis: [
+                { label: 'Source', value: 'TreeSyt Mobile' },
+                { label: 'Mode', value: 'Read-only' },
+                {
+                  label: 'AI mode',
+                  value: AI_MODEL_LABELS[state.aiSettings.model],
+                },
+              ],
+            },
+            intake: {
+              title: 'AI Assistant, Connected Tools & Automations',
+              subtitle:
+                'Manage Vitara AI settings, Google Chat, Excel, Google Docs, Sheets, Slack, Teams, Forms, and weekly reminders.',
+              kpis: [
+                {
+                  label: 'AI mode',
+                  value: AI_MODEL_LABELS[state.aiSettings.model],
+                },
+                {
+                  label: 'Active tools',
+                  value: state.connectors.filter((c) => c.enabled).length,
+                },
+                { label: 'Activity logs', value: state.automationLogs.length },
+              ],
+            },
+            notifications: {
+              title: 'Unit Lead Checks & Watched Request Alerts',
+              subtitle:
+                'Real-time alerts when cross-unit impact requires confirmation or watched items change status.',
+              kpis: [
+                { label: 'Unread alerts', value: unreadNotifs },
+                { label: 'Total alerts', value: state.notifications.length },
+              ],
+            },
+            admin: {
+              title: 'Admin, Roles & Portal Access',
+              subtitle:
+                'Manage Employee, Unit Lead, Product Admin, and Super Admin permissions across the portal.',
+              kpis: [
+                { label: 'Team members', value: state.users.length },
+                { label: 'Your role', value: ROLE_LABELS[state.persona.role] },
+              ],
+            },
+          },
+    [
+      lang,
+      state.vision.quarterLabel,
+      state.vision.topPriorities.length,
+      avgAlignment,
+      state.prds.length,
+      state.roadmap.length,
+      state.framework.sprintCapacityPoints,
+      state.aiSettings.model,
+      state.connectors,
+      state.automationLogs.length,
+      unreadNotifs,
+      state.notifications.length,
+      state.users.length,
+      state.persona.role,
+    ]
+  );
+
+  const jumpToRequest = useCallback((requestId: string) => {
     setActiveTab('requests');
     setSelectedRequestId(requestId);
-  };
+  }, []);
 
-  const resetTopFilters = () => {
+  const resetTopFilters = useCallback(() => {
     setSearch('');
     setTeamFilter('ALL');
     setTimingFilter('ALL');
     setStatusFilter('ALL');
     setMinAiScore(0);
-  };
+  }, []);
+
+  const chatbotContext = useMemo<PortalToolContext>(
+    () => ({
+      uid: state.persona.uid,
+      displayName: state.persona.displayName,
+      locale,
+      lang,
+      isLive: state.isLive,
+      isAdmin: state.isAdmin,
+      canViewVision: state.canViewVision,
+      canViewProductHub: state.canViewProductHub,
+      canViewFieldIssues: state.canViewFieldIssues,
+      canViewAiTools: state.canViewAiTools,
+      canExportData: state.canExportData,
+      allowedTabs: allowedTabKeys,
+      requests: state.requests,
+      vision: state.vision,
+      prds: state.prds,
+      roadmap: state.roadmap,
+      framework: state.framework,
+      aiSettings: state.aiSettings,
+      connectors: state.connectors,
+      createRequest: state.createRequest,
+      toggleWatch: state.toggleWatch,
+      upsertPrd: state.upsertPrd,
+      testConnector: state.testConnector,
+      runAutomationSweep: state.runAutomationSweep,
+      navigateTab: setActiveTab,
+      openRequest: jumpToRequest,
+      openSubmitWithPrefill: (prefill) => {
+        setSubmitPrefill(prefill);
+        setSubmitOpen(true);
+      },
+    }),
+    [
+      state.persona.uid,
+      state.persona.displayName,
+      state.isLive,
+      state.isAdmin,
+      state.canViewVision,
+      state.canViewProductHub,
+      state.canViewFieldIssues,
+      state.canViewAiTools,
+      state.canExportData,
+      allowedTabKeys,
+      state.requests,
+      state.vision,
+      state.prds,
+      state.roadmap,
+      state.framework,
+      state.aiSettings,
+      state.connectors,
+      state.createRequest,
+      state.toggleWatch,
+      state.upsertPrd,
+      state.testConnector,
+      state.runAutomationSweep,
+      jumpToRequest,
+      locale,
+      lang,
+    ]
+  );
 
   if (!state.isStaging && !state.authReady) {
     return (
@@ -341,7 +589,7 @@ export function PortalShell() {
           alt="Vitara"
           className="h-9 w-9 animate-pulse rounded-xl"
         />
-        <p className="text-xs font-medium">Loading Vitara Request Portal...</p>
+        <p className="text-xs font-medium">{t('loadingPortal')}</p>
       </div>
     );
   }
@@ -433,8 +681,46 @@ export function PortalShell() {
               })}
             </nav>
 
-            {/* Right Controls: Notification Bell + Single Minimal Account/Preferences Menu */}
+            {/* Right Controls: Ask AI + Notification Bell + Account/Preferences Menu */}
             <div className="flex shrink-0 items-center gap-2">
+              <HelpTooltip
+                title={CONCEPT_EXPLANATIONS.assistant_chatbot.title}
+                content={CONCEPT_EXPLANATIONS.assistant_chatbot.body}
+                placement="bottom"
+                align="end"
+              >
+                <button
+                  type="button"
+                  onClick={() => setChatbotOpen((v) => !v)}
+                  aria-label="Toggle Vitara AI Assistant"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-opacity hover:opacity-90 btn-tactile cursor-pointer"
+                  style={{
+                    backgroundColor: chatbotOpen
+                      ? 'var(--header-accent)'
+                      : 'var(--header-surface)',
+                    borderColor: chatbotOpen
+                      ? 'var(--header-accent)'
+                      : 'var(--header-border)',
+                    color: chatbotOpen ? '#072014' : 'var(--header-text)',
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{t('askAi')}</span>
+                </button>
+              </HelpTooltip>
+
+              <span
+                className="hidden rounded-full border px-2 py-1 font-mono-tabular text-[10px] font-semibold md:inline-flex items-center gap-1"
+                style={{
+                  backgroundColor: 'var(--header-surface)',
+                  borderColor: 'var(--header-border)',
+                  color: 'var(--header-text)',
+                }}
+                title={localeMeta.label}
+              >
+                {localeMeta.flag} {localeMeta.shortTag}
+              </span>
+
               <button
                 type="button"
                 onClick={() => setActiveTab('notifications')}
@@ -483,22 +769,24 @@ export function PortalShell() {
                       ? state.persona.displayName
                       : ROLE_LABELS[state.persona.role]}
                   </span>
-                  <span
-                    className="hidden rounded-full px-1.5 py-0.5 text-[10px] font-semibold sm:inline"
-                    style={{
-                      backgroundColor: 'rgba(82, 229, 143, 0.16)',
-                      color: 'var(--header-accent)',
-                    }}
-                  >
-                    {ROLE_LABELS[state.persona.role]}
-                  </span>
+                  {state.isLive && (
+                    <span
+                      className="hidden rounded-full px-1.5 py-0.5 text-[10px] font-semibold sm:inline"
+                      style={{
+                        backgroundColor: 'rgba(82, 229, 143, 0.16)',
+                        color: 'var(--header-accent)',
+                      }}
+                    >
+                      {ROLE_LABELS[state.persona.role]}
+                    </span>
+                  )}
                   <ChevronDown className="h-3.5 w-3.5 opacity-75" />
                 </button>
 
                 {menuOpen && (
                   <div
                     role="menu"
-                    className="absolute right-0 z-50 mt-2 w-72 space-y-3 rounded-2xl surface-card p-3.5 text-xs text-[var(--text-primary)] shadow-lg"
+                    className="absolute right-0 z-50 mt-2 w-72 space-y-3 rounded-2xl surface-card p-3.5 text-xs text-[var(--text-primary)] shadow-lg animate-tooltip-pop"
                   >
                     <div className="border-b border-[var(--border-subtle)] pb-2.5">
                       <p className="font-semibold text-[var(--text-primary)]">
@@ -515,32 +803,40 @@ export function PortalShell() {
                       </p>
                     </div>
 
+                    {/* Language & Country Selector (West African & International French + English) */}
+                    <div className="space-y-1.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        {t('languageLabel')}
+                      </p>
+                      <LanguageSelect />
+                    </div>
+
                     {/* Theme Picker */}
                     <div className="space-y-1.5">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Theme
+                        {t('theme')}
                       </p>
                       <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-elevated)] p-1">
                         {(
                           [
-                            { id: 'vitara-light', label: 'Light' },
-                            { id: 'forest-dark', label: 'Forest' },
-                            { id: 'moss-dark', label: 'Moss' },
+                            { id: 'vitara-light', label: t('themeLight') },
+                            { id: 'forest-dark', label: t('themeForest') },
+                            { id: 'moss-dark', label: t('themeMoss') },
                           ] as Array<{ id: PortalTheme; label: string }>
-                        ).map((t) => {
-                          const active = theme === t.id;
+                        ).map((themeOpt) => {
+                          const active = theme === themeOpt.id;
                           return (
                             <button
-                              key={t.id}
+                              key={themeOpt.id}
                               type="button"
-                              onClick={() => setTheme(t.id)}
+                              onClick={() => setTheme(themeOpt.id)}
                               className={`rounded-lg py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                                 active
                                   ? 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
                                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                               }`}
                             >
-                              {t.label}
+                              {themeOpt.label}
                             </button>
                           );
                         })}
@@ -583,7 +879,7 @@ export function PortalShell() {
                         className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                       >
                         <HelpCircle className="h-3.5 w-3.5 text-[var(--accent)]" />
-                        Interactive portal tour
+                        {t('portalTour')}
                       </button>
 
                       <button
@@ -600,8 +896,8 @@ export function PortalShell() {
                       >
                         <BookOpenCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
                         {onboarding.checklistDismissed
-                          ? 'Show Getting Started checklist'
-                          : 'Hide Getting Started checklist'}
+                          ? t('showChecklist')
+                          : t('hideChecklist')}
                       </button>
 
                       <a
@@ -614,8 +910,8 @@ export function PortalShell() {
                       >
                         <span>
                           {state.isStaging
-                            ? 'Switch to Production'
-                            : 'Open Staging Site'}
+                            ? t('switchToProd')
+                            : t('openStaging')}
                         </span>
                         <ExternalLink className="h-3 w-3" />
                       </a>
@@ -633,7 +929,7 @@ export function PortalShell() {
                           className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold text-rose-600 hover:bg-[var(--bg-elevated)] cursor-pointer"
                         >
                           <LogOut className="h-3.5 w-3.5" />
-                          Sign out
+                          {t('signOut')}
                         </button>
                       ) : (
                         <button
@@ -645,7 +941,7 @@ export function PortalShell() {
                           className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-3 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                         >
                           <LogIn className="h-3.5 w-3.5" />
-                          Sign in to Staging
+                          {t('signInStaging')}
                         </button>
                       )}
                     </div>
@@ -716,7 +1012,7 @@ export function PortalShell() {
                     aria-label="Search requests"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search ID, title, or requester..."
+                    placeholder={t('searchPlaceholder')}
                     className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[#89ae9b]"
                     style={{ color: 'var(--header-text)' }}
                   />
@@ -746,11 +1042,15 @@ export function PortalShell() {
                     style={{ color: 'var(--header-text)' }}
                   >
                     <option value="ALL" className="text-black">
-                      All teams &amp; units
+                      {t('allTeams')}
                     </option>
-                    {TEAMS.map((t) => (
-                      <option key={t} value={t} className="text-black">
-                        {t}
+                    {TEAMS.map((teamName) => (
+                      <option
+                        key={teamName}
+                        value={teamName}
+                        className="text-black"
+                      >
+                        {translateTeam(teamName, lang)}
                       </option>
                     ))}
                   </select>
@@ -772,11 +1072,11 @@ export function PortalShell() {
                     style={{ color: 'var(--header-text)' }}
                   >
                     <option value="ALL" className="text-black">
-                      All statuses ({state.requests.length})
+                      {t('allStatuses')} ({state.requests.length})
                     </option>
                     {REQUEST_STATUSES.map((s) => (
                       <option key={s} value={s} className="text-black">
-                        {s}
+                        {translateStatus(s, lang)}
                       </option>
                     ))}
                   </select>
@@ -805,7 +1105,7 @@ export function PortalShell() {
                     }}
                   >
                     <SlidersHorizontal className="h-3 w-3" />
-                    <span>Filters</span>
+                    <span>{t('filters')}</span>
                     {(timingFilter !== 'ALL' || minAiScore > 0) && (
                       <span className="font-mono-tabular">
                         ({(timingFilter !== 'ALL' ? 1 : 0) + (minAiScore > 0 ? 1 : 0)})
@@ -832,16 +1132,16 @@ export function PortalShell() {
                       style={{ color: 'var(--header-text)' }}
                     >
                       <option value="ALL" className="text-black">
-                        All timing modes
+                        {t('allTiming')}
                       </option>
                       <option value="committed" className="text-black">
-                        Committed date
+                        {t('committedDate')}
                       </option>
                       <option value="provisional" className="text-black">
-                        Provisional estimate
+                        {t('estimateProvisional')}
                       </option>
                       <option value="not_estimated" className="text-black">
-                        Not estimated
+                        {t('notEstimated')}
                       </option>
                     </select>
                   </div>
@@ -851,7 +1151,7 @@ export function PortalShell() {
                       className="shrink-0 text-[11px] font-medium"
                       style={{ color: 'var(--header-muted)' }}
                     >
-                      Min AI Alignment:
+                      {t('minAiScore')}:
                     </span>
                     <input
                       type="range"
@@ -912,7 +1212,7 @@ export function PortalShell() {
                   }}
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  New request
+                  {t('newRequest')}
                 </button>
               </div>
             </div>
@@ -980,6 +1280,7 @@ export function PortalShell() {
         )}
 
         {/* Active Tab View */}
+        <div key={activeTab} className="animate-tab-enter">
         {activeTab === 'requests' && (
           <RequestsTab
             requests={state.requests}
@@ -1003,6 +1304,7 @@ export function PortalShell() {
             statusFilter={statusFilter}
             minAiScore={minAiScore}
             onStatusFilterChange={setStatusFilter}
+            onTeamFilterChange={setTeamFilter}
             onResetTopFilters={resetTopFilters}
             onOpenSubmitModal={() => {
               updateOnboarding((prev) =>
@@ -1105,6 +1407,8 @@ export function PortalShell() {
         {activeTab === 'notifications' && (
           <NotificationsTab
             notifications={state.notifications}
+            isStaging={state.isStaging}
+            isLive={state.isLive}
             onMarkRead={state.markNotificationsRead}
             onJumpToRequest={jumpToRequest}
             onError={state.reportError}
@@ -1120,6 +1424,7 @@ export function PortalShell() {
             onSeedData={state.seedData}
           />
         )}
+        </div>
       </main>
 
       {/* Modals */}
@@ -1191,13 +1496,19 @@ export function PortalShell() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 max-w-sm rounded-2xl px-4 py-3 text-xs font-semibold shadow-2xl ${
-            state.toast.tone === 'error' ? 'badge-danger' : 'badge-success'
+          className={`fixed bottom-20 right-5 z-50 max-w-sm rounded-2xl px-4 py-3 text-xs font-semibold shadow-2xl animate-toast-in ${
+            state.toast.tone === 'error' ? 'toast-danger' : 'toast-success'
           }`}
         >
           {state.toast.message}
         </div>
       )}
+
+      <PortalChatbot
+        open={chatbotOpen}
+        onOpenChange={setChatbotOpen}
+        context={chatbotContext}
+      />
     </div>
   );
 }

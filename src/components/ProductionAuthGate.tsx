@@ -17,6 +17,8 @@ import {
 } from 'firebase/auth';
 import { extractErrorMessage } from '@/lib/api';
 import { firebaseAuth, googleProvider, hasFirebaseConfig } from '@/lib/firebase';
+import { LanguageSelect, useLanguage } from './LanguageProvider';
+import { useTheme } from './ThemeProvider';
 
 interface ProductionAuthGateProps {
   errorBanner: string | null;
@@ -30,6 +32,8 @@ function isAllowedWorkEmail(email: string): boolean {
 }
 
 export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
+  const { theme } = useTheme();
+  const { t, lang } = useLanguage();
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [name, setName] = useState('');
@@ -109,6 +113,10 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-page)] px-4 py-10 text-[var(--text-primary)]">
       <div className="w-full max-w-md space-y-6 rounded-3xl surface-card p-7 sm:p-8">
+        <div className="flex justify-end">
+          <LanguageSelect className="w-56" />
+        </div>
+
         <div className="space-y-3 text-center">
           <div className="mx-auto flex items-center justify-center gap-2.5">
             <img
@@ -117,46 +125,48 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
               className="h-9 w-9 rounded-xl"
             />
             <img
-              src="/brand/vitara-wordmark-dark.png"
+              src={
+                theme === 'vitara-light'
+                  ? '/brand/vitara-wordmark-green.png'
+                  : '/brand/vitara-wordmark-light.png'
+              }
               alt="VITARA"
-              className="h-4 w-auto object-contain dark:hidden"
+              className="h-4 w-auto object-contain"
             />
           </div>
 
           <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-success">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Production Workspace
+            {t('authProdBadge')}
           </div>
 
           <h1 className="font-serif-editorial text-2xl font-medium tracking-tight text-[var(--text-primary)]">
-            Vitara Request Portal
+            {t('authTitle')}
           </h1>
           <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-            Sign in with your verified{' '}
-            <code className="font-mono-tabular">@vitara.ag</code> or{' '}
-            <code className="font-mono-tabular">@sommalife.com</code> account.
+            {t('authSub')}
           </p>
         </div>
 
         {!hasFirebaseConfig ? (
           <div className="rounded-2xl p-3.5 text-xs badge-warning">
-            Sign-in is not available in this preview.
+            {lang === 'fr'
+              ? 'La connexion n’est pas disponible dans cet aperçu.'
+              : 'Sign-in is not available in this preview.'}
           </div>
         ) : verificationSent ? (
           <div className="space-y-3 rounded-2xl p-4 text-xs badge-success">
             <div className="flex items-center gap-2 font-semibold">
               <MailCheck className="h-4 w-4 shrink-0" />
-              Verification email sent to {email.trim()}
+              {t('verifySentTitle')}: {email.trim()}
             </div>
-            <p className="leading-relaxed">
-              Open the verification link in your inbox, then sign in again.
-            </p>
+            <p className="leading-relaxed">{t('verifySentBody')}</p>
             <button
               type="button"
               onClick={() => setVerificationSent(false)}
               className="w-full rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
             >
-              Back to Sign in
+              {t('backToSignIn')}
             </button>
           </div>
         ) : (
@@ -171,9 +181,9 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
               type="button"
               disabled={loading}
               onClick={handleGoogle}
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--pill-active-bg)] px-4 py-2.5 text-sm font-semibold text-[var(--pill-active-text)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--pill-active-bg)] px-4 py-2.5 text-sm font-semibold text-[var(--pill-active-text)] transition-opacity hover:opacity-90 disabled:opacity-50 btn-tactile cursor-pointer"
             >
-              Continue with Google
+              {loading ? t('connecting') : t('continueGoogle')}
             </button>
 
             <div className="text-center">
@@ -185,9 +195,7 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                 }}
                 className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                {showEmailForm
-                  ? 'Hide email sign in'
-                  : 'Use work email & password instead'}
+                {showEmailForm ? t('hideEmailForm') : t('useWorkEmail')}
               </button>
             </div>
 
@@ -209,7 +217,7 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                         : 'text-[var(--text-muted)]'
                     }`}
                   >
-                    Sign in
+                    {t('signIn')}
                   </button>
                   <button
                     type="button"
@@ -223,7 +231,7 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                         : 'text-[var(--text-muted)]'
                     }`}
                   >
-                    Create account
+                    {t('createAccount')}
                   </button>
                 </div>
 
@@ -233,7 +241,7 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Full name"
+                    placeholder={t('fullName')}
                     className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
                 )}
@@ -242,7 +250,7 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@vitara.ag"
+                  placeholder="nom@vitara.ag"
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 />
                 <input
@@ -251,7 +259,7 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password (min 6 characters)"
+                  placeholder={t('password')}
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 />
 
@@ -261,10 +269,10 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
                   className="w-full rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
                 >
                   {loading
-                    ? 'Signing in...'
+                    ? t('connecting')
                     : mode === 'signin'
-                      ? 'Sign in with Email'
-                      : 'Create Verified Account'}
+                      ? t('signIn')
+                      : t('createAccount')}
                 </button>
               </form>
             )}
