@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { computeDeterministicAlignment } from '../aiScoring';
+import {
+  computeOnboardingProgress,
+  DEFAULT_ONBOARDING_STATE,
+  getOnboardingChecklist,
+  markChecklistStepDone,
+  toggleChecklistStep,
+  TUTORIAL_SLIDES,
+} from '../onboarding';
 import { parseRoadmapText } from '../roadmapParser';
 import { SEED_FRAMEWORK, SEED_ROADMAP, SEED_VISION } from '../seedData';
 import { computeNeedsUpdate } from '../staleness';
+import { USER_ROLES } from '../types';
 import {
   bulkImportRequestsSchema,
   configureAiSettingsSchema,
@@ -647,5 +656,67 @@ describe('AI, connector, Google Docs, and Excel bulk import schemas', () => {
         rows: Array.from({ length: 51 }, () => validRow),
       }).success
     ).toBe(false);
+  });
+});
+
+describe('tutorial slides and role-based onboarding checklists', () => {
+  it('defines 6 unique tutorial slides with guidance for every role', () => {
+    expect(TUTORIAL_SLIDES).toHaveLength(6);
+    const ids = new Set(TUTORIAL_SLIDES.map((s) => s.id));
+    expect(ids.size).toBe(6);
+
+    for (const slide of TUTORIAL_SLIDES) {
+      for (const role of USER_ROLES) {
+        expect(slide.roleTips[role].trim().length).toBeGreaterThan(10);
+      }
+    }
+  });
+
+  it('defines 4 unique onboarding checklist steps for every role and tracks progress accurately', () => {
+    for (const role of USER_ROLES) {
+      const steps = getOnboardingChecklist(role);
+      expect(steps).toHaveLength(4);
+      expect(new Set(steps.map((s) => s.id)).size).toBe(4);
+    }
+
+    const empSteps = getOnboardingChecklist('employee');
+    let state = DEFAULT_ONBOARDING_STATE;
+
+    // Step from another role should not count toward employee progress
+    state = markChecklistStepDone(state, 'sa_users');
+    expect(computeOnboardingProgress('employee', state.completedStepIds)).toEqual({
+      completed: 0,
+      total: 4,
+      percent: 0,
+      allDone: false,
+    });
+
+    // Idempotent step marking
+    state = markChecklistStepDone(state, empSteps[0].id);
+    const afterRepeat = markChecklistStepDone(state, empSteps[0].id);
+    expect(afterRepeat).toBe(state);
+    expect(computeOnboardingProgress('employee', state.completedStepIds)).toEqual({
+      completed: 1,
+      total: 4,
+      percent: 25,
+      allDone: false,
+    });
+
+    // Toggle adds then removes cleanly
+    state = toggleChecklistStep(state, empSteps[1].id);
+    expect(computeOnboardingProgress('employee', state.completedStepIds).completed).toBe(2);
+    state = toggleChecklistStep(state, empSteps[1].id);
+    expect(computeOnboardingProgress('employee', state.completedStepIds).completed).toBe(1);
+
+    // Complete all 4 steps
+    for (const step of empSteps) {
+      state = markChecklistStepDone(state, step.id);
+    }
+    expect(computeOnboardingProgress('employee', state.completedStepIds)).toEqual({
+      completed: 4,
+      total: 4,
+      percent: 100,
+      allDone: true,
+    });
   });
 });

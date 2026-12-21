@@ -12,6 +12,7 @@ import {
   Clock,
   Download,
   Flag,
+  HelpCircle,
   History,
   LayoutGrid,
   Plus,
@@ -68,6 +69,11 @@ interface RequestsTabProps {
   onStatusFilterChange: (s: 'ALL' | RequestStatus) => void;
   onResetTopFilters: () => void;
   onOpenSubmitModal: () => void;
+  requestedSignal?: {
+    signal: 'needs_update' | 'unit_check';
+    nonce: number;
+  } | null;
+  onOpenTutorial?: () => void;
   onEdit: (req: RequestRecord) => void;
   onDecline: (req: RequestRecord) => void;
   onWithdraw: (req: RequestRecord) => void;
@@ -153,6 +159,8 @@ export function RequestsTab({
   onStatusFilterChange,
   onResetTopFilters,
   onOpenSubmitModal,
+  requestedSignal,
+  onOpenTutorial,
   onEdit,
   onDecline,
   onWithdraw,
@@ -167,6 +175,12 @@ export function RequestsTab({
   const [selectedSignals, setSelectedSignals] = useState<OpSignal[]>([]);
   const [selectedStatuses, setSelectedStatuses] = useState<RequestStatus[]>([]);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
+  useEffect(() => {
+    if (!requestedSignal) return;
+    setSelectedStatuses([]);
+    setSelectedSignals([requestedSignal.signal]);
+  }, [requestedSignal]);
 
   const [liveHistory, setLiveHistory] = useState<HistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -541,6 +555,17 @@ export function RequestsTab({
                 <Plus className="h-4 w-4" />
                 Submit new request
               </button>
+
+              {onOpenTutorial && (
+                <button
+                  type="button"
+                  onClick={onOpenTutorial}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-[11px] font-semibold text-white/90 transition-colors hover:bg-white/10 cursor-pointer"
+                >
+                  <HelpCircle className="h-3.5 w-3.5 text-[#52e58f]" />
+                  Take a 60-sec portal tour
+                </button>
+              )}
             </div>
           </div>
 

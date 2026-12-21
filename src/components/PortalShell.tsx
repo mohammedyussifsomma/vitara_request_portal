@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Compass,
   FileSpreadsheet,
+  HelpCircle,
   Inbox,
   Layers,
   LogIn,
@@ -21,6 +22,15 @@ import {
 } from 'lucide-react';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import {
+  DEFAULT_ONBOARDING_STATE,
+  loadOnboardingState,
+  markChecklistStepDone,
+  saveOnboardingState,
+  toggleChecklistStep,
+  type OnboardingState,
+  type OnboardingStep,
+} from '@/domain/onboarding';
+import {
   REQUEST_STATUSES,
   ROLE_LABELS,
   TEAMS,
@@ -34,6 +44,8 @@ import { AuthModal } from './AuthModal';
 import { DeclineModal } from './DeclineModal';
 import { IntakeTab } from './IntakeTab';
 import { NotificationsTab } from './NotificationsTab';
+import { OnboardingChecklist } from './OnboardingChecklist';
+import { OnboardingModal } from './OnboardingModal';
 import { ProductHubTab } from './ProductHubTab';
 import { RequestsTab } from './RequestsTab';
 import { SubmitRequestModal } from './SubmitRequestModal';
@@ -60,6 +72,68 @@ export function PortalShell() {
   const [withdrawTarget, setWithdrawTarget] = useState<RequestRecord | null>(
     null
   );
+  const [onboarding, setOnboarding] = useState<OnboardingState>(
+    DEFAULT_ONBOARDING_STATE
+  );
+  const [onboardingHydrated, setOnboardingHydrated] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [requestedSignal, setRequestedSignal] = useState<{
+    signal: 'needs_update' | 'unit_check';
+    nonce: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const loaded = loadOnboardingState();
+    if (!loaded.hasSeenTutorial) {
+      const next = { ...loaded, hasSeenTutorial: true };
+      saveOnboardingState(next);
+      setOnboarding(next);
+      setTutorialOpen(true);
+    } else {
+      setOnboarding(loaded);
+    }
+    setOnboardingHydrated(true);
+  }, []);
+
+  const updateOnboarding = (
+    updater: (prev: OnboardingState) => OnboardingState
+  ) => {
+    setOnboarding((prev) => {
+      const next = updater(prev);
+      saveOnboardingState(next);
+      return next;
+    });
+  };
+
+  // Keep checklist synced as user naturally explores key tabs
+  useEffect(() => {
+    if (!onboardingHydrated) return;
+    const role = state.persona.role;
+    const stepByTab: Partial<Record<PortalTab, string[]>> = {
+      vision: ['emp_vision', 'adm_vision'],
+      product: ['adm_product'],
+      intake: ['adm_tools', 'sa_ai', 'sa_connectors', 'sa_sweep'],
+      notifications: ['ul_notifs'],
+      admin: ['sa_users'],
+    };
+    const candidates = stepByTab[activeTab];
+    if (!candidates?.length) return;
+    setOnboarding((prev) => {
+      let next = prev;
+      for (const id of candidates) {
+        if (
+          (role === 'employee' && id.startsWith('emp_')) ||
+          (role === 'unit_lead' && id.startsWith('ul_')) ||
+          (role === 'admin' && id.startsWith('adm_')) ||
+          (role === 'super_admin' && id.startsWith('sa_'))
+        ) {
+          next = markChecklistStepDone(next, id);
+        }
+      }
+      if (next !== prev) saveOnboardingState(next);
+      return next;
+    });
+  }, [activeTab, onboardingHydrated, state.persona.role]);
 
   // Tier-2 integrated search/filter state shared with RequestsTab
   const [search, setSearch] = useState('');
@@ -359,6 +433,22 @@ export function PortalShell() {
                   </option>
                 </select>
               )}
+
+              {/* Help / Interactive Tutorial */}
+              <button
+                type="button"
+                onClick={() => setTutorialOpen(true)}
+                aria-label="Open interactive tutorial and onboarding"
+                title="Interactive tutorial & onboarding"
+                className="flex h-8 w-8 items-center justify-center rounded-full border transition-colors hover:opacity-90 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--header-surface)',
+                  borderColor: 'var(--header-border)',
+                  color: 'var(--header-text)',
+                }}
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+              </button>
 
               {/* Notification Bell */}
               <button
@@ -737,6 +827,48 @@ export function PortalShell() {
           </div>
         )}
 
+        {onboardingHydrated && !onboarding.checklistDismissed && (
+          <OnboardingChecklist
+            role={state.persona.role}
+            state={onboarding}
+            onToggleStep={(stepId) =>
+              updateOnboarding((prev) => toggleChecklistStep(prev, stepId))
+            }
+            onRunStepAction={(step: OnboardingStep) => {
+              updateOnboarding((prev) => markChecklistStepDone(prev, step.id));
+              setActiveTab(step.targetTab);
+              if (step.action === 'open_submit') {
+                setSubmitOpen(true);
+              } else if (step.action === 'filter_needs_update') {
+                resetTopFilters();
+                setRequestedSignal({
+                  signal: 'needs_update',
+                  nonce: Date.now(),
+                });
+              } else if (step.action === 'filter_unit_check') {
+                resetTopFilters();
+                setRequestedSignal({
+                  signal: 'unit_check',
+                  nonce: Date.now(),
+                });
+              }
+            }}
+            onOpenTutorial={() => setTutorialOpen(true)}
+            onToggleCollapse={() =>
+              updateOnboarding((prev) => ({
+                ...prev,
+                checklistCollapsed: !prev.checklistCollapsed,
+              }))
+            }
+            onDismiss={() =>
+              updateOnboarding((prev) => ({
+                ...prev,
+                checklistDismissed: true,
+              }))
+            }
+          />
+        )}
+
         {/* Active Tab View */}
         {activeTab === 'requests' && (
           <RequestsTab
@@ -761,12 +893,32 @@ export function PortalShell() {
             minAiScore={minAiScore}
             onStatusFilterChange={setStatusFilter}
             onResetTopFilters={resetTopFilters}
-            onOpenSubmitModal={() => setSubmitOpen(true)}
+            onOpenSubmitModal={() => {
+              updateOnboarding((prev) =>
+                markChecklistStepDone(prev, 'emp_submit')
+              );
+              setSubmitOpen(true);
+            }}
+            requestedSignal={requestedSignal}
+            onOpenTutorial={() => setTutorialOpen(true)}
             onEdit={setEditTarget}
             onDecline={setDeclineTarget}
             onWithdraw={setWithdrawTarget}
-            onToggleWatch={state.toggleWatch}
-            onRespondUnit={state.respondUnitImpact}
+            onToggleWatch={async (requestId) => {
+              await state.toggleWatch(requestId);
+              updateOnboarding((prev) =>
+                markChecklistStepDone(
+                  markChecklistStepDone(prev, 'emp_watch'),
+                  'ul_watch'
+                )
+              );
+            }}
+            onRespondUnit={async (input) => {
+              await state.respondUnitImpact(input);
+              updateOnboarding((prev) =>
+                markChecklistStepDone(prev, 'ul_respond')
+              );
+            }}
             onRescore={state.rescoreRequest}
             onDraftPrd={state.upsertPrd}
             onError={state.reportError}
@@ -877,6 +1029,32 @@ export function PortalShell() {
         request={declineTarget}
         onClose={() => setDeclineTarget(null)}
         onConfirm={state.declineRequest}
+      />
+
+      <OnboardingModal
+        open={tutorialOpen}
+        role={state.persona.role}
+        isLive={state.isLive}
+        checklistDismissed={onboarding.checklistDismissed}
+        onClose={() => setTutorialOpen(false)}
+        onComplete={() => {
+          updateOnboarding((prev) => ({
+            ...prev,
+            hasSeenTutorial: true,
+            tutorialCompleted: true,
+          }));
+          setTutorialOpen(false);
+        }}
+        onRestoreChecklist={() => {
+          updateOnboarding((prev) => ({
+            ...prev,
+            checklistDismissed: false,
+            checklistCollapsed: false,
+          }));
+          setTutorialOpen(false);
+        }}
+        onNavigateTab={(tab) => setActiveTab(tab)}
+        onOpenSubmitModal={() => setSubmitOpen(true)}
       />
 
       {state.toast && (
