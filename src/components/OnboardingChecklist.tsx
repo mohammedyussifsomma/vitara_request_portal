@@ -11,16 +11,17 @@ import {
   X,
 } from 'lucide-react';
 import {
-  computeOnboardingProgress,
   getOnboardingChecklist,
   type OnboardingState,
   type OnboardingStep,
+  type OnboardingTabKey,
 } from '@/domain/onboarding';
 import { ROLE_LABELS, type UserRole } from '@/domain/types';
 
 interface OnboardingChecklistProps {
   role: UserRole;
   state: OnboardingState;
+  allowedTabs?: OnboardingTabKey[];
   onToggleStep: (stepId: string) => void;
   onRunStepAction: (step: OnboardingStep) => void;
   onOpenTutorial: () => void;
@@ -31,14 +32,28 @@ interface OnboardingChecklistProps {
 export function OnboardingChecklist({
   role,
   state,
+  allowedTabs,
   onToggleStep,
   onRunStepAction,
   onOpenTutorial,
   onToggleCollapse,
   onDismiss,
 }: OnboardingChecklistProps) {
-  const steps = getOnboardingChecklist(role);
-  const progress = computeOnboardingProgress(role, state.completedStepIds);
+  const allSteps = getOnboardingChecklist(role);
+  const steps = allowedTabs
+    ? allSteps.filter((s) => allowedTabs.includes(s.targetTab))
+    : allSteps;
+  const completedCount = steps.filter((s) =>
+    state.completedStepIds.includes(s.id)
+  ).length;
+  const totalCount = steps.length;
+  const progress = {
+    completed: completedCount,
+    total: totalCount,
+    percent:
+      totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0,
+    allDone: totalCount > 0 && completedCount === totalCount,
+  };
   const roleLabel = ROLE_LABELS[role];
 
   return (

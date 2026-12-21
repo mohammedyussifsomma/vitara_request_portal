@@ -22,6 +22,17 @@ export const USER_ROLES = [
 
 export type UserRole = (typeof USER_ROLES)[number];
 
+export const PORTAL_PERMISSIONS = [
+  'view_vision',
+  'view_product_hub',
+  'view_field_issues',
+  'view_ai_tools',
+  'promote_field_issues',
+  'export_data',
+] as const;
+
+export type PortalPermission = (typeof PORTAL_PERMISSIONS)[number];
+
 export const TIMING_TYPES = [
   'not_estimated',
   'provisional',
@@ -354,6 +365,7 @@ export const setUserRoleSchema = z
     email: z.string().trim().email().max(200),
     role: z.enum(USER_ROLES),
     unit: z.enum(TEAMS).nullable().optional().default(null),
+    permissions: z.array(z.enum(PORTAL_PERMISSIONS)).max(6).optional().default([]),
   })
   .strict();
 
@@ -643,5 +655,14 @@ export const googleFormWebhookSchema = z
       .max(6)
       .optional()
       .default([]),
+  })
+  .strict();
+
+export const analyzeReportedIssuesSchema = z
+  .object({
+    env: z.enum(['default', 'production', 'dev']).default('default'),
+    days: z.number().int().min(1).max(365).default(30),
+    limit: z.number().int().min(10).max(250).default(120),
+    includeStorageAudit: z.boolean().default(true),
   })
   .strict();

@@ -8,6 +8,7 @@ import {
 import { computeDeterministicAlignment } from '@/domain/aiScoring';
 import { parseRoadmapText } from '@/domain/roadmapParser';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
+import { formatBytes } from '@/domain/issuesAnalysis';
 import {
   REQUESTER_PRIORITIES,
   ROADMAP_ITEM_STATUSES,
@@ -15,6 +16,8 @@ import {
   TEAMS,
   type AiSettings,
   type DecisionFramework,
+  type IssuesAiSynthesis,
+  type IssuesAnalysisReport,
   type PrdDocument,
   type RequestRecord,
   type RoadmapItem,
@@ -353,4 +356,110 @@ ${summaryLines}`;
   ];
 
   return { digest: lines.join('\n'), engine: 'vitara-digest-engine' };
+}
+
+export async function analyzeIssuesWithFirebaseAi(
+  report: IssuesAnalysisReport,
+  settings: AiSettings,
+  useLiveFirebaseAi: boolean
+): Promise<IssuesAiSynthesis> {
+  const topClustersSummary = report.clusters
+    .slice(0, 6)
+    .map(
+      (c, i) =>
+        `${i + 1}. [${c.severity}] ${c.title} — ${c.occurrences} hits, ${c.affectedUsers} users, orgs: ${c.affectedOrgs.join(', ')}`
+    )
+    .join('\n');
+
+  const topEndpointsSummary = report.topEndpoints
+    .slice(0, 6)
+    .map(
+      (e) =>
+        `- ${e.method} ${e.endpoint}: ${e.count} fails (${e.errorCodes.join('/')}) — "${e.sampleMessage}"`
+    )
+    .join('\n');
+
+  if (useLiveFirebaseAi && firebaseApp) {
+    try {
+      const schema = Schema.object({
+        properties: {
+          headline: Schema.string(),
+          executiveSummary: Schema.string(),
+          rootCauseHypotheses: Schema.array({ items: Schema.string() }),
+          recommendedSprintActions: Schema.array({ items: Schema.string() }),
+        },
+      });
+      const model = buildFirebaseModel(settings, schema);
+      if (model) {
+        const prompt = `You are a Principal Mobile & Firebase SRE analyzing TreeSyt field error reports (${report.env} environment, last ${report.days} days).
+KPIs:
+- User Reports: ${report.kpis.totalUserReports} (${report.kpis.openUserReports} open, ${report.kpis.resolvedRatePercent}% resolved)
+- Network Errors: ${report.kpis.totalNetworkErrors} (${report.kpis.criticalNetwork5xx} HTTP 5xx, ${report.kpis.authFailures4xx} HTTP 4xx)
+- Firebase Storage Evidence: ${report.kpis.totalStorageFiles} files (${formatBytes(report.kpis.totalStorageBytes)}), ${report.kpis.missingStorageRefs} missing refs
+
+Top Issue Clusters:
+${topClustersSummary || 'None'}
+
+Top Failing Endpoints:
+${topEndpointsSummary || 'None'}
+
+Provide a crisp headline, concise 2-3 sentence executiveSummary, 3 specific rootCauseHypotheses, and 3 concrete recommendedSprintActions.`;
+        const result = await model.generateContent(prompt);
+        const parsed = JSON.parse(result.response.text()) as {
+          headline?: string;
+          executiveSummary?: string;
+          rootCauseHypotheses?: string[];
+          recommendedSprintActions?: string[];
+        };
+        if (parsed.headline && parsed.executiveSummary) {
+          return {
+            headline: parsed.headline.trim(),
+            executiveSummary: parsed.executiveSummary.trim(),
+            rootCauseHypotheses: Array.isArray(parsed.rootCauseHypotheses)
+              ? parsed.rootCauseHypotheses.slice(0, 5)
+              : [],
+            recommendedSprintActions: Array.isArray(parsed.recommendedSprintActions)
+              ? parsed.recommendedSprintActions.slice(0, 5)
+              : [],
+            engine: `firebase-ai (${settings.model})`,
+          };
+        }
+      }
+    } catch {
+      // Fall back to deterministic analysis below
+    }
+  }
+
+  const topCluster = report.clusters[0];
+  const topEndpoint = report.topEndpoints[0];
+
+  return {
+    headline: topCluster
+      ? `${topCluster.severity} priority: ${topCluster.title} (${report.kpis.totalUserReports} reports, ${report.kpis.totalNetworkErrors} API errors)`
+      : `TreeSyt Telemetry (${report.env}): ${report.kpis.totalUserReports} field reports & ${report.kpis.totalNetworkErrors} network errors`,
+    executiveSummary: `Over the last ${report.days} days across ${report.kpis.uniqueOrganisations} organisation(s) and ${report.kpis.uniqueAffectedUsers} unique field user(s), ${report.kpis.openUserReports} user error reports remain open and ${report.kpis.criticalNetwork5xx} server 5xx failures were recorded. Firebase Storage holds ${report.kpis.totalStorageFiles} verified evidence file(s) (${formatBytes(report.kpis.totalStorageBytes)})${report.kpis.missingStorageRefs > 0 ? ` alongside ${report.kpis.missingStorageRefs} missing upload reference(s)` : ''}.`,
+    rootCauseHypotheses: [
+      topEndpoint
+        ? `Primary API bottleneck at ${topEndpoint.method} ${topEndpoint.endpoint} (${topEndpoint.count} failures, HTTP ${topEndpoint.errorCodes.join('/')}) causing retries and client stalls.`
+        : 'Isolated client workflow timeouts without a dominant single API failure.',
+      topCluster
+        ? `${topCluster.title} accounts for ${topCluster.occurrences} open report(s) across ${topCluster.affectedOrgs.join(', ') || 'field units'}.`
+        : 'Low report volume across distributed client builds.',
+      report.kpis.missingStorageRefs > 0
+        ? `${report.kpis.missingStorageRefs} attachment path(s) in Firestore failed Storage metadata lookup, indicating interrupted uploads on weak field signal.`
+        : 'All referenced Storage screenshots and log traces resolved cleanly.',
+    ],
+    recommendedSprintActions: [
+      topCluster
+        ? `Promote "${topCluster.title}" to a P1 Engineering/Unit request and link its ${topCluster.attachmentCount} Storage attachment(s).`
+        : 'Monitor telemetry daily and keep open triage queue under SLA.',
+      topEndpoint
+        ? `Add idempotency keys & timeout resilience on ${topEndpoint.method} ${topEndpoint.endpoint}.`
+        : 'Maintain existing API error budget alerts.',
+      report.kpis.authFailures4xx > 0
+        ? `Audit token refresh / offline credential persistence to eliminate ${report.kpis.authFailures4xx} 4xx auth failure(s).`
+        : 'Verify Storage client compression settings to minimize failed rural uploads.',
+    ],
+    engine: 'vitara-issues-analyzer-v1',
+  };
 }

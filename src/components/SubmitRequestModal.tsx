@@ -25,6 +25,12 @@ interface SubmitRequestModalProps {
   framework: DecisionFramework;
   aiSettings: AiSettings;
   isLive: boolean;
+  prefill?: {
+    title: string;
+    problem: string;
+    team: TeamName;
+    priority?: string;
+  } | null;
   onSubmit: (input: {
     title: string;
     problem: string;
@@ -45,6 +51,7 @@ export function SubmitRequestModal({
   framework,
   aiSettings,
   isLive,
+  prefill,
   onSubmit,
 }: SubmitRequestModalProps) {
   const [roughIdea, setRoughIdea] = useState('');
@@ -60,6 +67,15 @@ export function SubmitRequestModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (open && prefill) {
+      setTitle(prefill.title.slice(0, 160));
+      setProblem(prefill.problem.slice(0, 3000));
+      setTeam(prefill.team);
+      setPriority(prefill.priority || 'Requester scored P1');
+      setImpactedUnits([prefill.team]);
+      setAiDraftEngine('field-issues-promotion');
+      return;
+    }
     if (!open) {
       setRoughIdea('');
       setAiDraftEngine(null);
@@ -72,7 +88,7 @@ export function SubmitRequestModal({
       setError(null);
       setSubmitting(false);
     }
-  }, [open]);
+  }, [open, prefill]);
 
   const livePreview = useMemo(() => {
     if (title.trim().length < 5 || problem.trim().length < 10) return null;

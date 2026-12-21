@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import {
   Bell,
   BookOpen,
+  Bug,
   CalendarClock,
   Compass,
   FileSpreadsheet,
@@ -29,6 +30,7 @@ import {
   toggleChecklistStep,
   type OnboardingState,
   type OnboardingStep,
+  type OnboardingTabKey,
 } from '@/domain/onboarding';
 import {
   REQUEST_STATUSES,
@@ -36,12 +38,14 @@ import {
   TEAMS,
   type RequestRecord,
   type RequestStatus,
+  type TeamName,
   type UserRole,
 } from '@/domain/types';
 import { usePortalState, type PortalTab } from '@/hooks/usePortalState';
 import { AdminUsersTab } from './AdminUsersTab';
 import { AuthModal } from './AuthModal';
 import { DeclineModal } from './DeclineModal';
+import { FieldIssuesTab } from './FieldIssuesTab';
 import { IntakeTab } from './IntakeTab';
 import { NotificationsTab } from './NotificationsTab';
 import { OnboardingChecklist } from './OnboardingChecklist';
@@ -65,6 +69,12 @@ export function PortalShell() {
   );
   const [authOpen, setAuthOpen] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [submitPrefill, setSubmitPrefill] = useState<{
+    title: string;
+    problem: string;
+    team: TeamName;
+    priority?: string;
+  } | null>(null);
   const [editTarget, setEditTarget] = useState<RequestRecord | null>(null);
   const [declineTarget, setDeclineTarget] = useState<RequestRecord | null>(
     null
@@ -144,12 +154,29 @@ export function PortalShell() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | RequestStatus>('ALL');
   const [minAiScore, setMinAiScore] = useState(0);
 
-  // HIGH-10: Never leave non-admin users stranded on the Admin tab
+  const allowedTabKeys: OnboardingTabKey[] = [
+    'requests',
+    ...(state.canViewVision ? (['vision'] as const) : []),
+    ...(state.canViewProductHub ? (['product'] as const) : []),
+    ...(state.canViewFieldIssues ? (['issues'] as const) : []),
+    ...(state.canViewAiTools ? (['intake'] as const) : []),
+    'notifications',
+    ...(state.isAdmin ? (['admin'] as const) : []),
+  ];
+
+  // Never leave unpermitted or non-admin users stranded on a restricted tab
   useEffect(() => {
-    if (!state.isAdmin && activeTab === 'admin') {
+    if (!allowedTabKeys.includes(activeTab)) {
       setActiveTab('requests');
     }
-  }, [state.isAdmin, activeTab]);
+  }, [
+    activeTab,
+    state.canViewVision,
+    state.canViewProductHub,
+    state.canViewFieldIssues,
+    state.canViewAiTools,
+    state.isAdmin,
+  ]);
 
   const unreadNotifs = state.notifications.filter((n) => !n.read).length;
   const openCount = state.requests.filter((r) => isOpenStatus(r.status)).length;
@@ -180,9 +207,18 @@ export function PortalShell() {
       icon: Inbox,
       badge: state.requests.length,
     },
-    { key: 'vision', label: 'Vision & Priorities', icon: Compass },
-    { key: 'product', label: 'Product Hub', icon: BookOpen },
-    { key: 'intake', label: 'AI & Tools', icon: FileSpreadsheet },
+    ...(state.canViewVision
+      ? [{ key: 'vision' as const, label: 'Vision', icon: Compass }]
+      : []),
+    ...(state.canViewProductHub
+      ? [{ key: 'product' as const, label: 'Product Hub', icon: BookOpen }]
+      : []),
+    ...(state.canViewFieldIssues
+      ? [{ key: 'issues' as const, label: 'Field Issues', icon: Bug }]
+      : []),
+    ...(state.canViewAiTools
+      ? [{ key: 'intake' as const, label: 'AI & Tools', icon: FileSpreadsheet }]
+      : []),
     {
       key: 'notifications',
       label: 'Notifications',
@@ -223,6 +259,16 @@ export function PortalShell() {
           label: 'Sprint capacity',
           value: `${state.framework.sprintCapacityPoints} pts`,
         },
+      ],
+    },
+    issues: {
+      title: 'TreeSyt Field Issues & Storage Telemetry',
+      subtitle:
+        'Read-only root-cause analytics from (default) Firestore error collections & Firebase Storage.',
+      kpis: [
+        { label: 'Source DB', value: '(default) read-only' },
+        { label: 'Storage', value: 'treesyt-3bac7' },
+        { label: 'AI model', value: state.aiSettings.model },
       ],
     },
     intake: {
@@ -831,6 +877,7 @@ export function PortalShell() {
           <OnboardingChecklist
             role={state.persona.role}
             state={onboarding}
+            allowedTabs={allowedTabKeys}
             onToggleStep={(stepId) =>
               updateOnboarding((prev) => toggleChecklistStep(prev, stepId))
             }
@@ -880,6 +927,7 @@ export function PortalShell() {
             persona={state.persona}
             isAdmin={state.isAdmin}
             isLive={state.isLive}
+            canExportData={state.canExportData}
             openCount={openCount}
             needsUpdateCount={needsUpdateCount}
             avgAlignment={avgAlignment}
@@ -925,7 +973,7 @@ export function PortalShell() {
           />
         )}
 
-        {activeTab === 'vision' && (
+        {activeTab === 'vision' && state.canViewVision && (
           <VisionTab
             vision={state.vision}
             requests={state.requests}
@@ -934,7 +982,7 @@ export function PortalShell() {
           />
         )}
 
-        {activeTab === 'product' && (
+        {activeTab === 'product' && state.canViewProductHub && (
           <ProductHubTab
             prds={state.prds}
             roadmap={state.roadmap}
@@ -950,7 +998,21 @@ export function PortalShell() {
           />
         )}
 
-        {activeTab === 'intake' && (
+        {activeTab === 'issues' && state.canViewFieldIssues && (
+          <FieldIssuesTab
+            aiSettings={state.aiSettings}
+            isLive={state.isLive}
+            canPromote={state.canPromoteFieldIssues}
+            onAnalyze={state.analyzeReportedIssues}
+            onPromoteToRequest={(draft) => {
+              setSubmitPrefill(draft);
+              setSubmitOpen(true);
+            }}
+            onError={state.reportError}
+          />
+        )}
+
+        {activeTab === 'intake' && state.canViewAiTools && (
           <IntakeTab
             intakeSettings={state.intakeSettings}
             intakeLogs={state.intakeLogs}
@@ -1002,12 +1064,16 @@ export function PortalShell() {
 
       <SubmitRequestModal
         open={submitOpen}
-        onClose={() => setSubmitOpen(false)}
+        onClose={() => {
+          setSubmitOpen(false);
+          setSubmitPrefill(null);
+        }}
         vision={state.vision}
         roadmap={state.roadmap}
         framework={state.framework}
         aiSettings={state.aiSettings}
         isLive={state.isLive}
+        prefill={submitPrefill}
         onSubmit={state.createRequest}
       />
 
@@ -1036,6 +1102,7 @@ export function PortalShell() {
         role={state.persona.role}
         isLive={state.isLive}
         checklistDismissed={onboarding.checklistDismissed}
+        allowedTabs={allowedTabKeys}
         onClose={() => setTutorialOpen(false)}
         onComplete={() => {
           updateOnboarding((prev) => ({

@@ -55,6 +55,7 @@ interface RequestsTabProps {
   persona: ActivePersona;
   isAdmin: boolean;
   isLive: boolean;
+  canExportData?: boolean;
   openCount: number;
   needsUpdateCount: number;
   avgAlignment: number;
@@ -145,6 +146,7 @@ export function RequestsTab({
   persona,
   isAdmin,
   isLive,
+  canExportData = true,
   openCount,
   needsUpdateCount,
   avgAlignment,
@@ -777,27 +779,33 @@ export function RequestsTab({
                 </select>
               </div>
 
-              <button
-                type="button"
-                onClick={exportCsv}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export CSV
-              </button>
+              {canExportData && (
+                <>
+                  <button
+                    type="button"
+                    onClick={exportCsv}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export CSV
+                  </button>
 
-              <button
-                type="button"
-                onClick={() =>
-                  void exportPortalWorkbook(requests, roadmap, vision).catch(
-                    onError
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Excel (.xlsx)
-              </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void exportPortalWorkbook(
+                        requests,
+                        roadmap,
+                        vision
+                      ).catch(onError)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Excel (.xlsx)
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

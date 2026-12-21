@@ -14,6 +14,9 @@ rules_version = '2';
 //     OR request.auth.token.rtRole in ['unit_lead', 'admin', 'super_admin']
 //   - request.auth.token.rtRole: 'employee' | 'unit_lead' | 'admin' | 'super_admin'
 //   - request.auth.token.rtUnit: string team/unit name (set when rtRole == 'unit_lead')
+//   - request.auth.token.rtPerms: list of granular permission strings from
+//     ['view_vision', 'view_product_hub', 'view_field_issues',
+//      'view_ai_tools', 'promote_field_issues', 'export_data']
 //
 // Collection: requests
 // Document ID: Auto-generated or 'seed-*'
@@ -183,6 +186,16 @@ service cloud.firestore {
              request.auth.token.rtUnit in unitNames;
     }
 
+    // Check if user is an admin OR holds a specific granular permission in rtPerms
+    function hasPerm(perm) {
+      return isAdmin() || (
+        isAuthorizedPortalUser() &&
+        'rtPerms' in request.auth.token &&
+        request.auth.token.rtPerms is list &&
+        perm in request.auth.token.rtPerms
+      );
+    }
+
     // Shared authorization check for reading a request document (used by requests and history)
     function canReadRequestData(reqData) {
       return reqData.visibility == 'team' ||
@@ -254,58 +267,64 @@ service cloud.firestore {
     }
 
     // Vision & Public Intake Config ('active', 'intake_public'):
-    // - Readable by authorized portal users (contains no secrets or PII)
+    // - 'active': readable by admins or users with 'view_vision'
+    // - Other docs (e.g. 'intake_public'): readable by admins or users with 'view_ai_tools'
+    match /vision_config/active {
+      allow read: if hasPerm('view_vision');
+      allow create, update, delete: if false;
+    }
+
     match /vision_config/{docId} {
-      allow read: if isAuthorizedPortalUser();
+      allow read: if isAdmin() || (docId != 'active' && hasPerm('view_ai_tools'));
       allow create, update, delete: if false;
     }
 
     // Product PRDs:
-    // - Readable by authorized portal users (supports limit(100))
+    // - Readable by admins or users with 'view_product_hub' (supports limit(100))
     match /product_prds/{docId} {
-      allow read: if isAuthorizedPortalUser();
+      allow read: if hasPerm('view_product_hub');
       allow create, update, delete: if false;
     }
 
     // Roadmap Items:
-    // - Readable by authorized portal users (supports limit(200))
+    // - Readable by admins or users with 'view_product_hub' (supports limit(200))
     match /roadmap_items/{docId} {
-      allow read: if isAuthorizedPortalUser();
+      allow read: if hasPerm('view_product_hub');
       allow create, update, delete: if false;
     }
 
     // Decision Framework:
-    // - Readable by authorized portal users
+    // - Readable by admins or users with 'view_product_hub'
     match /decision_framework/{docId} {
-      allow read: if isAuthorizedPortalUser();
+      allow read: if hasPerm('view_product_hub');
       allow create, update, delete: if false;
     }
 
     // Intake Logs:
-    // - Readable only by Product Admins and Super Admins
+    // - Readable by admins or users with 'view_ai_tools'
     match /intake_logs/{docId} {
-      allow read: if isAdmin();
+      allow read: if hasPerm('view_ai_tools');
       allow create, update, delete: if false;
     }
 
     // Public Integrations Config ('ai_settings', 'connectors' - zero secrets):
     // - 'ai_settings': readable by authorized portal users for AI Logic drafting
-    // - Other docs (e.g. 'connectors' with masked URLs & status): readable only by admins
+    // - Other docs (e.g. 'connectors' with masked URLs & status): readable by admins or users with 'view_ai_tools'
     match /integrations_public/ai_settings {
       allow read: if isAuthorizedPortalUser();
       allow create, update, delete: if false;
     }
 
     match /integrations_public/{docId} {
-      allow read: if isAdmin();
+      allow read: if hasPerm('view_ai_tools');
       allow create, update, delete: if false;
     }
 
     // Automation Logs:
-    // - Readable only by Product Admins and Super Admins
+    // - Readable by admins or users with 'view_ai_tools'
     // - Supports query: orderBy('createdAt', 'desc'), limit(50)
     match /automation_logs/{docId} {
-      allow read: if isAdmin();
+      allow read: if hasPerm('view_ai_tools');
       allow create, update, delete: if false;
     }
 

@@ -6,6 +6,7 @@ export type OnboardingTabKey =
   | 'requests'
   | 'vision'
   | 'product'
+  | 'issues'
   | 'intake'
   | 'notifications'
   | 'admin';

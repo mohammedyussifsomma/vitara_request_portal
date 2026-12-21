@@ -18,8 +18,10 @@ import {
   maskWebhookUrl,
   type StoredConnectorSecret,
 } from './automations';
+import { runReportedIssuesAnalysis } from './issuesAnalytics';
 import { parseRoadmapText } from './roadmapParser';
 import {
+  analyzeReportedIssuesSchema,
   bulkImportRequestsSchema,
   configureAiSettingsSchema,
   configureIntakeSettingsSchema,
@@ -43,8 +45,10 @@ import {
   updateVisionConfigSchema,
   upsertConnectorSchema,
   upsertPrdSchema,
+  PORTAL_PERMISSIONS,
   USER_ROLES,
   withdrawRequestSchema,
+  type PortalPermission,
   type TeamName,
   type UserRole,
 } from './schemas';
@@ -100,6 +104,22 @@ function getUnitFromClaims(claims: Record<string, unknown> | undefined): TeamNam
   return typeof raw === 'string' && raw.length > 0 ? (raw as TeamName) : null;
 }
 
+function getPermissionsFromClaims(
+  claims: Record<string, unknown> | undefined
+): PortalPermission[] {
+  const raw = claims?.rtPerms;
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw.filter(
+        (p): p is PortalPermission =>
+          typeof p === 'string' &&
+          (PORTAL_PERMISSIONS as readonly string[]).includes(p)
+      )
+    )
+  );
+}
+
 function hasExplicitPortalClaim(claims: Record<string, unknown> | undefined): boolean {
   const raw = claims?.rtRole;
   return (
@@ -137,6 +157,9 @@ function requireAuth(request: CallableRequest<unknown>) {
   const emailVerified = token.email_verified === true;
   const role = getRoleFromClaims(token);
   const unit = getUnitFromClaims(token);
+  const permissions = isAdminRole(role)
+    ? [...PORTAL_PERMISSIONS]
+    : getPermissionsFromClaims(token);
 
   if (!emailVerified) {
     throw new HttpsError(
@@ -164,8 +187,21 @@ function requireAuth(request: CallableRequest<unknown>) {
     displayName: displayName.slice(0, 80),
     role,
     unit,
+    permissions,
     tokenClaims: token,
   };
+}
+
+function requirePermission(
+  request: CallableRequest<unknown>,
+  perm: PortalPermission,
+  message: string
+) {
+  const caller = requireAuth(request);
+  if (!isAdminRole(caller.role) && !caller.permissions.includes(perm)) {
+    throw new HttpsError('permission-denied', message);
+  }
+  return caller;
 }
 
 function requireAdmin(request: CallableRequest<unknown>) {
@@ -325,6 +361,7 @@ export const vrpSyncUserProfile = onCall(async (request) => {
   const token = request.auth.token as Record<string, unknown>;
   const tokenRole = getRoleFromClaims(token);
   const tokenUnit = getUnitFromClaims(token);
+  const tokenPerms = getPermissionsFromClaims(token);
 
   // Always fetch authoritative Auth record so freshly assigned roles are NEVER overwritten by stale JWT claims
   const userRecord = await auth.getUser(request.auth.uid);
@@ -354,8 +391,12 @@ export const vrpSyncUserProfile = onCall(async (request) => {
     );
   }
 
+  const authPerms = getPermissionsFromClaims(authClaims);
   let claimUpdated =
-    effectiveRole !== tokenRole || effectiveUnit !== tokenUnit;
+    effectiveRole !== tokenRole ||
+    effectiveUnit !== tokenUnit ||
+    authPerms.length !== tokenPerms.length ||
+    authPerms.some((p) => !tokenPerms.includes(p));
 
   if (email && bootstrapEmails.has(email) && effectiveRole !== 'super_admin') {
     await auth.setCustomUserClaims(userRecord.uid, {
@@ -365,6 +406,10 @@ export const vrpSyncUserProfile = onCall(async (request) => {
     effectiveRole = 'super_admin';
     claimUpdated = true;
   }
+
+  const effectivePermissions = isAdminRole(effectiveRole)
+    ? [...PORTAL_PERMISSIONS]
+    : authPerms;
 
   const displayName = (
     userRecord.displayName?.trim() ||
@@ -381,6 +426,7 @@ export const vrpSyncUserProfile = onCall(async (request) => {
         displayName,
         role: effectiveRole,
         unit: effectiveUnit,
+        permissions: effectivePermissions,
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }
@@ -389,6 +435,7 @@ export const vrpSyncUserProfile = onCall(async (request) => {
   return {
     role: effectiveRole,
     unit: effectiveUnit,
+    permissions: effectivePermissions,
     claimUpdated,
   };
 });
@@ -1427,17 +1474,30 @@ export const vrpSetUserRole = onCall(async (request) => {
   const existingClaims = (targetUser.customClaims ?? {}) as Record<string, unknown>;
   const prevRole = getRoleFromClaims(existingClaims);
   const prevUnit = getUnitFromClaims(existingClaims);
+  const prevPermissions = getPermissionsFromClaims(existingClaims);
+
+  const effectivePermissions: PortalPermission[] = isAdminRole(input.role)
+    ? [...PORTAL_PERMISSIONS]
+    : Array.from(new Set(input.permissions ?? []));
+  const claimPerms: PortalPermission[] = isAdminRole(input.role)
+    ? []
+    : effectivePermissions;
 
   await auth.setCustomUserClaims(targetUser.uid, {
     ...existingClaims,
     rtRole: input.role,
     rtUnit: unit,
+    rtPerms: claimPerms,
   });
 
-  // Immediately revoke refresh tokens on role demotion or Unit Lead unit reassignment
+  // Immediately revoke refresh tokens on role demotion, Unit Lead unit reassignment, or permission revocation
+  const permissionRevoked = prevPermissions.some(
+    (p) => !effectivePermissions.includes(p)
+  );
   const isDemotion =
     ROLE_RANK[input.role] < ROLE_RANK[prevRole] ||
-    (prevRole === 'unit_lead' && input.role === 'unit_lead' && prevUnit !== unit);
+    (prevRole === 'unit_lead' && input.role === 'unit_lead' && prevUnit !== unit) ||
+    permissionRevoked;
   if (isDemotion) {
     await auth.revokeRefreshTokens(targetUser.uid);
   }
@@ -1453,6 +1513,7 @@ export const vrpSetUserRole = onCall(async (request) => {
           (targetUser.email ? targetUser.email.split('@')[0] : 'Vitara User'),
         role: input.role,
         unit,
+        permissions: effectivePermissions,
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }
@@ -1462,6 +1523,7 @@ export const vrpSetUserRole = onCall(async (request) => {
     uid: targetUser.uid,
     role: input.role,
     unit,
+    permissions: effectivePermissions,
   };
 });
 
@@ -2554,3 +2616,16 @@ export const vrpGoogleChatWebhook = onRequest(async (req, res) => {
     text: 'VitaraRequestPortal Chat Bot commands:\n• `status REQ-104` — Check status, timing & AI score\n• `/request Ops | Title | Problem description` — Log a new request automatically',
   });
 });
+
+export const vrpAnalyzeReportedIssues = onCall(
+  { region: 'us-central1', cors: true, timeoutSeconds: 60 },
+  async (request) => {
+    requirePermission(
+      request,
+      'view_field_issues',
+      'Only Admins or users granted Field Issues permission can view reported issues analytics.'
+    );
+    const input = parseOrThrow(analyzeReportedIssuesSchema, request.data ?? {});
+    return runReportedIssuesAnalysis(input);
+  }
+);

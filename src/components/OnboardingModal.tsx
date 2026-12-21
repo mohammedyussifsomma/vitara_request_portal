@@ -34,6 +34,7 @@ interface OnboardingModalProps {
   role: UserRole;
   isLive: boolean;
   checklistDismissed: boolean;
+  allowedTabs?: OnboardingTabKey[];
   onClose: () => void;
   onComplete: () => void;
   onRestoreChecklist: () => void;
@@ -249,6 +250,7 @@ export function OnboardingModal({
   role,
   isLive,
   checklistDismissed,
+  allowedTabs,
   onClose,
   onComplete,
   onRestoreChecklist,
@@ -293,13 +295,18 @@ export function OnboardingModal({
     ((slideIndex + 1) / TUTORIAL_SLIDES.length) * 100
   );
 
+  const canNavigateSlideTarget =
+    !allowedTabs || allowedTabs.includes(slide.targetTab);
+
   const handleActionClick = () => {
     onClose();
     if (slide.action === 'open_submit') {
       onNavigateTab('requests');
       onOpenSubmitModal();
-    } else {
+    } else if (canNavigateSlideTarget) {
       onNavigateTab(slide.targetTab);
+    } else {
+      onNavigateTab('requests');
     }
   };
 
@@ -464,14 +471,20 @@ export function OnboardingModal({
             </div>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-2">
-              <button
-                type="button"
-                onClick={handleActionClick}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] cursor-pointer"
-              >
-                <span>{slide.actionLabel}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+              {canNavigateSlideTarget ? (
+                <button
+                  type="button"
+                  onClick={handleActionClick}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] cursor-pointer"
+                >
+                  <span>{slide.actionLabel}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                  Workspace visible with Admin permission
+                </span>
+              )}
               <span className="text-[11px] text-[var(--text-muted)]">
                 Use &larr; / &rarr; keys to browse
               </span>

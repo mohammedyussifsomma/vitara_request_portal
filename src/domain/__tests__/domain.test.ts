@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeDeterministicAlignment } from '../aiScoring';
+import { formatBytes, normalizeEndpointPath } from '../issuesAnalysis';
 import {
   computeOnboardingProgress,
   DEFAULT_ONBOARDING_STATE,
@@ -10,9 +11,11 @@ import {
 } from '../onboarding';
 import { parseRoadmapText } from '../roadmapParser';
 import { SEED_FRAMEWORK, SEED_ROADMAP, SEED_VISION } from '../seedData';
+import { buildSandboxIssuesReport } from '../seedIssuesData';
 import { computeNeedsUpdate } from '../staleness';
-import { USER_ROLES } from '../types';
+import { hasPortalPermission, USER_ROLES } from '../types';
 import {
+  analyzeReportedIssuesSchema,
   bulkImportRequestsSchema,
   configureAiSettingsSchema,
   configureIntakeSettingsSchema,
@@ -24,6 +27,7 @@ import {
   respondUnitImpactSchema,
   sanitizeCsvCell,
   sanitizeSpreadsheetValue,
+  setUserRoleSchema,
   updateDecisionFrameworkSchema,
   updateRequestSchema,
   updateVisionConfigSchema,
@@ -718,5 +722,78 @@ describe('tutorial slides and role-based onboarding checklists', () => {
       percent: 100,
       allDone: true,
     });
+  });
+});
+
+describe('granular portal permissions and TreeSyt field issues analytics', () => {
+  it('enforces hasPortalPermission and setUserRoleSchema permission validation', () => {
+    expect(hasPortalPermission('admin', [], 'view_field_issues')).toBe(true);
+    expect(hasPortalPermission('super_admin', [], 'view_ai_tools')).toBe(true);
+    expect(hasPortalPermission('employee', [], 'view_field_issues')).toBe(false);
+    expect(
+      hasPortalPermission('unit_lead', ['view_vision', 'view_field_issues'], 'view_field_issues')
+    ).toBe(true);
+    expect(
+      hasPortalPermission('unit_lead', ['view_vision'], 'promote_field_issues')
+    ).toBe(false);
+
+    expect(
+      setUserRoleSchema.safeParse({
+        email: 'lead@vitara.ag',
+        role: 'unit_lead',
+        unit: 'Logistics',
+        permissions: ['view_field_issues', 'promote_field_issues'],
+      }).success
+    ).toBe(true);
+
+    expect(
+      setUserRoleSchema.safeParse({
+        email: 'lead@vitara.ag',
+        role: 'employee',
+        permissions: ['not_a_valid_perm'],
+      }).success
+    ).toBe(false);
+  });
+
+  it('normalizes TreeSyt endpoint URLs and computes Storage + cluster analytics', () => {
+    expect(
+      normalizeEndpointPath(
+        'https://api.treesyt.ag/api/v1/inventory/bags/48921/sync?retry=1'
+      )
+    ).toBe('/api/v1/inventory/bags/:id/sync');
+    expect(
+      normalizeEndpointPath(
+        '/api/v1/farmers/550e8400-e29b-41d4-a716-446655440000/photos'
+      )
+    ).toBe('/api/v1/farmers/:id/photos');
+    expect(formatBytes(1572864)).toBe('1.50 MB');
+
+    const report = buildSandboxIssuesReport('default', 30);
+    expect(report.kpis.totalUserReports).toBe(8);
+    expect(report.kpis.totalNetworkErrors).toBe(9);
+    expect(report.kpis.criticalNetwork5xx).toBe(5);
+    expect(report.kpis.missingStorageRefs).toBe(1);
+    expect(report.kpis.totalStorageFiles).toBe(7);
+    expect(report.topEndpoints[0].endpoint).toBe(
+      '/api/v1/inventory/bags/:id/sync'
+    );
+    expect(report.clusters.length).toBeGreaterThanOrEqual(3);
+    expect(report.clusters[0].draftRequestTitle.length).toBeGreaterThan(5);
+    expect(report.clusters[0].draftRequestProblem.length).toBeGreaterThan(20);
+
+    expect(
+      analyzeReportedIssuesSchema.safeParse({
+        env: 'production',
+        days: 30,
+        limit: 100,
+        includeStorageAudit: true,
+      }).success
+    ).toBe(true);
+    expect(
+      analyzeReportedIssuesSchema.safeParse({
+        env: 'production',
+        days: 999,
+      }).success
+    ).toBe(false);
   });
 });

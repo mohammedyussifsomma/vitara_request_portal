@@ -4,6 +4,7 @@ import {
   AI_MODELS,
   AUTOMATION_EVENTS,
   CONNECTOR_PROVIDERS,
+  PORTAL_PERMISSIONS,
   REQUESTER_PRIORITIES,
   ROADMAP_ITEM_STATUSES,
   ROADMAP_QUARTERS,
@@ -343,6 +344,7 @@ export const setUserRoleSchema = z
     email: z.string().trim().email('Enter a valid email address.').max(200),
     role: z.enum(USER_ROLES),
     unit: z.enum(TEAMS).nullable().optional().default(null),
+    permissions: z.array(z.enum(PORTAL_PERMISSIONS)).max(6).optional().default([]),
   })
   .strict();
 
@@ -554,5 +556,14 @@ export const importGoogleDocSchema = z
     ownerTeam: z.enum(TEAMS).default('Product Committee'),
     prdCode: z.string().trim().min(2).max(30).optional(),
     titleOverride: z.string().trim().max(160).optional(),
+  })
+  .strict();
+
+export const analyzeReportedIssuesSchema = z
+  .object({
+    env: z.enum(['default', 'production', 'dev']).default('default'),
+    days: z.number().int().min(1).max(365).default(30),
+    limit: z.number().int().min(10).max(250).default(120),
+    includeStorageAudit: z.boolean().default(true),
   })
   .strict();

@@ -1,17 +1,18 @@
 import { computeDeterministicAlignment } from './aiScoring';
-import type {
-  AiSettings,
-  AutomationLogEntry,
-  ConnectorPublicConfig,
-  DecisionFramework,
-  HistoryEntry,
-  IntakeLogEntry,
-  PortalNotification,
-  PrdDocument,
-  RequestRecord,
-  RoadmapItem,
-  UserProfile,
-  VisionConfig,
+import {
+  PORTAL_PERMISSIONS,
+  type AiSettings,
+  type AutomationLogEntry,
+  type ConnectorPublicConfig,
+  type DecisionFramework,
+  type HistoryEntry,
+  type IntakeLogEntry,
+  type PortalNotification,
+  type PrdDocument,
+  type RequestRecord,
+  type RoadmapItem,
+  type UserProfile,
+  type VisionConfig,
 } from './types';
 
 export const SANDBOX_EMPLOYEE_UID = 'sandbox-ops-user';
@@ -1275,6 +1276,7 @@ export const SEED_USERS: UserProfile[] = [
     displayName: 'Mohammed Yussif',
     role: 'super_admin',
     unit: null,
+    permissions: [...PORTAL_PERMISSIONS],
     updatedAt: '2026-12-21T09:00:00Z',
   },
   {
@@ -1282,6 +1284,7 @@ export const SEED_USERS: UserProfile[] = [
     displayName: 'Product Lead',
     role: 'admin',
     unit: 'Product Committee',
+    permissions: [...PORTAL_PERMISSIONS],
     updatedAt: '2026-12-18T09:00:00Z',
   },
   {
@@ -1289,6 +1292,7 @@ export const SEED_USERS: UserProfile[] = [
     displayName: 'Senyo Dordzi',
     role: 'unit_lead',
     unit: 'Finance',
+    permissions: ['view_vision', 'export_data'],
     updatedAt: '2026-12-15T09:00:00Z',
   },
   {
@@ -1296,6 +1300,7 @@ export const SEED_USERS: UserProfile[] = [
     displayName: 'Michael Kyei',
     role: 'unit_lead',
     unit: 'Logistics',
+    permissions: ['view_vision', 'view_field_issues', 'export_data'],
     updatedAt: '2026-12-10T09:00:00Z',
   },
   {
@@ -1303,6 +1308,7 @@ export const SEED_USERS: UserProfile[] = [
     displayName: 'Ama Boateng',
     role: 'employee',
     unit: 'Ops',
+    permissions: [],
     updatedAt: '2026-12-20T09:00:00Z',
   },
 ];

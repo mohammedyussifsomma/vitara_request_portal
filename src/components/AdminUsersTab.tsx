@@ -10,9 +10,12 @@ import {
   UserPlus,
 } from 'lucide-react';
 import {
+  PORTAL_PERMISSION_META,
+  PORTAL_PERMISSIONS,
   ROLE_LABELS,
   TEAMS,
   USER_ROLES,
+  type PortalPermission,
   type TeamName,
   type UserProfile,
   type UserRole,
@@ -26,7 +29,8 @@ interface AdminUsersTabProps {
   onAssignRole: (
     email: string,
     role: UserRole,
-    unit: TeamName | null
+    unit: TeamName | null,
+    permissions: PortalPermission[]
   ) => Promise<void>;
   onSeedData: (mode: 'seed' | 'reset') => Promise<void>;
 }
@@ -41,10 +45,22 @@ export function AdminUsersTab({
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('unit_lead');
   const [unit, setUnit] = useState<TeamName>('Finance');
+  const [permissions, setPermissions] = useState<PortalPermission[]>([
+    'view_vision',
+    'export_data',
+  ]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+
+  const isSelectedRoleAdmin = role === 'admin' || role === 'super_admin';
+
+  const togglePermission = (perm: PortalPermission) => {
+    setPermissions((prev) =>
+      prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]
+    );
+  };
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,7 +70,8 @@ export function AdminUsersTab({
       await onAssignRole(
         email.trim().toLowerCase(),
         role,
-        role === 'unit_lead' ? unit : null
+        role === 'unit_lead' ? unit : null,
+        isSelectedRoleAdmin ? [...PORTAL_PERMISSIONS] : permissions
       );
       setEmail('');
     } catch (err) {
@@ -153,6 +170,52 @@ export function AdminUsersTab({
                 )}
               </div>
 
+              <div className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Module Visibility &amp; Permissions (See What &amp; What)
+                  </span>
+                  {isSelectedRoleAdmin && (
+                    <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-accent">
+                      Admins see all modules
+                    </span>
+                  )}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {PORTAL_PERMISSIONS.map((perm) => {
+                    const meta = PORTAL_PERMISSION_META[perm];
+                    const checked =
+                      isSelectedRoleAdmin || permissions.includes(perm);
+                    return (
+                      <label
+                        key={perm}
+                        className={`flex items-start gap-2 rounded-xl border p-2 text-[11px] ${
+                          isSelectedRoleAdmin
+                            ? 'border-[var(--border-subtle)] opacity-75'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] cursor-pointer'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={isSelectedRoleAdmin}
+                          checked={checked}
+                          onChange={() => togglePermission(perm)}
+                          className="mt-0.5 h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                        />
+                        <span className="min-w-0">
+                          <span className="block font-semibold text-[var(--text-primary)]">
+                            {meta.label}
+                          </span>
+                          <span className="block text-[10px] text-[var(--text-muted)]">
+                            {meta.description}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               {error && (
                 <div className="rounded-xl px-3 py-2 text-xs badge-danger">
                   {error}
@@ -164,7 +227,7 @@ export function AdminUsersTab({
                 disabled={saving}
                 className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
               >
-                {saving ? 'Updating claim...' : 'Assign Role'}
+                {saving ? 'Updating claims...' : 'Save Role & Permissions'}
               </button>
             </form>
           ) : (
@@ -321,31 +384,74 @@ export function AdminUsersTab({
                   Sign in as Super Admin to view synced portal profiles.
                 </p>
               ) : (
-                users.map((u) => (
-                  <div
-                    key={u.uid}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-semibold text-[var(--text-primary)]">
-                        {u.displayName}
+                users.map((u) => {
+                  const isRowAdmin =
+                    u.role === 'admin' || u.role === 'super_admin';
+                  const rowPerms = u.permissions ?? [];
+                  return (
+                    <div
+                      key={u.uid}
+                      className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 text-xs space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {u.displayName}
+                          </div>
+                          <div className="truncate font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                            {u.uid}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {u.unit && (
+                            <span className="rounded-full bg-[var(--bg-surface)] px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                              {u.unit}
+                            </span>
+                          )}
+                          <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold badge-accent">
+                            {ROLE_LABELS[u.role]}
+                          </span>
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRole(u.role);
+                                if (u.unit) setUnit(u.unit);
+                                setPermissions(
+                                  isRowAdmin ? [...PORTAL_PERMISSIONS] : rowPerms
+                                );
+                              }}
+                              className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)] hover:border-[var(--accent-border)] cursor-pointer"
+                            >
+                              Load role
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="truncate font-mono-tabular text-[10px] text-[var(--text-muted)]">
-                        {u.uid}
+
+                      <div className="flex flex-wrap gap-1">
+                        {isRowAdmin ? (
+                          <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                            All portal modules &amp; admin controls
+                          </span>
+                        ) : rowPerms.length === 0 ? (
+                          <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]">
+                            Core Requests &amp; Notifications only
+                          </span>
+                        ) : (
+                          rowPerms.map((p) => (
+                            <span
+                              key={p}
+                              className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]"
+                            >
+                              {PORTAL_PERMISSION_META[p]?.label ?? p}
+                            </span>
+                          ))
+                        )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      {u.unit && (
-                        <span className="rounded-full bg-[var(--bg-surface)] px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                          {u.unit}
-                        </span>
-                      )}
-                      <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold badge-accent">
-                        {ROLE_LABELS[u.role]}
-                      </span>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

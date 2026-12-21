@@ -297,7 +297,61 @@ export interface UserProfile {
   displayName: string;
   role: UserRole;
   unit: TeamName | null;
+  permissions?: PortalPermission[];
   updatedAt: string;
+}
+
+export const PORTAL_PERMISSIONS = [
+  'view_vision',
+  'view_product_hub',
+  'view_field_issues',
+  'view_ai_tools',
+  'promote_field_issues',
+  'export_data',
+] as const;
+export type PortalPermission = (typeof PORTAL_PERMISSIONS)[number];
+
+export const PORTAL_PERMISSION_META: Record<
+  PortalPermission,
+  { label: string; description: string }
+> = {
+  view_vision: {
+    label: 'Vision & Priorities',
+    description: 'View Company Vision document and quarterly priority weights.',
+  },
+  view_product_hub: {
+    label: 'Product Hub',
+    description: 'View PRDs, Roadmap ingestion, and Sprint Decision Matrix.',
+  },
+  view_field_issues: {
+    label: 'Field Issues & Storage',
+    description:
+      'View TreeSyt mobile error reports, API failures, and Storage attachments.',
+  },
+  view_ai_tools: {
+    label: 'AI & Tools Hub',
+    description:
+      'Access Firebase AI Studio, connectors, Excel/Docs import, Forms & logs.',
+  },
+  promote_field_issues: {
+    label: 'Promote Field Issues',
+    description:
+      'Promote TreeSyt reported issue clusters into tracked Product Requests.',
+  },
+  export_data: {
+    label: 'Export CSV / Excel',
+    description:
+      'Download CSV and 4-sheet Excel (.xlsx) workbooks from Requests.',
+  },
+};
+
+export function hasPortalPermission(
+  role: UserRole,
+  permissions: readonly PortalPermission[] | undefined,
+  perm: PortalPermission
+): boolean {
+  if (role === 'admin' || role === 'super_admin') return true;
+  return Boolean(permissions && permissions.includes(perm));
 }
 
 export const AI_MODELS = [
@@ -380,4 +434,156 @@ export interface AutomationLogEntry {
   detail: string;
   requestDisplayId: string | null;
   createdAt: string;
+}
+
+export type RequesterPriority = (typeof REQUESTER_PRIORITIES)[number];
+
+export const ISSUES_ENVIRONMENTS = ['default', 'production', 'dev'] as const;
+export type IssuesEnvironment = (typeof ISSUES_ENVIRONMENTS)[number];
+
+export const REPORT_ISSUE_STATUSES = [
+  'pending',
+  'acknowledged',
+  'in_progress',
+  'resolved',
+  'archived',
+] as const;
+export type ReportIssueStatus = (typeof REPORT_ISSUE_STATUSES)[number];
+
+export interface IssueStorageAttachment {
+  path: string;
+  url: string | null;
+  kind: 'image' | 'log' | 'media' | 'other';
+  contentType: string | null;
+  sizeBytes: number | null;
+  exists: boolean;
+  updatedAt: string | null;
+  reportId: string;
+}
+
+export interface TreeSytUserReport {
+  id: string;
+  description: string;
+  userName: string;
+  userId: string | null;
+  organisationName: string;
+  timestamp: string;
+  mediaAttachments: string[];
+  storageReference: string | null;
+  resolvedAttachments: IssueStorageAttachment[];
+  platform: string;
+  model: string;
+  osVersion: string;
+  appVersion: string;
+  appBuildNumber: string | null;
+  status: ReportIssueStatus;
+  isArchived: boolean;
+}
+
+export interface TreeSytNetworkError {
+  id: string;
+  timestamp: string;
+  endpoint: string;
+  normalizedEndpoint: string;
+  method: string;
+  errorCode: number;
+  responseMessage: string;
+  userName: string;
+  userId: string | null;
+  organisationName: string;
+  platform: string;
+  model: string;
+  osVersion: string;
+  status: ReportIssueStatus;
+  isArchived: boolean;
+  downloadUrl: string | null;
+  agentName: string | null;
+}
+
+export interface IssueCluster {
+  id: string;
+  title: string;
+  category: string;
+  severity: 'Critical' | 'High' | 'Medium' | 'Low';
+  source: 'user_reports' | 'network_errors' | 'mixed';
+  occurrences: number;
+  affectedUsers: number;
+  affectedOrgs: string[];
+  topVersions: string[];
+  sampleReportIds: string[];
+  attachmentCount: number;
+  summary: string;
+  suggestedTeam: TeamName;
+  suggestedPriority: RequesterPriority;
+  draftRequestTitle: string;
+  draftRequestProblem: string;
+}
+
+export interface IssuesAnalysisReport {
+  env: IssuesEnvironment;
+  days: number;
+  generatedAt: string;
+  sourceMode: 'live' | 'sandbox';
+  collectionsRead: {
+    userReports: string;
+    networkErrors: string;
+    storageBucket: string;
+  };
+  kpis: {
+    totalUserReports: number;
+    totalNetworkErrors: number;
+    openUserReports: number;
+    resolvedRatePercent: number;
+    uniqueAffectedUsers: number;
+    uniqueOrganisations: number;
+    criticalNetwork5xx: number;
+    authFailures4xx: number;
+    totalStorageFiles: number;
+    totalStorageBytes: number;
+    missingStorageRefs: number;
+  };
+  statusBreakdown: Record<ReportIssueStatus, number>;
+  dailyTrend: Array<{
+    date: string;
+    userReports: number;
+    networkErrors: number;
+  }>;
+  topEndpoints: Array<{
+    key: string;
+    method: string;
+    endpoint: string;
+    count: number;
+    errorCodes: number[];
+    affectedUsers: number;
+    sampleMessage: string;
+  }>;
+  topOrganisations: Array<{
+    name: string;
+    userReports: number;
+    networkErrors: number;
+    total: number;
+  }>;
+  platformBreakdown: Array<{ platform: string; count: number }>;
+  topDevices: Array<{ model: string; platform: string; count: number }>;
+  topAppVersions: Array<{ version: string; count: number }>;
+  storageBreakdown: {
+    images: { count: number; bytes: number };
+    logs: { count: number; bytes: number };
+    media: { count: number; bytes: number };
+    other: { count: number; bytes: number };
+    missingRefs: number;
+    bucketPrefixFileCount: number | null;
+  };
+  clusters: IssueCluster[];
+  userReports: TreeSytUserReport[];
+  networkErrors: TreeSytNetworkError[];
+  storageGallery: IssueStorageAttachment[];
+}
+
+export interface IssuesAiSynthesis {
+  headline: string;
+  executiveSummary: string;
+  rootCauseHypotheses: string[];
+  recommendedSprintActions: string[];
+  engine: string;
 }

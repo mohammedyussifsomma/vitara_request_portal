@@ -27,17 +27,23 @@ import {
   SANDBOX_UNIT_LEAD_UID,
 } from '@/domain/seedData';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
+import { buildSandboxIssuesReport } from '@/domain/seedIssuesData';
 import { respondUnitImpactSchema } from '@/domain/validation';
-import type {
-  AiSettings,
-  AutomationLogEntry,
-  ConnectorPublicConfig,
-  DecisionFramework,
-  HistoryEntry,
-  IntakeLogEntry,
-  IntakeSettings,
-  PortalNotification,
-  PrdDocument,
+import {
+  hasPortalPermission,
+  PORTAL_PERMISSIONS,
+  type AiSettings,
+  type AutomationLogEntry,
+  type ConnectorPublicConfig,
+  type DecisionFramework,
+  type HistoryEntry,
+  type IntakeLogEntry,
+  type IntakeSettings,
+  type IssuesAnalysisReport,
+  type IssuesEnvironment,
+  type PortalNotification,
+  type PortalPermission,
+  type PrdDocument,
   RequestRecord,
   RoadmapItem,
   TeamName,
@@ -67,6 +73,7 @@ export type PortalTab =
   | 'requests'
   | 'vision'
   | 'product'
+  | 'issues'
   | 'intake'
   | 'notifications'
   | 'admin';
@@ -77,12 +84,28 @@ export interface ActivePersona {
   email: string | null;
   role: UserRole;
   unit: TeamName | null;
+  permissions: PortalPermission[];
   isLive: boolean;
 }
 
 const MAX_IMPACTED_UNITS = 6;
 
-function getSandboxPersona(role: UserRole): ActivePersona {
+function parseClaimPermissions(raw: unknown): PortalPermission[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (p): p is PortalPermission =>
+      typeof p === 'string' &&
+      (PORTAL_PERMISSIONS as readonly string[]).includes(p)
+  );
+}
+
+function getSandboxPersona(
+  role: UserRole,
+  sandboxUsers: UserProfile[]
+): ActivePersona {
+  const findPerms = (uid: string, fallback: PortalPermission[]) =>
+    sandboxUsers.find((u) => u.uid === uid)?.permissions ?? fallback;
+
   switch (role) {
     case 'super_admin':
       return {
@@ -91,6 +114,7 @@ function getSandboxPersona(role: UserRole): ActivePersona {
         email: 'mohammedyussif@vitara.ag',
         role: 'super_admin',
         unit: null,
+        permissions: [...PORTAL_PERMISSIONS],
         isLive: false,
       };
     case 'admin':
@@ -100,6 +124,7 @@ function getSandboxPersona(role: UserRole): ActivePersona {
         email: null,
         role: 'admin',
         unit: 'Product Committee',
+        permissions: [...PORTAL_PERMISSIONS],
         isLive: false,
       };
     case 'unit_lead':
@@ -109,6 +134,10 @@ function getSandboxPersona(role: UserRole): ActivePersona {
         email: null,
         role: 'unit_lead',
         unit: 'Finance',
+        permissions: findPerms(SANDBOX_UNIT_LEAD_UID, [
+          'view_vision',
+          'export_data',
+        ]),
         isLive: false,
       };
     default:
@@ -118,6 +147,7 @@ function getSandboxPersona(role: UserRole): ActivePersona {
         email: null,
         role: 'employee',
         unit: 'Ops',
+        permissions: findPerms(SANDBOX_EMPLOYEE_UID, []),
         isLive: false,
       };
   }
@@ -129,6 +159,9 @@ export function usePortalState() {
   const [liveAuthorized, setLiveAuthorized] = useState(false);
   const [liveRole, setLiveRole] = useState<UserRole>('employee');
   const [liveUnit, setLiveUnit] = useState<TeamName | null>(null);
+  const [livePermissions, setLivePermissions] = useState<PortalPermission[]>(
+    []
+  );
   const preserveRejectionBannerRef = useRef(false);
 
   const [sandboxRole, setSandboxRole] = useState<UserRole>('employee');
@@ -225,6 +258,7 @@ export function usePortalState() {
       setLiveAuthorized(false);
       setLiveRole('employee');
       setLiveUnit(null);
+      setLivePermissions([]);
       setLiveRequests([]);
       setLiveNotifications([]);
       setLiveUsers([]);
@@ -266,17 +300,31 @@ export function usePortalState() {
         const tokenResult = await user.getIdTokenResult();
         const role = (tokenResult.claims.rtRole as UserRole) || 'employee';
         const unit = (tokenResult.claims.rtUnit as TeamName | null) || null;
+        const perms = parseClaimPermissions(tokenResult.claims.rtPerms);
         setLiveRole(role);
         setLiveUnit(unit);
+        setLivePermissions(
+          role === 'admin' || role === 'super_admin'
+            ? [...PORTAL_PERMISSIONS]
+            : perms
+        );
 
         const syncRes = await api.syncUserProfile();
         if (syncRes.claimUpdated) {
           const refreshed = await user.getIdTokenResult(true);
-          setLiveRole((refreshed.claims.rtRole as UserRole) || syncRes.role);
+          const refreshedRole =
+            (refreshed.claims.rtRole as UserRole) || syncRes.role;
+          setLiveRole(refreshedRole);
           setLiveUnit((refreshed.claims.rtUnit as TeamName | null) ?? null);
+          setLivePermissions(
+            refreshedRole === 'admin' || refreshedRole === 'super_admin'
+              ? [...PORTAL_PERMISSIONS]
+              : syncRes.permissions
+          );
         } else {
           setLiveRole(syncRes.role);
           setLiveUnit(syncRes.unit);
+          setLivePermissions(syncRes.permissions);
         }
         setLiveAuthorized(true);
         setErrorBanner(null);
@@ -319,17 +367,74 @@ export function usePortalState() {
         email: firebaseUser.email,
         role: liveRole,
         unit: liveUnit,
+        permissions:
+          liveRole === 'admin' || liveRole === 'super_admin'
+            ? [...PORTAL_PERMISSIONS]
+            : livePermissions,
         isLive: true,
       };
     }
-    return getSandboxPersona(sandboxRole);
-  }, [firebaseUser, liveAuthorized, liveRole, liveUnit, sandboxRole]);
+    return getSandboxPersona(sandboxRole, sandboxUsers);
+  }, [
+    firebaseUser,
+    liveAuthorized,
+    liveRole,
+    liveUnit,
+    livePermissions,
+    sandboxRole,
+    sandboxUsers,
+  ]);
 
-  // Firestore real-time subscriptions (only when verified & authorized in live mode)
+  const canViewVision = hasPortalPermission(
+    persona.role,
+    persona.permissions,
+    'view_vision'
+  );
+  const canViewProductHub = hasPortalPermission(
+    persona.role,
+    persona.permissions,
+    'view_product_hub'
+  );
+  const canViewFieldIssues = hasPortalPermission(
+    persona.role,
+    persona.permissions,
+    'view_field_issues'
+  );
+  const canViewAiTools = hasPortalPermission(
+    persona.role,
+    persona.permissions,
+    'view_ai_tools'
+  );
+  const canPromoteFieldIssues = hasPortalPermission(
+    persona.role,
+    persona.permissions,
+    'promote_field_issues'
+  );
+  const canExportData = hasPortalPermission(
+    persona.role,
+    persona.permissions,
+    'export_data'
+  );
+
+  // Firestore real-time subscriptions (only when verified & authorized in live mode + permitted per module)
   useEffect(() => {
     if (!firebaseUser || !liveAuthorized) return;
-    const isAdminNow = liveRole === 'admin' || liveRole === 'super_admin';
     const isSuperNow = liveRole === 'super_admin';
+    const allowVision = hasPortalPermission(
+      liveRole,
+      livePermissions,
+      'view_vision'
+    );
+    const allowProductHub = hasPortalPermission(
+      liveRole,
+      livePermissions,
+      'view_product_hub'
+    );
+    const allowAiTools = hasPortalPermission(
+      liveRole,
+      livePermissions,
+      'view_ai_tools'
+    );
     const onSubErr = (msg: string) => setErrorBanner(msg);
 
     const unsubs = [
@@ -343,26 +448,32 @@ export function usePortalState() {
         },
         onSubErr
       ),
-      subscribeToVision(setLiveVision, setLiveIntakeSettings, onSubErr),
-      subscribeToPrds(setLivePrds, onSubErr),
-      subscribeToRoadmap(setLiveRoadmap, onSubErr),
-      subscribeToFramework(setLiveFramework, onSubErr),
+      subscribeToVision(
+        allowVision,
+        allowAiTools,
+        setLiveVision,
+        setLiveIntakeSettings,
+        onSubErr
+      ),
+      subscribeToPrds(allowProductHub, setLivePrds, onSubErr),
+      subscribeToRoadmap(allowProductHub, setLiveRoadmap, onSubErr),
+      subscribeToFramework(allowProductHub, setLiveFramework, onSubErr),
       subscribeToNotifications(
         firebaseUser.uid,
         setLiveNotifications,
         onSubErr
       ),
-      subscribeToIntakeLogs(isAdminNow, setLiveIntakeLogs, onSubErr),
+      subscribeToIntakeLogs(allowAiTools, setLiveIntakeLogs, onSubErr),
       subscribeToUserProfiles(isSuperNow, setLiveUsers, onSubErr),
       subscribeToAiSettings(setLiveAiSettings, onSubErr),
-      subscribeToConnectors(isAdminNow, setLiveConnectors, onSubErr),
-      subscribeToAutomationLogs(isAdminNow, setLiveAutomationLogs, onSubErr),
+      subscribeToConnectors(allowAiTools, setLiveConnectors, onSubErr),
+      subscribeToAutomationLogs(allowAiTools, setLiveAutomationLogs, onSubErr),
     ];
 
     return () => {
       for (const u of unsubs) u();
     };
-  }, [firebaseUser, liveAuthorized, liveRole, liveUnit]);
+  }, [firebaseUser, liveAuthorized, liveRole, liveUnit, livePermissions]);
 
   const requests = isLive ? liveRequests : sandboxRequests;
   const vision = isLive ? liveVision ?? SEED_VISION : sandboxVision;
@@ -1183,22 +1294,46 @@ export function usePortalState() {
   const setUserRole = async (
     email: string,
     role: UserRole,
-    unit: TeamName | null
+    unit: TeamName | null,
+    permissions: PortalPermission[] = []
   ) => {
+    const effectivePermissions =
+      role === 'admin' || role === 'super_admin'
+        ? [...PORTAL_PERMISSIONS]
+        : permissions;
     if (isLive) {
-      await api.setUserRole({ email, role, unit });
-      showToast(`Assigned ${role} to ${email}.`);
+      await api.setUserRole({
+        email,
+        role,
+        unit,
+        permissions: effectivePermissions,
+      });
+      showToast(`Assigned ${role} & permissions to ${email}.`);
       return;
     }
-    const newUser: UserProfile = {
-      uid: `sb-${Date.now()}`,
-      displayName: email.split('@')[0],
+    const existingIdx = sandboxUsers.findIndex(
+      (u) =>
+        u.displayName.toLowerCase() === email.split('@')[0].toLowerCase() ||
+        (email === 'colleague@vitara.ag' && u.uid === SANDBOX_EMPLOYEE_UID)
+    );
+    const updatedUser: UserProfile = {
+      uid:
+        existingIdx >= 0 ? sandboxUsers[existingIdx].uid : `sb-${Date.now()}`,
+      displayName:
+        existingIdx >= 0
+          ? sandboxUsers[existingIdx].displayName
+          : email.split('@')[0],
       role,
       unit: role === 'unit_lead' ? unit : null,
+      permissions: effectivePermissions,
       updatedAt: new Date().toISOString(),
     };
-    setSandboxUsers((prev) => [newUser, ...prev]);
-    showToast(`Assigned ${role} in Sandbox directory.`);
+    setSandboxUsers((prev) =>
+      existingIdx >= 0
+        ? prev.map((u, idx) => (idx === existingIdx ? updatedUser : u))
+        : [updatedUser, ...prev]
+    );
+    showToast(`Assigned ${role} & permissions in Sandbox directory.`);
   };
 
   const configureIntake = async (
@@ -1604,6 +1739,23 @@ export function usePortalState() {
     };
   };
 
+  const analyzeReportedIssues = async (input: {
+    env: IssuesEnvironment;
+    days: number;
+    limit?: number;
+    includeStorageAudit?: boolean;
+  }): Promise<IssuesAnalysisReport> => {
+    if (!canViewFieldIssues) {
+      throw new Error(
+        'Permission denied: Field Issues & Storage access is restricted to Admins or permitted users.'
+      );
+    }
+    if (isLive) {
+      return api.analyzeReportedIssues(input);
+    }
+    return buildSandboxIssuesReport(input.env, input.days);
+  };
+
   const signOutUser = async () => {
     if (firebaseAuth) {
       await signOut(firebaseAuth);
@@ -1617,6 +1769,12 @@ export function usePortalState() {
     persona,
     isAdmin,
     isSuperAdmin,
+    canViewVision,
+    canViewProductHub,
+    canViewFieldIssues,
+    canViewAiTools,
+    canPromoteFieldIssues,
+    canExportData,
     sandboxRole,
     setSandboxRole,
     sandboxHistory,
@@ -1659,6 +1817,7 @@ export function usePortalState() {
     bulkImportRequests,
     importGoogleDoc,
     runAutomationSweep,
+    analyzeReportedIssues,
     signOutUser,
   };
 }

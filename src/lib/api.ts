@@ -19,7 +19,10 @@ import type {
   HistoryEntry,
   IntakeLogEntry,
   IntakeSettings,
+  IssuesAnalysisReport,
+  IssuesEnvironment,
   PortalNotification,
+  PortalPermission,
   PrdDocument,
   RequestRecord,
   RoadmapItem,
@@ -223,56 +226,70 @@ export function subscribeToHistory(
 }
 
 export function subscribeToVision(
+  canViewVision: boolean,
+  canViewAiTools: boolean,
   onData: (v: VisionConfig | null) => void,
   onIntake: (s: IntakeSettings | null) => void,
   onError?: (msg: string) => void
 ): Unsubscribe {
   if (!firestoreDb) return () => {};
-  const u1 = onSnapshot(
-    doc(firestoreDb, 'vision_config', 'active'),
-    (snap) => {
-      if (!snap.exists()) {
+  const u1 = canViewVision
+    ? onSnapshot(
+        doc(firestoreDb, 'vision_config', 'active'),
+        (snap) => {
+          if (!snap.exists()) {
+            onData(null);
+            return;
+          }
+          const d = snap.data();
+          onData({
+            id: snap.id,
+            visionStatement: String(d.visionStatement ?? ''),
+            missionSummary: String(d.missionSummary ?? ''),
+            quarterLabel: String(d.quarterLabel ?? ''),
+            topPriorities: Array.isArray(d.topPriorities)
+              ? d.topPriorities
+              : [],
+            documentTitle: String(d.documentTitle ?? 'Vision Charter.md'),
+            documentContent: String(d.documentContent ?? ''),
+            externalDocUrl: (d.externalDocUrl as string | null) ?? null,
+            updatedAt: toIso(d.updatedAt),
+            updatedBy: String(d.updatedBy ?? ''),
+          });
+        },
+        (err) => {
+          onData(null);
+          onError?.(extractErrorMessage(err));
+        }
+      )
+    : (() => {
         onData(null);
-        return;
-      }
-      const d = snap.data();
-      onData({
-        id: snap.id,
-        visionStatement: String(d.visionStatement ?? ''),
-        missionSummary: String(d.missionSummary ?? ''),
-        quarterLabel: String(d.quarterLabel ?? ''),
-        topPriorities: Array.isArray(d.topPriorities) ? d.topPriorities : [],
-        documentTitle: String(d.documentTitle ?? 'Vision Charter.md'),
-        documentContent: String(d.documentContent ?? ''),
-        externalDocUrl: (d.externalDocUrl as string | null) ?? null,
-        updatedAt: toIso(d.updatedAt),
-        updatedBy: String(d.updatedBy ?? ''),
-      });
-    },
-    (err) => {
-      onData(null);
-      onError?.(extractErrorMessage(err));
-    }
-  );
-  const u2 = onSnapshot(
-    doc(firestoreDb, 'vision_config', 'intake_public'),
-    (snap) => {
-      if (!snap.exists()) {
+        return () => {};
+      })();
+  const u2 = canViewAiTools
+    ? onSnapshot(
+        doc(firestoreDb, 'vision_config', 'intake_public'),
+        (snap) => {
+          if (!snap.exists()) {
+            onIntake(null);
+            return;
+          }
+          const d = snap.data();
+          onIntake({
+            googleFormUrl: String(d.googleFormUrl ?? ''),
+            hasSecret: Boolean(d.hasSecret),
+            updatedAt: d.updatedAt ? toIso(d.updatedAt) : null,
+          });
+        },
+        (err) => {
+          onIntake(null);
+          onError?.(extractErrorMessage(err));
+        }
+      )
+    : (() => {
         onIntake(null);
-        return;
-      }
-      const d = snap.data();
-      onIntake({
-        googleFormUrl: String(d.googleFormUrl ?? ''),
-        hasSecret: Boolean(d.hasSecret),
-        updatedAt: d.updatedAt ? toIso(d.updatedAt) : null,
-      });
-    },
-    (err) => {
-      onIntake(null);
-      onError?.(extractErrorMessage(err));
-    }
-  );
+        return () => {};
+      })();
   return () => {
     u1();
     u2();
@@ -280,10 +297,14 @@ export function subscribeToVision(
 }
 
 export function subscribeToPrds(
+  enabled: boolean,
   onData: (items: PrdDocument[]) => void,
   onError?: (msg: string) => void
 ): Unsubscribe {
-  if (!firestoreDb) return () => {};
+  if (!firestoreDb || !enabled) {
+    onData([]);
+    return () => {};
+  }
   const q = query(collection(firestoreDb, 'product_prds'), limit(100));
   return onSnapshot(
     q,
@@ -314,10 +335,14 @@ export function subscribeToPrds(
 }
 
 export function subscribeToRoadmap(
+  enabled: boolean,
   onData: (items: RoadmapItem[]) => void,
   onError?: (msg: string) => void
 ): Unsubscribe {
-  if (!firestoreDb) return () => {};
+  if (!firestoreDb || !enabled) {
+    onData([]);
+    return () => {};
+  }
   const q = query(collection(firestoreDb, 'roadmap_items'), limit(200));
   return onSnapshot(
     q,
@@ -348,10 +373,14 @@ export function subscribeToRoadmap(
 }
 
 export function subscribeToFramework(
+  enabled: boolean,
   onData: (fw: DecisionFramework | null) => void,
   onError?: (msg: string) => void
 ): Unsubscribe {
-  if (!firestoreDb) return () => {};
+  if (!firestoreDb || !enabled) {
+    onData(null);
+    return () => {};
+  }
   return onSnapshot(
     doc(firestoreDb, 'decision_framework', 'active'),
     (snap) => {
@@ -563,6 +592,9 @@ export function subscribeToUserProfiles(
             displayName: String(x.displayName ?? 'Vitara User'),
             role: (x.role as UserRole) ?? 'employee',
             unit: (x.unit as TeamName | null) ?? null,
+            permissions: Array.isArray(x.permissions)
+              ? (x.permissions as PortalPermission[])
+              : [],
             updatedAt: toIso(x.updatedAt),
           };
         })
@@ -585,7 +617,12 @@ export const api = {
   syncUserProfile: () =>
     callFn<
       Record<string, never>,
-      { role: UserRole; unit: TeamName | null; claimUpdated: boolean }
+      {
+        role: UserRole;
+        unit: TeamName | null;
+        permissions: PortalPermission[];
+        claimUpdated: boolean;
+      }
     >('vrpSyncUserProfile', {}),
   createRequest: (payload: unknown) =>
     callFn<
@@ -630,10 +667,16 @@ export const api = {
     email: string;
     role: UserRole;
     unit?: TeamName | null;
+    permissions?: PortalPermission[];
   }) =>
     callFn<
       typeof payload,
-      { uid: string; role: UserRole; unit: TeamName | null }
+      {
+        uid: string;
+        role: UserRole;
+        unit: TeamName | null;
+        permissions: PortalPermission[];
+      }
     >('vrpSetUserRole', payload),
   configureIntakeSettings: (payload: {
     googleFormUrl: string;
@@ -685,4 +728,14 @@ export const api = {
         summary: string;
       }
     >('vrpRunAutomationSweep', {}),
+  analyzeReportedIssues: (payload: {
+    env: IssuesEnvironment;
+    days: number;
+    limit?: number;
+    includeStorageAudit?: boolean;
+  }) =>
+    callFn<typeof payload, IssuesAnalysisReport>(
+      'vrpAnalyzeReportedIssues',
+      payload
+    ),
 };
