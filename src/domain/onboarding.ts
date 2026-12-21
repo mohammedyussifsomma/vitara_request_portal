@@ -369,7 +369,7 @@ export interface OnboardingState {
 export const DEFAULT_ONBOARDING_STATE: OnboardingState = {
   hasSeenTutorial: false,
   tutorialCompleted: false,
-  checklistDismissed: false,
+  checklistDismissed: true,
   checklistCollapsed: false,
   completedStepIds: [],
 };

@@ -67,7 +67,12 @@ import {
   subscribeToUserProfiles,
   subscribeToVision,
 } from '@/lib/api';
-import { firebaseAuth, hasFirebaseConfig } from '@/lib/firebase';
+import {
+  firebaseAuth,
+  hasFirebaseConfig,
+  IS_STAGING,
+  PORTAL_ENV,
+} from '@/lib/firebase';
 
 export type PortalTab =
   | 'requests'
@@ -1759,13 +1764,19 @@ export function usePortalState() {
   const signOutUser = async () => {
     if (firebaseAuth) {
       await signOut(firebaseAuth);
-      showToast('Signed out — switched to Interactive Sandbox.');
+      showToast(
+        IS_STAGING
+          ? 'Signed out — switched to Staging Sandbox.'
+          : 'Signed out successfully.'
+      );
     }
   };
 
   return {
     authReady,
     isLive,
+    portalEnv: PORTAL_ENV,
+    isStaging: IS_STAGING,
     persona,
     isAdmin,
     isSuperAdmin,

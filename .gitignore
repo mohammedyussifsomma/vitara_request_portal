@@ -1,6 +1,8 @@
 node_modules
 .next
 out
+out-prod
+out-staging
 dist
 functions/lib
 functions/node_modules

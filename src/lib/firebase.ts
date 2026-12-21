@@ -12,8 +12,14 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-export const DATABASE_ID =
-  process.env.NEXT_PUBLIC_FIREBASE_DATABASE_ID || 'request-tracker';
+export const PORTAL_ENV: 'production' | 'staging' =
+  process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' ? 'staging' : 'production';
+
+export const IS_STAGING = PORTAL_ENV === 'staging';
+
+export const DATABASE_ID = IS_STAGING
+  ? 'request-tracker-staging'
+  : process.env.NEXT_PUBLIC_FIREBASE_DATABASE_ID || 'request-tracker';
 
 export const FUNCTIONS_REGION = 'us-central1';
 

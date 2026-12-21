@@ -1,7 +1,13 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
+import {
+  FieldValue,
+  getFirestore,
+  Timestamp,
+  type Firestore,
+} from 'firebase-admin/firestore';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { onRequest } from 'firebase-functions/v2/https';
@@ -64,7 +70,63 @@ import {
 setGlobalOptions({ region: 'us-central1', maxInstances: 20 });
 
 const adminApp = initializeApp();
-const db = getFirestore(adminApp, 'request-tracker');
+const prodDb = getFirestore(adminApp, 'request-tracker');
+const stagingDb = getFirestore(adminApp, 'request-tracker-staging');
+const dbContext = new AsyncLocalStorage<Firestore>();
+
+function getActiveDb(): Firestore {
+  return dbContext.getStore() ?? prodDb;
+}
+
+const db: Firestore = new Proxy({} as Firestore, {
+  get(_target, prop) {
+    const active = getActiveDb();
+    const value = Reflect.get(active, prop, active);
+    return typeof value === 'function' ? value.bind(active) : value;
+  },
+});
+
+function withPortalEnv<T>(
+  handler: (request: CallableRequest<unknown>) => Promise<T>
+) {
+  return async (request: CallableRequest<unknown>): Promise<T> => {
+    const raw = request.data;
+    let targetDb = prodDb;
+    let cleanData = raw;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const copy = { ...(raw as Record<string, unknown>) };
+      if (copy.__env === 'staging') {
+        targetDb = stagingDb;
+      }
+      delete copy.__env;
+      cleanData = copy;
+    }
+    const cleanRequest = {
+      ...request,
+      data: cleanData,
+    } as CallableRequest<unknown>;
+    return dbContext.run(targetDb, () => handler(cleanRequest));
+  };
+}
+
+function onVrpCall<T>(
+  handler: (request: CallableRequest<unknown>) => Promise<T>
+) {
+  return onCall(withPortalEnv(handler));
+}
+
+type HttpRequestHandler = Parameters<typeof onRequest>[0];
+function onVrpRequest(handler: HttpRequestHandler) {
+  return onRequest((req, res) => {
+    const envParam = req.query?.env;
+    const isStagingReq =
+      envParam === 'staging' ||
+      (Array.isArray(envParam) && envParam.includes('staging'));
+    return dbContext.run(isStagingReq ? stagingDb : prodDb, () =>
+      handler(req, res)
+    );
+  });
+}
 const auth = getAuth(adminApp);
 
 const DEFAULT_BOOTSTRAP_SUPER_ADMINS = ['mohammedyussif@vitara.ag'];
@@ -354,7 +416,7 @@ async function notifyWatchers(
   await batch.commit();
 }
 
-export const vrpSyncUserProfile = onCall(async (request) => {
+export const vrpSyncUserProfile = onVrpCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Sign in to continue.');
   }
@@ -440,7 +502,7 @@ export const vrpSyncUserProfile = onCall(async (request) => {
   };
 });
 
-export const vrpCreateRequest = onCall(async (request) => {
+export const vrpCreateRequest = onVrpCall(async (request) => {
   const caller = requireAuth(request);
   const input = parseOrThrow(createRequestSchema, request.data);
 
@@ -583,7 +645,7 @@ export const vrpCreateRequest = onCall(async (request) => {
   };
 });
 
-export const vrpUpdateRequest = onCall(async (request) => {
+export const vrpUpdateRequest = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(updateRequestSchema, request.data);
 
@@ -869,7 +931,7 @@ export const vrpUpdateRequest = onCall(async (request) => {
   return { ok: true };
 });
 
-export const vrpDeclineRequest = onCall(async (request) => {
+export const vrpDeclineRequest = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(declineRequestSchema, request.data);
 
@@ -963,7 +1025,7 @@ export const vrpDeclineRequest = onCall(async (request) => {
   return { ok: true };
 });
 
-export const vrpWithdrawRequest = onCall(async (request) => {
+export const vrpWithdrawRequest = onVrpCall(async (request) => {
   const caller = requireAuth(request);
   const input = parseOrThrow(withdrawRequestSchema, request.data);
 
@@ -1069,7 +1131,7 @@ export const vrpWithdrawRequest = onCall(async (request) => {
   return { ok: true };
 });
 
-export const vrpToggleWatchRequest = onCall(async (request) => {
+export const vrpToggleWatchRequest = onVrpCall(async (request) => {
   const caller = requireAuth(request);
   const input = parseOrThrow(toggleWatchSchema, request.data);
 
@@ -1113,7 +1175,7 @@ export const vrpToggleWatchRequest = onCall(async (request) => {
   return { watching };
 });
 
-export const vrpRespondUnitImpact = onCall(async (request) => {
+export const vrpRespondUnitImpact = onVrpCall(async (request) => {
   const caller = requireAuth(request);
   const input = parseOrThrow(respondUnitImpactSchema, request.data);
 
@@ -1261,7 +1323,7 @@ export const vrpRespondUnitImpact = onCall(async (request) => {
   return { ok: true };
 });
 
-export const vrpRescoreRequest = onCall(async (request) => {
+export const vrpRescoreRequest = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(rescoreRequestSchema, request.data);
 
@@ -1315,7 +1377,7 @@ export const vrpRescoreRequest = onCall(async (request) => {
   return { aiAssessment };
 });
 
-export const vrpUpdateVisionConfig = onCall(async (request) => {
+export const vrpUpdateVisionConfig = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(updateVisionConfigSchema, request.data);
 
@@ -1331,7 +1393,7 @@ export const vrpUpdateVisionConfig = onCall(async (request) => {
   return { ok: true };
 });
 
-export const vrpUpsertPrd = onCall(async (request) => {
+export const vrpUpsertPrd = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(upsertPrdSchema, request.data);
 
@@ -1355,7 +1417,7 @@ export const vrpUpsertPrd = onCall(async (request) => {
   return { id: docRef.id };
 });
 
-export const vrpIngestRoadmapDoc = onCall(async (request) => {
+export const vrpIngestRoadmapDoc = onVrpCall(async (request) => {
   requireAdmin(request);
   const input = parseOrThrow(ingestRoadmapSchema, request.data);
 
@@ -1387,7 +1449,7 @@ export const vrpIngestRoadmapDoc = onCall(async (request) => {
   return { count: Math.min(50, parsedItems.length) };
 });
 
-export const vrpUpdateDecisionFramework = onCall(async (request) => {
+export const vrpUpdateDecisionFramework = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(updateDecisionFrameworkSchema, request.data);
 
@@ -1403,7 +1465,7 @@ export const vrpUpdateDecisionFramework = onCall(async (request) => {
   return { ok: true };
 });
 
-export const vrpMarkNotificationsRead = onCall(async (request) => {
+export const vrpMarkNotificationsRead = onVrpCall(async (request) => {
   const caller = requireAuth(request);
   const input = parseOrThrow(markNotificationsReadSchema, request.data);
 
@@ -1442,7 +1504,7 @@ export const vrpMarkNotificationsRead = onCall(async (request) => {
   return { updated: 0 };
 });
 
-export const vrpSetUserRole = onCall(async (request) => {
+export const vrpSetUserRole = onVrpCall(async (request) => {
   const caller = requireSuperAdmin(request);
   const input = parseOrThrow(setUserRoleSchema, request.data);
 
@@ -1527,7 +1589,7 @@ export const vrpSetUserRole = onCall(async (request) => {
   };
 });
 
-export const vrpConfigureIntakeSettings = onCall(async (request) => {
+export const vrpConfigureIntakeSettings = onVrpCall(async (request) => {
   requireSuperAdmin(request);
   const input = parseOrThrow(configureIntakeSettingsSchema, request.data);
 
@@ -1572,7 +1634,7 @@ export const vrpConfigureIntakeSettings = onCall(async (request) => {
   };
 });
 
-export const vrpSeedPortalData = onCall(async (request) => {
+export const vrpSeedPortalData = onVrpCall(async (request) => {
   requireSuperAdmin(request);
   const input = parseOrThrow(seedPortalSchema, request.data);
   const isReset = input.mode === 'reset';
@@ -1680,7 +1742,7 @@ export const vrpSeedPortalData = onCall(async (request) => {
   return { ok: true, count: seededCount };
 });
 
-export const vrpGoogleFormWebhook = onRequest(async (req, res) => {
+export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
@@ -1881,7 +1943,7 @@ export const vrpGoogleFormWebhook = onRequest(async (req, res) => {
 
 // ─── AI Settings, Tool Connectors, Excel/Docs Import & Automated Sweeps ────────
 
-export const vrpConfigureAiSettings = onCall(async (request) => {
+export const vrpConfigureAiSettings = onVrpCall(async (request) => {
   const caller = requireSuperAdmin(request);
   const input = parseOrThrow(configureAiSettingsSchema, request.data);
 
@@ -1899,7 +1961,7 @@ export const vrpConfigureAiSettings = onCall(async (request) => {
   return payload;
 });
 
-export const vrpUpsertConnector = onCall(async (request) => {
+export const vrpUpsertConnector = onVrpCall(async (request) => {
   requireSuperAdmin(request);
   const input = parseOrThrow(upsertConnectorSchema, request.data);
 
@@ -1978,7 +2040,7 @@ export const vrpUpsertConnector = onCall(async (request) => {
   return { connector: savedPublic };
 });
 
-export const vrpDeleteConnector = onCall(async (request) => {
+export const vrpDeleteConnector = onVrpCall(async (request) => {
   requireSuperAdmin(request);
   const input = parseOrThrow(deleteConnectorSchema, request.data);
 
@@ -2011,7 +2073,7 @@ export const vrpDeleteConnector = onCall(async (request) => {
   return { ok: true };
 });
 
-export const vrpTestConnector = onCall(async (request) => {
+export const vrpTestConnector = onVrpCall(async (request) => {
   const caller = requireSuperAdmin(request);
   const input = parseOrThrow(testConnectorSchema, request.data);
 
@@ -2042,7 +2104,7 @@ export const vrpTestConnector = onCall(async (request) => {
   });
 });
 
-export const vrpBulkImportRequests = onCall(async (request) => {
+export const vrpBulkImportRequests = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(bulkImportRequestsSchema, request.data);
 
@@ -2173,7 +2235,7 @@ export const vrpBulkImportRequests = onCall(async (request) => {
   return { count: createdIds.length, displayIds: createdIds };
 });
 
-export const vrpImportGoogleDoc = onCall(async (request) => {
+export const vrpImportGoogleDoc = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(importGoogleDocSchema, request.data);
 
@@ -2389,7 +2451,7 @@ async function executeStalenessSweep(actorName: string) {
   };
 }
 
-export const vrpRunAutomationSweep = onCall(async (request) => {
+export const vrpRunAutomationSweep = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   return executeStalenessSweep(caller.displayName);
 });
@@ -2405,7 +2467,7 @@ export const vrpScheduledStalenessSweep = onSchedule(
   }
 );
 
-export const vrpGoogleChatWebhook = onRequest(async (req, res) => {
+export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
@@ -2619,7 +2681,7 @@ export const vrpGoogleChatWebhook = onRequest(async (req, res) => {
 
 export const vrpAnalyzeReportedIssues = onCall(
   { region: 'us-central1', cors: true, timeoutSeconds: 60 },
-  async (request) => {
+  withPortalEnv(async (request) => {
     requirePermission(
       request,
       'view_field_issues',
@@ -2627,5 +2689,5 @@ export const vrpAnalyzeReportedIssues = onCall(
     );
     const input = parseOrThrow(analyzeReportedIssuesSchema, request.data ?? {});
     return runReportedIssuesAnalysis(input);
-  }
+  })
 );

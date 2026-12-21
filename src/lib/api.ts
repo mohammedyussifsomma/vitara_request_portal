@@ -31,7 +31,7 @@ import type {
   UserRole,
   VisionConfig,
 } from '@/domain/types';
-import { firebaseFunctions, firestoreDb } from './firebase';
+import { firebaseFunctions, firestoreDb, IS_STAGING } from './firebase';
 
 function toIso(val: unknown): string {
   if (!val) return new Date().toISOString();
@@ -608,8 +608,15 @@ async function callFn<Req, Res>(name: string, payload: Req): Promise<Res> {
   if (!firebaseFunctions) {
     throw new Error('Firebase is not initialized.');
   }
-  const fn = httpsCallable<Req, Res>(firebaseFunctions, name);
-  const res = await fn(payload);
+  const fn = httpsCallable<unknown, Res>(firebaseFunctions, name);
+  const finalPayload =
+    IS_STAGING &&
+    (payload === null ||
+      payload === undefined ||
+      (typeof payload === 'object' && !Array.isArray(payload)))
+      ? { ...((payload as Record<string, unknown>) ?? {}), __env: 'staging' }
+      : payload;
+  const res = await fn(finalPayload);
   return res.data;
 }
 

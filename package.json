@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:prod": "NEXT_PUBLIC_PORTAL_ENV=production NEXT_PUBLIC_FIREBASE_DATABASE_ID=request-tracker next build && rm -rf out-prod && cp -R out out-prod",
+    "build:staging": "NEXT_PUBLIC_PORTAL_ENV=staging NEXT_PUBLIC_FIREBASE_DATABASE_ID=request-tracker-staging next build && rm -rf out-staging && cp -R out out-staging",
+    "build:all": "npm run build:prod && npm run build:staging",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

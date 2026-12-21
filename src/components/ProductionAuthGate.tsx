@@ -1,0 +1,290 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  ArrowRight,
+  Lock,
+  MailCheck,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
+import { extractErrorMessage } from '@/lib/api';
+import { firebaseAuth, googleProvider, hasFirebaseConfig } from '@/lib/firebase';
+
+interface ProductionAuthGateProps {
+  errorBanner: string | null;
+}
+
+const ALLOWED_DOMAINS = ['@vitara.ag', '@sommalife.com'];
+
+function isAllowedWorkEmail(email: string): boolean {
+  const lower = email.trim().toLowerCase();
+  return ALLOWED_DOMAINS.some((domain) => lower.endsWith(domain));
+}
+
+export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
+  const [showEmailForm, setShowEmailForm] = useState(false);
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [verificationSent, setVerificationSent] = useState(false);
+
+  const displayError = error || errorBanner;
+
+  const handleGoogle = async () => {
+    if (!firebaseAuth) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await signInWithPopup(firebaseAuth, googleProvider);
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseAuth) return;
+    setError(null);
+    setVerificationSent(false);
+
+    const normalizedEmail = email.trim().toLowerCase();
+    if (mode === 'signup' && !isAllowedWorkEmail(normalizedEmail)) {
+      setError(
+        'Registration requires a verified @vitara.ag or @sommalife.com email.'
+      );
+      return;
+    }
+
+    setLoading(true);
+    try {
+      if (mode === 'signup') {
+        const cred = await createUserWithEmailAndPassword(
+          firebaseAuth,
+          normalizedEmail,
+          password
+        );
+        if (name.trim()) {
+          await updateProfile(cred.user, { displayName: name.trim() });
+          await cred.user.reload();
+        }
+        await sendEmailVerification(cred.user);
+        await signOut(firebaseAuth);
+        setVerificationSent(true);
+      } else {
+        const cred = await signInWithEmailAndPassword(
+          firebaseAuth,
+          normalizedEmail,
+          password
+        );
+        if (!cred.user.emailVerified) {
+          try {
+            await sendEmailVerification(cred.user);
+          } catch {
+            // Rate-limited
+          }
+          await signOut(firebaseAuth);
+          setVerificationSent(true);
+        }
+      }
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-page)] px-4 py-10 text-[var(--text-primary)]">
+      <div className="w-full max-w-md space-y-6 rounded-3xl surface-card p-7 sm:p-8">
+        <div className="space-y-3 text-center">
+          <div className="mx-auto flex items-center justify-center gap-2.5">
+            <img
+              src="/brand/vitara-app-icon.png"
+              alt="Vitara"
+              className="h-9 w-9 rounded-xl"
+            />
+            <img
+              src="/brand/vitara-wordmark-dark.png"
+              alt="VITARA"
+              className="h-4 w-auto object-contain dark:hidden"
+            />
+          </div>
+
+          <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-success">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Production Workspace
+          </div>
+
+          <h1 className="font-serif-editorial text-2xl font-medium tracking-tight text-[var(--text-primary)]">
+            Vitara Request Portal
+          </h1>
+          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+            Sign in with your verified{' '}
+            <code className="font-mono-tabular">@vitara.ag</code> or{' '}
+            <code className="font-mono-tabular">@sommalife.com</code> account.
+          </p>
+        </div>
+
+        {!hasFirebaseConfig ? (
+          <div className="rounded-2xl p-3.5 text-xs badge-warning">
+            Firebase credentials are not configured in this build.
+          </div>
+        ) : verificationSent ? (
+          <div className="space-y-3 rounded-2xl p-4 text-xs badge-success">
+            <div className="flex items-center gap-2 font-semibold">
+              <MailCheck className="h-4 w-4 shrink-0" />
+              Verification email sent to {email.trim()}
+            </div>
+            <p className="leading-relaxed">
+              Open the verification link in your inbox, then sign in again.
+            </p>
+            <button
+              type="button"
+              onClick={() => setVerificationSent(false)}
+              className="w-full rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
+            >
+              Back to Sign in
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {displayError && (
+              <div className="rounded-2xl px-3.5 py-2.5 text-xs badge-danger">
+                {displayError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleGoogle}
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--pill-active-bg)] px-4 py-2.5 text-sm font-semibold text-[var(--pill-active-text)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            >
+              Continue with Google
+            </button>
+
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEmailForm((v) => !v);
+                  setError(null);
+                }}
+                className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {showEmailForm
+                  ? 'Hide email sign in'
+                  : 'Use work email & password instead'}
+              </button>
+            </div>
+
+            {showEmailForm && (
+              <form
+                onSubmit={handleEmailSubmit}
+                className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+              >
+                <div className="flex rounded-xl bg-[var(--bg-elevated)] p-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signin');
+                      setError(null);
+                    }}
+                    className={`flex-1 rounded-lg py-1.5 font-semibold cursor-pointer ${
+                      mode === 'signin'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    Sign in
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signup');
+                      setError(null);
+                    }}
+                    className={`flex-1 rounded-lg py-1.5 font-semibold cursor-pointer ${
+                      mode === 'signup'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    Create account
+                  </button>
+                </div>
+
+                {mode === 'signup' && (
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Full name"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  />
+                )}
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@vitara.ag"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password (min 6 characters)"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                >
+                  {loading
+                    ? 'Signing in...'
+                    : mode === 'signin'
+                      ? 'Sign in with Email'
+                      : 'Create Verified Account'}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4 text-[11px] text-[var(--text-muted)]">
+          <span className="inline-flex items-center gap-1">
+            <Lock className="h-3 w-3" />
+            DB: request-tracker
+          </span>
+          <a
+            href="https://vitararequestportal-staging.web.app"
+            className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline"
+          >
+            Open Staging
+            <ArrowRight className="h-3 w-3" />
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
