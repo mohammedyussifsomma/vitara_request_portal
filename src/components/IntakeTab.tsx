@@ -289,22 +289,23 @@ function safeCell_(val) {
 
 function doPost(e) {
   const rawBody = e && e.postData ? String(e.postData.contents || '') : '';
+  const data = JSON.parse(rawBody || '{}');
   if (SHARED_SECRET) {
-    const sig = (e && e.parameter && e.parameter.secret) || '';
+    const sig = (e && e.parameter && e.parameter.secret) || data.sharedSecret || '';
     if (sig !== SHARED_SECRET) {
       return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
         .setMimeType(ContentService.MimeType.JSON);
     }
   }
-  const data = JSON.parse(rawBody);
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Requests')
     || SpreadsheetApp.getActiveSpreadsheet().insertSheet('Requests');
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(['ID','Title','Team','Requester','Status','Timing','AI Score','Updated']);
   }
   const rows = sheet.getDataRange().getValues();
-  const safeId = safeCell_(data.displayId);
-  const idx = rows.findIndex(r => String(r[0]) === safeId);
+  const rawId = String(data.displayId || '');
+  const safeId = safeCell_(rawId);
+  const idx = rows.findIndex(r => String(r[0]) === rawId);
   const row = [
     safeId,
     safeCell_(data.title),
@@ -520,21 +521,38 @@ function doPost(e) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           {[
-            { key: 'ai', label: 'AI Assistant', icon: Sparkles },
+            {
+              key: 'ai',
+              label: lang === 'fr' ? 'Assistant IA' : 'AI Assistant',
+              icon: Sparkles,
+            },
             {
               key: 'connectors',
-              label: `Connected Tools (${connectors.length})`,
+              label:
+                lang === 'fr'
+                  ? `Outils connectés (${connectors.length})`
+                  : `Connected Tools (${connectors.length})`,
               icon: Webhook,
             },
             {
               key: 'excel_docs',
-              label: 'Excel (.xlsx) & Google Docs',
+              label:
+                lang === 'fr'
+                  ? 'Excel (.xlsx) et Google Docs'
+                  : 'Excel (.xlsx) & Google Docs',
               icon: FileSpreadsheet,
             },
-            { key: 'forms', label: 'Google Forms', icon: FileText },
+            {
+              key: 'forms',
+              label: lang === 'fr' ? 'Formulaires Google' : 'Google Forms',
+              icon: FileText,
+            },
             {
               key: 'logs',
-              label: `Weekly Checks & Activity (${automationLogs.length})`,
+              label:
+                lang === 'fr'
+                  ? `Contrôles hebdo et activité (${automationLogs.length})`
+                  : `Weekly Checks & Activity (${automationLogs.length})`,
               icon: Activity,
             },
           ].map((item) => {
@@ -559,7 +577,7 @@ function doPost(e) {
         </div>
       </div>
 
-      {/* 1. FIREBASE AI STUDIO */}
+      {/* 1. AI ASSISTANT */}
       {subTab === 'ai' && (
         <div className="grid gap-5 lg:grid-cols-2">
           <form
@@ -570,11 +588,13 @@ function doPost(e) {
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-accent">
                   <Bot className="h-3.5 w-3.5" />
-                  Vitara AI Assistant
+                  {lang === 'fr' ? 'Assistant IA Vitara' : 'Vitara AI Assistant'}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <h3 className="mt-2 font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                    Active AI Mode &amp; Automation Policy
+                    {lang === 'fr'
+                      ? 'Mode IA actif et règles d’automatisation'
+                      : 'Active AI Mode & Automation Policy'}
                   </h3>
                   <InfoHint
                     title={CONCEPT_EXPLANATIONS.ai_assistant.title}
@@ -583,7 +603,9 @@ function doPost(e) {
                   />
                 </div>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Powers automatic priority scoring, Google Chat/Form triage, AI Product Spec drafting, and Roadmap organization.
+                  {lang === 'fr'
+                    ? 'Pilote la notation automatique, le tri Google Chat/Form, la rédaction de Spécifications produit par l’IA et la Feuille de route.'
+                    : 'Powers automatic priority scoring, Google Chat/Form triage, AI Product Spec drafting, and Roadmap organization.'}
                 </p>
               </div>
             </div>
@@ -591,7 +613,7 @@ function doPost(e) {
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  AI Mode
+                  {lang === 'fr' ? 'Mode IA' : 'AI Mode'}
                 </label>
                 <select
                   value={aiModel}
@@ -609,7 +631,7 @@ function doPost(e) {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  AI Service Tier
+                  {lang === 'fr' ? 'Niveau de service IA' : 'AI Service Tier'}
                 </label>
                 <select
                   value={aiBackend}
@@ -629,22 +651,34 @@ function doPost(e) {
             <div className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-xs">
               {[
                 {
-                  label: 'Auto-score every submitted request against Vision & Roadmap',
+                  label:
+                    lang === 'fr'
+                      ? 'Évaluer automatiquement chaque demande selon la Vision et la Feuille de route'
+                      : 'Auto-score every submitted request against Vision & Roadmap',
                   checked: autoScore,
                   set: setAutoScore,
                 },
                 {
-                  label: 'Auto-detect impacted units & notify Unit Leads',
+                  label:
+                    lang === 'fr'
+                      ? 'Détecter automatiquement les unités concernées et notifier les chefs d’unité'
+                      : 'Auto-detect impacted units & notify Unit Leads',
                   checked: autoUnits,
                   set: setAutoUnits,
                 },
                 {
-                  label: 'Auto-flag personal-details & stock-transfer compliance risks',
+                  label:
+                    lang === 'fr'
+                      ? 'Signaler automatiquement les risques de conformité et données personnelles'
+                      : 'Auto-flag personal-details & stock-transfer compliance risks',
                   checked: autoCompliance,
                   set: setAutoCompliance,
                 },
                 {
-                  label: 'Run automated Monday 09:00 needs-update & alignment summary',
+                  label:
+                    lang === 'fr'
+                      ? 'Exécuter le contrôle hebdomadaire automatique (lundi 09h00)'
+                      : 'Run automated Monday 09:00 needs-update & alignment summary',
                   checked: autoDigest,
                   set: setAutoDigest,
                 },
@@ -672,7 +706,13 @@ function doPost(e) {
                   disabled={savingAi}
                   className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
                 >
-                  {savingAi ? 'Saving...' : 'Save AI Policy'}
+                  {savingAi
+                    ? lang === 'fr'
+                      ? 'Enregistrement...'
+                      : 'Saving...'
+                    : lang === 'fr'
+                      ? 'Enregistrer la politique IA'
+                      : 'Save AI Policy'}
                 </button>
               </div>
             )}
@@ -683,10 +723,14 @@ function doPost(e) {
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                  AI Weekly Leadership Digest
+                  {lang === 'fr'
+                    ? 'Synthèse hebdomadaire direction par l’IA'
+                    : 'AI Weekly Leadership Digest'}
                 </h3>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Uses Vitara AI to summarize open requests, committed dates, overdue estimates, and pending Unit Lead checks for Google Chat or email.
+                  {lang === 'fr'
+                    ? 'Utilise l’IA Vitara pour résumer les demandes ouvertes, dates confirmées, estimations dépassées et validations en attente.'
+                    : 'Uses Vitara AI to summarize open requests, committed dates, overdue estimates, and pending Unit Lead checks for Google Chat or email.'}
                 </p>
               </div>
               <button
@@ -696,7 +740,13 @@ function doPost(e) {
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-contrast)] hover:opacity-90 disabled:opacity-50 btn-tactile cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {generatingDigest ? 'Drafting...' : 'Draft with AI'}
+                {generatingDigest
+                  ? lang === 'fr'
+                    ? 'Rédaction...'
+                    : 'Drafting...'
+                  : lang === 'fr'
+                    ? 'Rédiger avec l’IA'
+                    : 'Draft with AI'}
               </button>
             </div>
 
@@ -1035,10 +1085,14 @@ function doPost(e) {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 className="font-serif-editorial text-xl font-medium text-[var(--text-primary)]">
-                  Excel (.xlsx) Export &amp; Bulk AI Import
+                  {lang === 'fr'
+                    ? 'Export Excel (.xlsx) et import massif IA'
+                    : 'Excel (.xlsx) Export & Bulk AI Import'}
                 </h3>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Download a 4-sheet formatted workbook (Requests, Roadmap, Vision, KPIs) or upload an Excel/CSV backlog to auto-score &amp; route in bulk.
+                  {lang === 'fr'
+                    ? 'Téléchargez un classeur 4 feuilles (Demandes, Feuille de route, Vision, Indicateurs) ou importez un fichier Excel/CSV pour noter et router en masse.'
+                    : 'Download a 4-sheet formatted workbook (Requests, Roadmap, Vision, KPIs) or upload an Excel/CSV backlog to auto-score & route in bulk.'}
                 </p>
               </div>
               {canExportData && (
@@ -1052,7 +1106,9 @@ function doPost(e) {
                   className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Export Excel (.xlsx)
+                  {lang === 'fr'
+                    ? 'Exporter Excel (.xlsx)'
+                    : 'Export Excel (.xlsx)'}
                 </button>
               )}
             </div>

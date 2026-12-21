@@ -100,7 +100,7 @@ export function FieldIssuesTab({
   onPromoteToRequest,
   onError,
 }: FieldIssuesTabProps) {
-  const { formatDateTime } = useLanguage();
+  const { lang, formatDateTime } = useLanguage();
   const formatShortDate = formatDateTime;
   const [env, setEnv] = useState<IssuesEnvironment>('default');
   const [days, setDays] = useState<number>(30);
@@ -229,11 +229,14 @@ export function FieldIssuesTab({
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
               <Lock className="h-3 w-3" />
-              Read-only Summary &middot; TreeSyt Mobile
+              {lang === 'fr'
+                ? 'Synthèse en lecture seule · TreeSyt Mobile'
+                : 'Read-only Summary · TreeSyt Mobile'}
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              Reviews reported mobile issues, connection errors, and attached
-              screenshots without changing any mobile app data.
+              {lang === 'fr'
+                ? 'Analyse les incidents mobiles signalés, les erreurs de connexion et les captures jointes sans modifier les données de l’application mobile.'
+                : 'Reviews reported mobile issues, connection errors, and attached screenshots without changing any mobile app data.'}
             </p>
           </div>
 
@@ -247,10 +250,16 @@ export function FieldIssuesTab({
               {ISSUES_ENVIRONMENTS.map((opt) => (
                 <option key={opt} value={opt}>
                   {opt === 'default'
-                    ? 'App: Main'
+                    ? lang === 'fr'
+                      ? 'App : Principale'
+                      : 'App: Main'
                     : opt === 'production'
-                      ? 'App: Production'
-                      : 'App: Test / Staging'}
+                      ? lang === 'fr'
+                        ? 'App : Production'
+                        : 'App: Production'
+                      : lang === 'fr'
+                        ? 'App : Test / Staging'
+                        : 'App: Test / Staging'}
                 </option>
               ))}
             </select>
@@ -261,10 +270,18 @@ export function FieldIssuesTab({
               onChange={(e) => setDays(Number(e.target.value))}
               className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] outline-none"
             >
-              <option value={7}>Last 7 days</option>
-              <option value={30}>Last 30 days</option>
-              <option value={90}>Last 90 days</option>
-              <option value={365}>Last 365 days</option>
+              <option value={7}>
+                {lang === 'fr' ? '7 derniers jours' : 'Last 7 days'}
+              </option>
+              <option value={30}>
+                {lang === 'fr' ? '30 derniers jours' : 'Last 30 days'}
+              </option>
+              <option value={90}>
+                {lang === 'fr' ? '90 derniers jours' : 'Last 90 days'}
+              </option>
+              <option value={365}>
+                {lang === 'fr' ? '365 derniers jours' : 'Last 365 days'}
+              </option>
             </select>
 
             <button
@@ -276,7 +293,13 @@ export function FieldIssuesTab({
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
               />
-              {loading ? 'Reviewing...' : 'Refresh'}
+              {loading
+                ? lang === 'fr'
+                  ? 'Analyse...'
+                  : 'Reviewing...'
+                : lang === 'fr'
+                  ? 'Actualiser'
+                  : 'Refresh'}
             </button>
 
             <button
@@ -290,7 +313,13 @@ export function FieldIssuesTab({
               }}
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {aiLoading ? 'Summarizing...' : 'Summarize with AI'}
+              {aiLoading
+                ? lang === 'fr'
+                  ? 'Synthèse IA...'
+                  : 'Summarizing...'
+                : lang === 'fr'
+                  ? 'Résumer avec l’IA'
+                  : 'Summarize with AI'}
             </button>
           </div>
         </div>
@@ -301,22 +330,30 @@ export function FieldIssuesTab({
             [
               {
                 id: 'overview',
-                label: 'Overview & Root-Cause Clusters',
+                label:
+                  lang === 'fr'
+                    ? 'Aperçu et regroupements de causes'
+                    : 'Overview & Root-Cause Clusters',
                 count: report?.clusters.length ?? 0,
               },
               {
                 id: 'reports',
-                label: 'User Reports',
+                label:
+                  lang === 'fr' ? 'Signalements terrain' : 'User Reports',
                 count: report?.kpis.totalUserReports ?? 0,
               },
               {
                 id: 'network',
-                label: 'Connection Errors',
+                label:
+                  lang === 'fr' ? 'Erreurs de connexion' : 'Connection Errors',
                 count: report?.kpis.totalNetworkErrors ?? 0,
               },
               {
                 id: 'storage',
-                label: 'Screenshots & Files',
+                label:
+                  lang === 'fr'
+                    ? 'Captures et fichiers'
+                    : 'Screenshots & Files',
                 count: report?.kpis.totalStorageFiles ?? 0,
               },
             ] as Array<{ id: IssuesSubTab; label: string; count: number }>
@@ -345,7 +382,9 @@ export function FieldIssuesTab({
 
       {!report ? (
         <div className="rounded-3xl surface-card p-10 text-center text-xs text-[var(--text-muted)]">
-          Loading TreeSyt field issues...
+          {lang === 'fr'
+            ? 'Chargement des incidents terrain TreeSyt...'
+            : 'Loading TreeSyt field issues...'}
         </div>
       ) : (
         <>

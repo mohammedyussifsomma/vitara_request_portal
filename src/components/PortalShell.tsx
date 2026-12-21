@@ -1368,7 +1368,7 @@ export function PortalShell() {
       {/* Main Content */}
       <main className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
         {/* STAGING-ONLY Dummy Test Login Bar (strictly absent in Production) */}
-        {state.isStaging && !state.isLive && (
+        {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' && !state.isLive && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent)]">

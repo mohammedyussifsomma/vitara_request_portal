@@ -15,7 +15,8 @@ import {
   Upload,
 } from 'lucide-react';
 import { parseRoadmapText } from '@/domain/roadmapParser';
-import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
+import { getConceptExplanation } from '@/domain/explanations';
+import { translateTeam } from '@/domain/i18n';
 import {
   ROADMAP_QUARTERS,
   TEAMS,
@@ -37,6 +38,7 @@ import {
 import { extractErrorMessage } from '@/lib/api';
 import { extractRoadmapWithFirebaseAi } from '@/lib/firebaseAi';
 import { InfoHint } from './HelpTooltip';
+import { useLanguage } from './LanguageProvider';
 import {
   HorizontalBarChart,
   SegmentedPillSummaryGrid,
@@ -83,6 +85,7 @@ export function ProductHubTab({
   onUpdateFramework,
   onJumpToRequest,
 }: ProductHubTabProps) {
+  const { lang } = useLanguage();
   const [aiExtracting, setAiExtracting] = useState(false);
   const [subTab, setSubTab] = useState<'prds' | 'roadmap' | 'framework'>(
     'prds'
@@ -291,17 +294,26 @@ export function ProductHubTab({
         {[
           {
             key: 'prds',
-            label: `Product Specs (${prds.length})`,
+            label:
+              lang === 'fr'
+                ? `Spécifications produit (${prds.length})`
+                : `Product Specs (${prds.length})`,
             icon: BookOpen,
           },
           {
             key: 'roadmap',
-            label: `Roadmap & Import (${roadmap.length})`,
+            label:
+              lang === 'fr'
+                ? `Feuille de route et import (${roadmap.length})`
+                : `Roadmap & Import (${roadmap.length})`,
             icon: GitBranch,
           },
           {
             key: 'framework',
-            label: 'Decision Framework & Sprint Ranking',
+            label:
+              lang === 'fr'
+                ? 'Grille de décision et classement de cycle'
+                : 'Decision Framework & Sprint Ranking',
             icon: Scale,
           },
         ].map((item) => {
@@ -325,7 +337,7 @@ export function ProductHubTab({
         })}
       </div>
 
-      {/* 1. PRDs BUCKET */}
+      {/* 1. Product Specs */}
       {subTab === 'prds' && (
         <div className="space-y-4">
           {isAdmin && (
@@ -338,7 +350,13 @@ export function ProductHubTab({
                 className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
               >
                 <FilePlus2 className="h-3.5 w-3.5" />
-                {showPrdForm ? 'Close Spec Editor' : 'Add / Upload Product Spec'}
+                {showPrdForm
+                  ? lang === 'fr'
+                    ? 'Fermer l’éditeur'
+                    : 'Close Spec Editor'
+                  : lang === 'fr'
+                    ? 'Ajouter / Importer une spécification'
+                    : 'Add / Upload Product Spec'}
               </button>
             </div>
           )}
@@ -715,11 +733,23 @@ export function ProductHubTab({
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
                 <div className="flex items-center text-xs text-[var(--text-muted)] sm:col-span-2">
-                  Preview detected{' '}
-                  <strong className="mx-1 text-[var(--accent)]">
-                    {parsedPreview.length}
-                  </strong>{' '}
-                  roadmap item(s) ready to ingest.
+                  {lang === 'fr' ? (
+                    <>
+                      L’aperçu a détecté{' '}
+                      <strong className="mx-1 text-[var(--accent)]">
+                        {parsedPreview.length}
+                      </strong>{' '}
+                      élément(s) de feuille de route prêt(s) à importer.
+                    </>
+                  ) : (
+                    <>
+                      Preview detected{' '}
+                      <strong className="mx-1 text-[var(--accent)]">
+                        {parsedPreview.length}
+                      </strong>{' '}
+                      roadmap item(s) ready to import.
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -768,7 +798,13 @@ export function ProductHubTab({
                   className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2 text-xs font-semibold text-[var(--accent)] disabled:opacity-50 cursor-pointer"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  {aiExtracting ? 'Extracting...' : 'AI Structure Notes'}
+                  {aiExtracting
+                    ? lang === 'fr'
+                      ? 'Extraction...'
+                      : 'Extracting...'
+                    : lang === 'fr'
+                      ? 'Structurer les notes avec l’IA'
+                      : 'AI Structure Notes'}
                 </button>
                 <button
                   type="submit"
@@ -776,8 +812,12 @@ export function ProductHubTab({
                   className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] disabled:opacity-50 cursor-pointer"
                 >
                   {ingesting
-                    ? 'Importing...'
-                    : `Import ${parsedPreview.length} Roadmap Item(s)`}
+                    ? lang === 'fr'
+                      ? 'Importation...'
+                      : 'Importing...'
+                    : lang === 'fr'
+                      ? `Importer ${parsedPreview.length} élément(s)`
+                      : `Import ${parsedPreview.length} Roadmap Item(s)`}
                 </button>
               </div>
             </form>
@@ -799,7 +839,9 @@ export function ProductHubTab({
                   <div className="space-y-2.5">
                     {items.length === 0 ? (
                       <p className="py-4 text-center text-xs text-[var(--text-muted)]">
-                        No items ingested for {q}.
+                        {lang === 'fr'
+                          ? `Aucun élément importé pour ${q}.`
+                          : `No items imported for ${q}.`}
                       </p>
                     ) : (
                       items.map((item) => {
@@ -831,7 +873,8 @@ export function ProductHubTab({
                                 </p>
                               )}
                             <div className="mt-2 text-[11px] text-[var(--text-muted)]">
-                              {item.ownerTeam} · {item.sourceDoc}
+                              {translateTeam(item.ownerTeam, lang)} ·{' '}
+                              {item.sourceDoc}
                             </div>
                             {linkedReqs.length > 0 && (
                               <div className="mt-2 flex flex-wrap gap-1 border-t border-[var(--border-subtle)] pt-2">
@@ -864,10 +907,20 @@ export function ProductHubTab({
         <div className="space-y-5">
           <div className="grid gap-5 lg:grid-cols-2">
             <HorizontalBarChart
-              title="Top Sprint Candidates by AI Score"
-              subtitle="Highest-scoring open candidates ready for sprint selection (click any row to open)"
-              helpTitle={CONCEPT_EXPLANATIONS.decision_framework.title}
-              helpText={CONCEPT_EXPLANATIONS.decision_framework.body}
+              title={
+                lang === 'fr'
+                  ? 'Meilleurs candidats du cycle par score IA'
+                  : 'Top Sprint Candidates by AI Score'
+              }
+              subtitle={
+                lang === 'fr'
+                  ? 'Demandes ouvertes les mieux alignées pour le prochain cycle (cliquez pour ouvrir)'
+                  : 'Highest-scoring open candidates ready for sprint selection (click any row to open)'
+              }
+              helpTitle={
+                getConceptExplanation('decision_framework', lang).title
+              }
+              helpText={getConceptExplanation('decision_framework', lang).body}
               valueSuffix="/100"
               items={sprintRanking.slice(0, 5).map((r, idx) => {
                 const pal =
@@ -877,22 +930,32 @@ export function ProductHubTab({
                   label: `${r.displayId} · ${r.title}`,
                   value: r.aiAssessment?.alignmentScore ?? 0,
                   max: 100,
-                  badge: r.team,
+                  badge: translateTeam(r.team, lang),
                   colorFrom: pal.from,
                   colorTo: pal.to,
                   hint:
                     r.aiAssessment?.rationale ??
-                    'Ranked by company priorities and team scoring rules.',
+                    (lang === 'fr'
+                      ? 'Classée selon les priorités d’entreprise et les critères d’évaluation.'
+                      : 'Ranked by company priorities and team scoring rules.'),
                 };
               })}
               onSelectItem={onJumpToRequest}
             />
 
             <SegmentedPillSummaryGrid
-              title="Scoring Criteria & Sprint Capacity"
-              subtitle={`Target capacity: ${framework.sprintCapacityPoints} effort points per sprint`}
-              helpTitle={CONCEPT_EXPLANATIONS.sprint_capacity.title}
-              helpText={CONCEPT_EXPLANATIONS.sprint_capacity.body}
+              title={
+                lang === 'fr'
+                  ? 'Critères d’évaluation et capacité du cycle'
+                  : 'Scoring Criteria & Sprint Capacity'
+              }
+              subtitle={
+                lang === 'fr'
+                  ? `Capacité cible : ${framework.sprintCapacityPoints} points d’effort par cycle`
+                  : `Target capacity: ${framework.sprintCapacityPoints} effort points per sprint`
+              }
+              helpTitle={getConceptExplanation('sprint_capacity', lang).title}
+              helpText={getConceptExplanation('sprint_capacity', lang).body}
               items={framework.criteria.slice(0, 4).map((c, idx) => {
                 const pal =
                   VITARA_CHART_GRADIENTS[idx % VITARA_CHART_GRADIENTS.length];
@@ -905,14 +968,14 @@ export function ProductHubTab({
                   segments: [
                     {
                       key: 'w',
-                      label: 'Weight',
+                      label: lang === 'fr' ? 'Poids' : 'Weight',
                       value: c.weight,
                       colorFrom: pal.from,
                       colorTo: pal.to,
                     },
                     {
                       key: 'rest',
-                      label: 'Other',
+                      label: lang === 'fr' ? 'Autres' : 'Other',
                       value: Math.max(0, 100 - c.weight),
                       colorFrom: '#64748b',
                       colorTo: '#94a3b8',
@@ -929,10 +992,14 @@ export function ProductHubTab({
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
                   <Layers className="h-3.5 w-3.5" />
-                  Sprint Capacity: {framework.sprintCapacityPoints} pts
+                  {lang === 'fr'
+                    ? `Capacité du cycle : ${framework.sprintCapacityPoints} pts`
+                    : `Sprint Capacity: ${framework.sprintCapacityPoints} pts`}
                   <InfoHint
-                    title={CONCEPT_EXPLANATIONS.sprint_capacity.title}
-                    content={CONCEPT_EXPLANATIONS.sprint_capacity.body}
+                    title={getConceptExplanation('sprint_capacity', lang).title}
+                    content={
+                      getConceptExplanation('sprint_capacity', lang).body
+                    }
                     placement="top"
                   />
                 </div>
@@ -956,7 +1023,7 @@ export function ProductHubTab({
                   }}
                   className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                 >
-                  Edit Framework
+                  {lang === 'fr' ? 'Modifier la grille' : 'Edit Framework'}
                 </button>
               )}
             </div>

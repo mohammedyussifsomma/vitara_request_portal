@@ -1360,11 +1360,21 @@ export function RequestsTab({
                   <thead>
                     <tr className="border-b border-[var(--border-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       <th className="w-24 px-4 py-3">ID</th>
-                      <th className="min-w-[240px] px-4 py-3">Request</th>
-                      <th className="w-40 px-4 py-3">Status</th>
-                      <th className="w-52 px-4 py-3">When to expect it</th>
-                      <th className="w-28 px-4 py-3">AI Score</th>
-                      <th className="w-28 px-4 py-3 text-right">Action</th>
+                      <th className="min-w-[240px] px-4 py-3">
+                        {lang === 'fr' ? 'Demande' : 'Request'}
+                      </th>
+                      <th className="w-40 px-4 py-3">
+                        {lang === 'fr' ? 'Statut' : 'Status'}
+                      </th>
+                      <th className="w-52 px-4 py-3">
+                        {lang === 'fr' ? 'Délai prévu' : 'When to expect it'}
+                      </th>
+                      <th className="w-28 px-4 py-3">
+                        {lang === 'fr' ? 'Score IA' : 'AI Score'}
+                      </th>
+                      <th className="w-28 px-4 py-3 text-right">
+                        {lang === 'fr' ? 'Action' : 'Action'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -1398,11 +1408,12 @@ export function RequestsTab({
                               <span>{formatDate(req.createdAt)}</span>
                               <span>·</span>
                               <span className="font-medium text-[var(--text-secondary)]">
-                                {req.team}
+                                {translateTeam(req.team, lang)}
                               </span>
                               {isWatching && (
                                 <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
-                                  · <Bell className="h-3 w-3" /> Watching
+                                  · <Bell className="h-3 w-3" />{' '}
+                                  {lang === 'fr' ? 'Suivie' : 'Watching'}
                                 </span>
                               )}
                             </div>
@@ -1413,16 +1424,16 @@ export function RequestsTab({
                                 <span
                                   className={`h-2 w-2 rounded-full ${STATUS_DOT[req.status]}`}
                                 />
-                                {req.status}
+                                {translateStatus(req.status, lang)}
                               </span>
                               {staleness.needed && (
                                 <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-warning">
-                                  Update needed
+                                  {t('updateNeededBadge')}
                                 </span>
                               )}
                               {req.complianceCheck && (
                                 <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-danger">
-                                  Compliance
+                                  {t('complianceBadge')}
                                 </span>
                               )}
                             </div>
@@ -1435,16 +1446,16 @@ export function RequestsTab({
                               </span>
                             ) : req.timingType === 'provisional' ? (
                               <span className="inline-block rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)]">
-                                Est: {req.timingLabel}
+                                {t('estimatePrefix')} {req.timingLabel}
                               </span>
                             ) : (
                               <div>
                                 <span className="inline-block rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
-                                  Not estimated
+                                  {t('notEstimated')}
                                 </span>
                                 {req.nextReview && (
                                   <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                    Review: {req.nextReview}
+                                    {t('reviewPrefix')} {req.nextReview}
                                   </div>
                                 )}
                               </div>
@@ -1470,7 +1481,7 @@ export function RequestsTab({
                               }}
                               className="rounded-full bg-[var(--pill-active-bg)] px-3.5 py-1 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                             >
-                              Details
+                              {t('details')}
                             </button>
                           </td>
                         </tr>
@@ -1500,13 +1511,15 @@ export function RequestsTab({
               needsUpdateMap.get(req.id) ?? computeNeedsUpdate(req);
             const isWatching = req.watchers.includes(persona.uid);
             const isOpen = isOpenStatus(req.status);
-            // Allow owner OR Product Admin (for Google Form / Google Chat submissions) to withdraw open requests
+            // Allow owner OR Product Admin (for Google Form / Google Chat submissions, M6) to withdraw open requests
             const canWithdraw =
               isOpen &&
               (req.requesterUid === persona.uid ||
                 (isAdmin &&
                   (req.requesterUid === 'google-form-intake' ||
-                    req.requesterUid === 'google-chat-intake')));
+                    req.requesterUid === 'google-chat-intake' ||
+                    req.source === 'Google Form' ||
+                    req.source === 'Google Chat')));
             // Hide Update request on Withdrawn rows (HIGH-4)
             const canAdminUpdate = isAdmin && req.status !== 'Withdrawn';
             const linkedPrdRecords = prds.filter(
@@ -1528,14 +1541,15 @@ export function RequestsTab({
                         <span
                           className={`h-2 w-2 rounded-full ${STATUS_DOT[req.status]}`}
                         />
-                        {req.status}
+                        {translateStatus(req.status, lang)}
                       </span>
                       <span className="text-[var(--text-muted)]">
-                        {req.team} · {formatDate(req.createdAt)}
+                        {translateTeam(req.team, lang)} ·{' '}
+                        {formatDate(req.createdAt)}
                       </span>
                       {req.visibility === 'restricted' && (
                         <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold badge-warning">
-                          Restricted
+                          {lang === 'fr' ? 'Restreinte' : 'Restricted'}
                         </span>
                       )}
                     </div>
@@ -1550,7 +1564,11 @@ export function RequestsTab({
                   <button
                     type="button"
                     onClick={() => onSelectRequest(null)}
-                    aria-label="Close request details"
+                    aria-label={
+                      lang === 'fr'
+                        ? 'Fermer les détails de la demande'
+                        : 'Close request details'
+                    }
                     className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="h-5 w-5" />
@@ -1572,12 +1590,16 @@ export function RequestsTab({
                     {isWatching ? (
                       <>
                         <BellOff className="h-3.5 w-3.5" />
-                        Watching ({req.watchers.length})
+                        {lang === 'fr'
+                          ? `Suivie (${req.watchers.length})`
+                          : `Watching (${req.watchers.length})`}
                       </>
                     ) : (
                       <>
                         <Bell className="h-3.5 w-3.5" />
-                        Watch updates ({req.watchers.length})
+                        {lang === 'fr'
+                          ? `Suivre les mises à jour (${req.watchers.length})`
+                          : `Watch updates (${req.watchers.length})`}
                       </>
                     )}
                   </button>
@@ -1588,7 +1610,9 @@ export function RequestsTab({
                       onClick={() => onEdit(req)}
                       className="rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                     >
-                      Update request
+                      {lang === 'fr'
+                        ? 'Mettre à jour la demande'
+                        : 'Update request'}
                     </button>
                   )}
 
@@ -1616,8 +1640,12 @@ export function RequestsTab({
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       {busyAction === `prd-${req.id}`
-                        ? 'Drafting spec...'
-                        : 'Draft Product Spec with AI'}
+                        ? lang === 'fr'
+                          ? 'Rédaction en cours...'
+                          : 'Drafting spec...'
+                        : lang === 'fr'
+                          ? 'Rédiger la spécification produit avec l’IA'
+                          : 'Draft Product Spec with AI'}
                     </button>
                   )}
 
@@ -1627,7 +1655,7 @@ export function RequestsTab({
                       onClick={() => onDecline(req)}
                       className="rounded-full px-3.5 py-1.5 text-xs font-semibold badge-danger hover:opacity-90 cursor-pointer"
                     >
-                      Decline
+                      {lang === 'fr' ? 'Refuser' : 'Decline'}
                     </button>
                   )}
 
@@ -1637,7 +1665,9 @@ export function RequestsTab({
                       onClick={() => onWithdraw(req)}
                       className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
-                      Withdraw request
+                      {lang === 'fr'
+                        ? 'Retirer la demande'
+                        : 'Withdraw request'}
                     </button>
                   )}
                 </div>
@@ -1646,35 +1676,38 @@ export function RequestsTab({
                 <div className="grid gap-4 md:grid-cols-3">
                   <div className="rounded-2xl surface-elevated p-4 md:col-span-2">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      The Problem
+                      {lang === 'fr' ? 'Le problème' : 'The Problem'}
                     </div>
-                    <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-primary)]">
+                    <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)]">
                       {req.problem}
                     </p>
                   </div>
 
                   <div className="rounded-2xl surface-elevated p-4 space-y-2.5 text-xs">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Honest Timing &amp; Update
+                      {lang === 'fr'
+                        ? 'Délai honnête et dernière mise à jour'
+                        : 'Honest Timing & Update'}
                     </div>
                     <div>
                       {req.timingType === 'committed' ? (
                         <span className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold badge-success">
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          Committed: {req.timingLabel}
+                          {t('committedPrefix')} {req.timingLabel}
                         </span>
                       ) : req.timingType === 'provisional' ? (
                         <span className="inline-block rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--text-primary)]">
-                          Estimate: {req.timingLabel}
+                          {t('estimatePrefix')} {req.timingLabel}
                         </span>
                       ) : (
                         <div className="space-y-1">
                           <span className="inline-block rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--text-secondary)]">
-                            Not estimated
+                            {t('notEstimated')}
                           </span>
                           {req.nextReview && (
                             <div className="text-[11px] text-[var(--text-muted)]">
-                              Next review: {req.nextReview}
+                              {lang === 'fr' ? 'Prochaine revue :' : 'Next review:'}{' '}
+                              {req.nextReview}
                             </div>
                           )}
                         </div>
@@ -1684,41 +1717,47 @@ export function RequestsTab({
                       {req.latestUpdate}
                     </p>
                     <div className="text-[11px] text-[var(--text-muted)]">
-                      Updated {formatDate(req.latestUpdateAt)} by{' '}
-                      {req.latestUpdateBy}
+                      {lang === 'fr'
+                        ? `Mis à jour le ${formatDate(req.latestUpdateAt)} par ${req.latestUpdateBy}`
+                        : `Updated ${formatDate(req.latestUpdateAt)} by ${req.latestUpdateBy}`}
                     </div>
                   </div>
                 </div>
 
-                {/* 4-Column Metadata + Linked PRDs */}
+                {/* 4-Column Metadata + Linked Product Specs */}
                 <div className="grid gap-4 rounded-2xl surface-elevated p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Requested By
+                      {lang === 'fr' ? 'Demandé par' : 'Requested By'}
                     </div>
                     <div className="mt-1 font-medium text-[var(--text-primary)]">
-                      {req.requesterName} · {req.team}
+                      {req.requesterName} · {translateTeam(req.team, lang)}
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Priority
+                      {lang === 'fr' ? 'Priorité' : 'Priority'}
                     </div>
                     <div className="mt-1 font-medium text-[var(--text-primary)]">
-                      {req.priority}
+                      {translatePriority(req.priority, lang)}
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Roadmap Link
+                      {lang === 'fr' ? 'Lien feuille de route' : 'Roadmap Link'}
                     </div>
                     <div className="mt-1 font-medium text-[var(--text-primary)]">
-                      {req.roadmapLink || 'Not yet linked'}
+                      {req.roadmapLink ||
+                        (lang === 'fr'
+                          ? 'Pas encore reliée'
+                          : 'Not yet linked')}
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Source &amp; Linked PRDs
+                      {lang === 'fr'
+                        ? 'Source et spécifications liées'
+                        : 'Source & Linked Product Specs'}
                     </div>
                     <div className="mt-1 font-medium text-[var(--text-primary)]">
                       {req.source}
@@ -1739,12 +1778,14 @@ export function RequestsTab({
                   </div>
                 </div>
 
-                {/* Compliance & Staleness Banners */}
+                {/* Compliance & Needs-Update Banners */}
                 {req.complianceCheck && req.complianceNote && (
                   <div className="rounded-2xl p-3.5 text-xs badge-danger">
                     <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider">
                       <ShieldAlert className="h-3.5 w-3.5" />
-                      Compliance Check
+                      {lang === 'fr'
+                        ? 'Vérification conformité'
+                        : 'Compliance Check'}
                     </div>
                     <p className="mt-1 text-[var(--text-primary)]">
                       {req.complianceNote}
@@ -1756,7 +1797,9 @@ export function RequestsTab({
                   <div className="rounded-2xl p-3.5 text-xs badge-warning">
                     <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider">
                       <AlertTriangle className="h-3.5 w-3.5" />
-                      Needs an Update
+                      {lang === 'fr'
+                        ? 'Mise à jour requise'
+                        : 'Needs an Update'}
                     </div>
                     <p className="mt-1 text-[var(--text-primary)]">
                       {staleness.reason}
@@ -1771,7 +1814,9 @@ export function RequestsTab({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[var(--accent)]">
                           <Sparkles className="h-3.5 w-3.5" />
-                          AI Alignment ({req.aiAssessment.engine})
+                          {lang === 'fr'
+                            ? `Alignement IA (${req.aiAssessment.engine})`
+                            : `AI Alignment (${req.aiAssessment.engine})`}
                         </div>
                         <div className="flex items-center gap-2">
                           <span
@@ -1780,7 +1825,7 @@ export function RequestsTab({
                             )}`}
                           >
                             {req.aiAssessment.alignmentScore}/100 ·{' '}
-                            {req.aiAssessment.alignmentTier}
+                            {translateTier(req.aiAssessment.alignmentTier, lang)}
                           </span>
                           {isAdmin && (
                             <button
@@ -1790,7 +1835,7 @@ export function RequestsTab({
                               className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
                             >
                               <RefreshCw className="h-3 w-3" />
-                              Re-score
+                              {lang === 'fr' ? 'Réévaluer' : 'Re-score'}
                             </button>
                           )}
                         </div>
@@ -1829,16 +1874,22 @@ export function RequestsTab({
                   <div className="rounded-2xl surface-elevated p-4 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Unit Lead Impact Confirmations
+                        {lang === 'fr'
+                          ? 'Validations d’impact par les chefs d’unité'
+                          : 'Unit Lead Impact Confirmations'}
                       </span>
                       <span className="text-[11px] text-[var(--text-muted)]">
-                        {req.impactedUnits.length} unit(s)
+                        {lang === 'fr'
+                          ? `${req.impactedUnits.length} unité(s)`
+                          : `${req.impactedUnits.length} unit(s)`}
                       </span>
                     </div>
 
                     {req.impactedUnits.length === 0 ? (
                       <p className="mt-2 text-[var(--text-muted)]">
-                        No cross-unit checks assigned.
+                        {lang === 'fr'
+                          ? 'Aucune validation inter-unités assignée.'
+                          : 'No cross-unit checks assigned.'}
                       </p>
                     ) : (
                       <div className="mt-3 space-y-2.5">
@@ -1859,7 +1910,9 @@ export function RequestsTab({
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-semibold text-[var(--text-primary)]">
-                                  {ui.unit} Unit
+                                  {lang === 'fr'
+                                    ? `Unité ${translateTeam(ui.unit, 'fr')}`
+                                    : `${ui.unit} Unit`}
                                 </span>
                                 <span
                                   className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase ${
@@ -1871,8 +1924,16 @@ export function RequestsTab({
                                   }`}
                                 >
                                   {ui.status === 'pending'
-                                    ? 'Pending check'
-                                    : ui.status}
+                                    ? lang === 'fr'
+                                      ? 'En attente'
+                                      : 'Pending check'
+                                    : ui.status === 'confirmed'
+                                      ? lang === 'fr'
+                                        ? 'Confirmée'
+                                        : 'Confirmed'
+                                      : lang === 'fr'
+                                        ? 'Signalée'
+                                        : 'Flagged'}
                                 </span>
                               </div>
 
@@ -1898,7 +1959,11 @@ export function RequestsTab({
                                         [draftKey]: e.target.value,
                                       }))
                                     }
-                                    placeholder="Optional note (required to flag)..."
+                                    placeholder={
+                                      lang === 'fr'
+                                        ? 'Note facultative (obligatoire pour signaler)...'
+                                        : 'Optional note (required to flag)...'
+                                    }
                                     className="min-w-[140px] flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
                                   />
                                   <button
@@ -1917,7 +1982,7 @@ export function RequestsTab({
                                     className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold badge-success disabled:opacity-50 cursor-pointer"
                                   >
                                     <CheckCircle2 className="h-3 w-3" />
-                                    Confirm
+                                    {lang === 'fr' ? 'Confirmer' : 'Confirm'}
                                   </button>
                                   <button
                                     type="button"
@@ -1935,7 +2000,7 @@ export function RequestsTab({
                                     className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold badge-danger disabled:opacity-50 cursor-pointer"
                                   >
                                     <Flag className="h-3 w-3" />
-                                    Flag
+                                    {lang === 'fr' ? 'Signaler' : 'Flag'}
                                   </button>
                                 </div>
                               )}
@@ -1951,17 +2016,23 @@ export function RequestsTab({
                 <div className="rounded-2xl surface-elevated p-4 text-xs">
                   <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     <History className="h-3.5 w-3.5" />
-                    Activity History
+                    {lang === 'fr'
+                      ? 'Historique d’activité'
+                      : 'Activity History'}
                   </div>
 
                   {historyLoading ? (
                     <div className="mt-3 flex items-center gap-2 text-[var(--text-muted)]">
                       <Clock className="h-3.5 w-3.5 animate-spin" />
-                      Loading activity history...
+                      {lang === 'fr'
+                        ? 'Chargement de l’historique...'
+                        : 'Loading activity history...'}
                     </div>
                   ) : detailHistory.length === 0 ? (
                     <p className="mt-2 text-[var(--text-muted)]">
-                      Initial submission recorded on {formatDate(req.createdAt)}.
+                      {lang === 'fr'
+                        ? `Soumission initiale enregistrée le ${formatDate(req.createdAt)}.`
+                        : `Initial submission recorded on ${formatDate(req.createdAt)}.`}
                     </p>
                   ) : (
                     <div className="mt-3 space-y-3 border-l-2 border-[var(--border-strong)] pl-4">

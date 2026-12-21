@@ -59,8 +59,14 @@ export function AuthModal({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [dummyEmail, setDummyEmail] = useState('tester@vitara.ag');
-  const [dummyPassword, setDummyPassword] = useState(STAGING_DUMMY_PASSWORD);
+  const [dummyEmail, setDummyEmail] = useState(
+    process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' ? 'tester@vitara.ag' : ''
+  );
+  const [dummyPassword, setDummyPassword] = useState(
+    process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging'
+      ? STAGING_DUMMY_PASSWORD
+      : ''
+  );
   const [dummyError, setDummyError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -350,7 +356,11 @@ export function AuthModal({
                 required
                 value={dummyEmail}
                 onChange={(e) => setDummyEmail(e.target.value)}
-                placeholder="tester@vitara.ag"
+                placeholder={
+                  process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging'
+                    ? 'tester@vitara.ag'
+                    : ''
+                }
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
               <input

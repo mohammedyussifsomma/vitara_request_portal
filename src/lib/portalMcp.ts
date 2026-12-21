@@ -1449,10 +1449,14 @@ function detectDeterministicIntent(
     if (lower.includes('update') || lower.includes('mise à jour')) {
       args.needsUpdate = true;
     }
-    if (lower.includes('unit') || lower.includes('unité')) {
+    if (
+      /\b(unit check|unit lead|pending unit|validation d['’]unit|chef d['’]unit|validations? d['’]unit|confirm.*unit)\b/i.test(
+        lower
+      )
+    ) {
       args.unitCheck = true;
     }
-    if (lower.includes('open') || lower.includes('ouvert')) {
+    if (/\b(open|ouvert\w*)\b/i.test(lower)) {
       args.openOnly = true;
     }
 
@@ -1474,14 +1478,20 @@ function detectDeterministicIntent(
     }
 
     for (const t of TEAMS) {
-      if (lower.includes(t.toLowerCase())) {
+      const escaped = t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
         args.team = t;
         break;
       }
     }
-    if (lower.includes('logistique')) args.team = 'Logistics';
-    if (lower.includes('opérations') || lower.includes('operations')) args.team = 'Ops';
-    if (lower.includes('ingénierie')) args.team = 'Engineering';
+    if (!args.team) {
+      if (/\blogistique\b/i.test(lower)) args.team = 'Logistics';
+      else if (/\b(opérations|operations)\b/i.test(lower)) args.team = 'Ops';
+      else if (/\b(ingénierie|ingenierie)\b/i.test(lower)) args.team = 'Engineering';
+      else if (/\b(conservation|environnement)\b/i.test(lower)) args.team = 'Conservation';
+      else if (/\b(comité produit|comite produit)\b/i.test(lower)) args.team = 'Product Committee';
+      else if (/\b(développement commercial|developpement commercial)\b/i.test(lower)) args.team = 'BD';
+    }
 
     if (
       Object.keys(args).length === 0 &&

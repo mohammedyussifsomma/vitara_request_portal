@@ -235,6 +235,11 @@ export async function dispatchToSingleConnector(
   }
 
   const bodyObj = buildProviderRequestBody(connector.provider, event, payload);
+  // Google Apps Script Web Apps cannot read custom HTTP headers in doPost(e),
+  // so pass the configured shared secret in the JSON body for google_sheets connectors.
+  if (connector.provider === 'google_sheets' && connector.signingSecret) {
+    bodyObj.sharedSecret = connector.signingSecret;
+  }
   const bodyJson = JSON.stringify(bodyObj);
 
   const headers: Record<string, string> = {

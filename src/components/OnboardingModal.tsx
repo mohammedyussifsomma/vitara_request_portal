@@ -25,8 +25,131 @@ import {
   type OnboardingTabKey,
   type OnboardingVisualKind,
 } from '@/domain/onboarding';
-import { ROLE_LABELS, type UserRole } from '@/domain/types';
+import { translateRole } from '@/domain/i18n';
+import type { UserRole } from '@/domain/types';
+import { useLanguage } from './LanguageProvider';
 import { ModalFrame } from './ModalFrame';
+
+const SLIDES_FR: Record<
+  string,
+  {
+    title: string;
+    subtitle: string;
+    description: string;
+    highlights: string[];
+    actionLabel: string;
+    roleTips: Record<UserRole, string>;
+  }
+> = {
+  welcome: {
+    title: 'Bienvenue sur le Portail des Demandes Vitara',
+    subtitle: 'Un seul endroit pour soumettre, suivre et prioriser chaque demande Vitara',
+    description:
+      'Finis les tableurs dispersés et les relances manuelles. Voyez si votre demande est enregistrée, son statut actuel et la date prévue ou de prochaine revue.',
+    highlights: [
+      'Suivez toutes les demandes ouvertes, planifiées, terminées, refusées ou retirées',
+      'Des délais honnêtes qui distinguent clairement les estimations des dates confirmées',
+      'Trois thèmes verts Vitara (Clair, Forêt, Mousse) et support français Afrique de l’Ouest',
+    ],
+    actionLabel: 'Explorer les demandes',
+    roleTips: {
+      employee: 'Soumettez vos demandes en langage simple et suivez leur avancement sans relance.',
+      unit_lead: 'Filtrez par unité pour confirmer ou signaler rapidement les demandes transverses.',
+      admin: 'Maintenez des estimations honnêtes et reliez chaque demande aux Spécifications et à la Feuille de route.',
+      super_admin: 'Gérez les rôles, invitations pré-connexion, paramètres IA et outils connectés.',
+    },
+  },
+  submit_ai: {
+    title: 'Soumission intelligente et notation IA automatique',
+    subtitle: 'Décrivez votre besoin — l’IA structure, évalue et détecte les unités impactées',
+    description:
+      'Chaque demande soumise via le portail, Google Form ou l’Assistant IA est automatiquement évaluée selon la Vision d’entreprise, les priorités et la conformité.',
+    highlights: [
+      'Rédaction assistée par l’IA à partir d’une idée brute',
+      'Score d’alignement automatique de 0 à 100 avec justification transparente',
+      'Détection automatique des unités impactées et des points de conformité',
+    ],
+    actionLabel: 'Ouvrir le formulaire de demande',
+    roleTips: {
+      employee: 'Expliquez le problème terrain concret — l’IA propose le titre, l’équipe et les unités concernées.',
+      unit_lead: 'Les demandes mentionnant votre unité déclenchent automatiquement une alerte de validation.',
+      admin: 'Réévaluez toute demande en un clic après mise à jour de la Vision ou des priorités.',
+      super_admin: 'Personnalisez le modèle IA et les règles de notation dans IA & Outils.',
+    },
+  },
+  tracking: {
+    title: 'Délais honnêtes, historique complet et suivi',
+    subtitle: 'Chaque changement de statut ou de délai enregistre le qui, le quand et le pourquoi',
+    description:
+      'Une demande en réserve ne promet jamais une date inventée. Elle affiche soit une fenêtre provisoire, soit une date confirmée, soit un cycle de prochaine revue.',
+    highlights: [
+      'Badge « Mise à jour requise » dès qu’une estimation expire ou manque de revue',
+      'Marque-page pour recevoir une notification à chaque évolution',
+      'Retrait possible avec historique préservé si le besoin n’est plus d’actualité',
+    ],
+    actionLabel: 'Voir le suivi des demandes',
+    roleTips: {
+      employee: 'Cliquez sur le marque-page d’une carte pour être averti automatiquement.',
+      unit_lead: 'Consultez l’historique d’activité avant de confirmer ou signaler un impact.',
+      admin: 'Enregistrez toujours une brève explication à chaque mise à jour de statut ou de délai.',
+      super_admin: 'Lancez la vérification hebdomadaire pour détecter les éléments à actualiser.',
+    },
+  },
+  units: {
+    title: 'Validations inter-unités et alertes',
+    subtitle: 'Zéro surprise pour la Finance, la Logistique, les Opérations ou le Développement commercial',
+    description:
+      'Lorsque l’IA ou un administrateur identifie des équipes impactées, leurs chefs d’unité reçoivent une notification pour confirmer ou signaler un risque.',
+    highlights: [
+      'Boutons Confirmer / Signaler directement dans les détails de la demande',
+      'Filtre rapide « Validation chef d’unité » pour ne rien manquer',
+      'Notifications ciblées par rôle et par demande suivie',
+    ],
+    actionLabel: 'Ouvrir les notifications',
+    roleTips: {
+      employee: 'Vous voyez immédiatement quelles unités ont validé ou signalé votre demande.',
+      unit_lead: 'Confirmez ou signalez les impacts en attente directement depuis vos notifications.',
+      admin: 'Ajoutez ou retirez jusqu’à 6 unités concernées lors de la mise à jour d’une demande.',
+      super_admin: 'Assignez les chefs d’unité dans Admin & Accès pour automatiser le routage.',
+    },
+  },
+  vision_product: {
+    title: 'Vision, Spécifications produit et Feuille de route',
+    subtitle: 'Reliez chaque demande aux priorités trimestrielles et aux livrables concrets',
+    description:
+      'Consultez la Vision Vitara, les Spécifications produit rédigées avec l’IA, la Feuille de route trimestrielle et le classement des candidats du prochain cycle.',
+    highlights: [
+      'Charte de Vision et priorités pondérées utilisées par le moteur de notation IA',
+      'Création de Spécifications produit assistée par l’IA en un clic',
+      'Import Excel/CSV de la Feuille de route et matrice de priorisation transparente',
+    ],
+    actionLabel: 'Ouvrir Vision et priorités',
+    roleTips: {
+      employee: 'Consultez la Vision pour comprendre pourquoi certaines demandes obtiennent un score élevé.',
+      unit_lead: 'Vérifiez comment les besoins de votre unité soutiennent les priorités trimestrielles.',
+      admin: 'Rédigez des Spécifications produit avec l’IA et liez-les aux demandes ouvertes.',
+      super_admin: 'Contrôlez quelles sections sont visibles pour chaque membre dans Admin & Accès.',
+    },
+  },
+  tools_ai: {
+    title: 'Assistant IA, Formulaires, Excel et Outils connectés',
+    subtitle: 'Automatisez la collecte, les rapports Excel et les alertes d’équipe',
+    description:
+      'Discutez avec l’Assistant Vitara en français ou en anglais, importez des fichiers Excel/CSV ou Google Docs, et synchronisez Google Chat, Google Sheets, Slack ou Teams.',
+    highlights: [
+      'Assistant IA intégré pour rechercher, résumer ou créer une demande par chat',
+      'Export CSV compatible Excel français (UTF-8) et classeur Excel 4 feuilles',
+      'Formulaire Google TREESYT connecté et suivi des incidents terrain mobiles',
+    ],
+    actionLabel: 'Ouvrir IA & Outils',
+    roleTips: {
+      employee: 'Cliquez sur Assistant IA en haut à droite pour décrire un besoin ou chercher une demande.',
+      unit_lead: 'Exportez un classeur Excel ou demandez un résumé rapide à l’Assistant IA.',
+      admin: 'Importez des listes Excel/CSV en masse et générez des synthèses exécutives IA.',
+      super_admin: 'Configurez et testez vos outils connectés et la sécurité du formulaire Google.',
+    },
+  },
+};
 
 interface OnboardingModalProps {
   open: boolean;
@@ -257,6 +380,7 @@ export function OnboardingModal({
   onNavigateTab,
   onOpenSubmitModal,
 }: OnboardingModalProps) {
+  const { lang } = useLanguage();
   const [slideIndex, setSlideIndex] = useState(initialSlideIndex);
 
   useEffect(() => {
@@ -289,6 +413,14 @@ export function OnboardingModal({
   }, [open]);
 
   const slide = TUTORIAL_SLIDES[slideIndex] ?? TUTORIAL_SLIDES[0];
+  const frSlide = lang === 'fr' ? SLIDES_FR[slide.id] : undefined;
+  const slideTitle = frSlide?.title ?? slide.title;
+  const slideSubtitle = frSlide?.subtitle ?? slide.subtitle;
+  const slideDescription = frSlide?.description ?? slide.description;
+  const slideHighlights = frSlide?.highlights ?? slide.highlights;
+  const slideActionLabel = frSlide?.actionLabel ?? slide.actionLabel;
+  const slideRoleTip = frSlide?.roleTips[role] ?? slide.roleTips[role];
+  const roleLabel = translateRole(role, lang);
   const isFirst = slideIndex === 0;
   const isLast = slideIndex === TUTORIAL_SLIDES.length - 1;
   const progressPercent = Math.round(
@@ -382,7 +514,7 @@ export function OnboardingModal({
             <div className="relative z-10 space-y-2">
               <div className="flex items-center justify-between text-[11px]">
                 <span style={{ color: 'var(--cta-muted)' }}>
-                  Tour progress
+                  {lang === 'fr' ? 'Progression du guide' : 'Tour progress'}
                 </span>
                 <span className="font-mono-tabular font-semibold">
                   {slideIndex + 1} / {TUTORIAL_SLIDES.length}
@@ -406,23 +538,26 @@ export function OnboardingModal({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-                    Screen {slide.stepNumber} of {TUTORIAL_SLIDES.length} ·{' '}
-                    {ROLE_LABELS[role]} Guide
+                    {lang === 'fr'
+                      ? `Écran ${slide.stepNumber} sur ${TUTORIAL_SLIDES.length} · Guide ${roleLabel}`
+                      : `Screen ${slide.stepNumber} of ${TUTORIAL_SLIDES.length} · ${roleLabel} Guide`}
                   </p>
                   <h2
                     id="onboarding-tutorial-title"
                     className="mt-1 font-serif-editorial text-2xl font-medium leading-tight text-[var(--text-primary)]"
                   >
-                    {slide.title}
+                    {slideTitle}
                   </h2>
                   <p className="mt-0.5 text-sm font-medium text-[var(--text-secondary)]">
-                    {slide.subtitle}
+                    {slideSubtitle}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onClose}
-                  aria-label="Close tutorial"
+                  aria-label={
+                    lang === 'fr' ? 'Fermer le guide' : 'Close tutorial'
+                  }
                   className="rounded-full p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
@@ -430,11 +565,11 @@ export function OnboardingModal({
               </div>
 
               <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
-                {slide.description}
+                {slideDescription}
               </p>
 
               <ul className="space-y-2">
-                {slide.highlights.map((item) => (
+                {slideHighlights.map((item) => (
                   <li
                     key={item}
                     className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--text-primary)]"
@@ -462,10 +597,12 @@ export function OnboardingModal({
                 }}
               >
                 <p className="font-semibold text-[var(--accent)]">
-                  Tip for {ROLE_LABELS[role]}
+                  {lang === 'fr'
+                    ? `Conseil pour ${roleLabel}`
+                    : `Tip for ${roleLabel}`}
                 </p>
                 <p className="mt-1 leading-relaxed text-[var(--text-secondary)]">
-                  {slide.roleTips[role]}
+                  {slideRoleTip}
                 </p>
               </div>
             </div>
@@ -477,16 +614,20 @@ export function OnboardingModal({
                   onClick={handleActionClick}
                   className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] cursor-pointer"
                 >
-                  <span>{slide.actionLabel}</span>
+                  <span>{slideActionLabel}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               ) : (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
-                  Available when granted access by an Admin
+                  {lang === 'fr'
+                    ? 'Disponible lorsque l’accès est accordé par un Admin'
+                    : 'Available when granted access by an Admin'}
                 </span>
               )}
               <span className="text-[11px] text-[var(--text-muted)]">
-                Use &larr; / &rarr; keys to browse
+                {lang === 'fr'
+                  ? 'Utilisez ← / → pour naviguer'
+                  : 'Use ← / → keys to browse'}
               </span>
             </div>
           </div>
@@ -500,7 +641,7 @@ export function OnboardingModal({
               onClick={onClose}
               className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:underline cursor-pointer"
             >
-              Skip tour
+              {lang === 'fr' ? 'Passer le guide' : 'Skip tour'}
             </button>
             {checklistDismissed && (
               <button
@@ -509,7 +650,9 @@ export function OnboardingModal({
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
-                Show Getting Started checklist
+                {lang === 'fr'
+                  ? 'Afficher la liste de démarrage'
+                  : 'Show Getting Started checklist'}
               </button>
             )}
           </div>
@@ -550,7 +693,7 @@ export function OnboardingModal({
               className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Back
+              {lang === 'fr' ? 'Précédent' : 'Back'}
             </button>
             {isLast ? (
               <button
@@ -563,7 +706,9 @@ export function OnboardingModal({
                 }}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Finish &amp; start using portal
+                {lang === 'fr'
+                  ? 'Terminer et utiliser le portail'
+                  : 'Finish & start using portal'}
               </button>
             ) : (
               <button
@@ -579,7 +724,7 @@ export function OnboardingModal({
                   color: 'var(--accent-contrast)',
                 }}
               >
-                Next
+                {lang === 'fr' ? 'Suivant' : 'Next'}
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             )}

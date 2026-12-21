@@ -9,7 +9,8 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { CONCEPT_EXPLANATIONS } from '@/domain/explanations';
+import { getConceptExplanation } from '@/domain/explanations';
+import { translateTeam } from '@/domain/i18n';
 import {
   TEAMS,
   type RequestRecord,
@@ -20,6 +21,7 @@ import {
 import { isValidHttpsUrl, updateVisionConfigSchema } from '@/domain/validation';
 import { extractErrorMessage } from '@/lib/api';
 import { InfoHint } from './HelpTooltip';
+import { useLanguage } from './LanguageProvider';
 import {
   DonutChart,
   HorizontalBarChart,
@@ -54,6 +56,7 @@ export function VisionTab({
   isAdmin,
   onSaveVision,
 }: VisionTabProps) {
+  const { lang } = useLanguage();
   const [editing, setEditing] = useState(false);
   const [visionStatement, setVisionStatement] = useState(vision.visionStatement);
   const [missionSummary, setMissionSummary] = useState(vision.missionSummary);
@@ -186,10 +189,13 @@ export function VisionTab({
         value: p.weight,
         colorFrom: pal.from,
         colorTo: pal.to,
-        hint: `${p.ownerTeam} owns this priority (${p.weight}% scoring weight).`,
+        hint:
+          lang === 'fr'
+            ? `${translateTeam(p.ownerTeam, 'fr')} porte cette priorité (poids de ${p.weight}%).`
+            : `${p.ownerTeam} owns this priority (${p.weight}% scoring weight).`,
       };
     });
-  }, [vision.topPriorities]);
+  }, [vision.topPriorities, lang]);
 
   const alignedBars = useMemo(() => {
     return vision.topPriorities.map((p, idx) => {
@@ -201,13 +207,16 @@ export function VisionTab({
         key: p.id,
         label: p.title,
         value: count,
-        badge: `${p.weight}% wt`,
+        badge: lang === 'fr' ? `${p.weight}%` : `${p.weight}% wt`,
         colorFrom: pal.from,
         colorTo: pal.to,
-        hint: `${count} request(s) match "${p.title}" via keywords: ${p.keywords.slice(0, 4).join(', ')}.`,
+        hint:
+          lang === 'fr'
+            ? `${count} demande(s) alignée(s) avec « ${p.title} » via : ${p.keywords.slice(0, 4).join(', ')}.`
+            : `${count} request(s) match "${p.title}" via keywords: ${p.keywords.slice(0, 4).join(', ')}.`,
       };
     });
-  }, [vision.topPriorities, requests]);
+  }, [vision.topPriorities, requests, lang]);
 
   const totalWeight = useMemo(
     () => vision.topPriorities.reduce((acc, p) => acc + p.weight, 0),
@@ -236,7 +245,9 @@ export function VisionTab({
                 rel="noopener noreferrer"
                 className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
               >
-                Open external Vision Charter document
+                {lang === 'fr'
+                  ? 'Ouvrir le document externe de Charte Vision'
+                  : 'Open external Vision Charter document'}
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
             )}
@@ -249,7 +260,9 @@ export function VisionTab({
               className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pill-active-bg)] px-4 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
             >
               <Edit3 className="h-3.5 w-3.5" />
-              Edit Vision &amp; Top Priorities
+              {lang === 'fr'
+                ? 'Modifier Vision et priorités'
+                : 'Edit Vision & Top Priorities'}
             </button>
           )}
         </div>
@@ -263,7 +276,7 @@ export function VisionTab({
           <div className="grid gap-4 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                Quarter / Cycle Label
+                {lang === 'fr' ? 'Libellé du trimestre / cycle' : 'Quarter / Cycle Label'}
               </label>
               <input
                 type="text"
@@ -274,7 +287,9 @@ export function VisionTab({
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                Link to Vision Document (optional)
+                {lang === 'fr'
+                  ? 'Lien vers le document Vision (optionnel)'
+                  : 'Link to Vision Document (optional)'}
               </label>
               <input
                 type="url"
@@ -288,7 +303,9 @@ export function VisionTab({
 
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              Company Vision Statement
+              {lang === 'fr'
+                ? 'Déclaration de Vision d’entreprise'
+                : 'Company Vision Statement'}
             </label>
             <textarea
               rows={2}
@@ -300,7 +317,7 @@ export function VisionTab({
 
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              Mission Summary
+              {lang === 'fr' ? 'Résumé de la mission' : 'Mission Summary'}
             </label>
             <textarea
               rows={2}
@@ -313,8 +330,9 @@ export function VisionTab({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Top Priorities ({priorities.length}/{MAX_PRIORITIES} · Used by
-                Vitara AI Scoring)
+                {lang === 'fr'
+                  ? `Priorités majeures (${priorities.length}/${MAX_PRIORITIES} · utilisées par la notation IA Vitara)`
+                  : `Top Priorities (${priorities.length}/${MAX_PRIORITIES} · Used by Vitara AI Scoring)`}
               </span>
               <button
                 type="button"
@@ -322,7 +340,7 @@ export function VisionTab({
                 onClick={addPriority}
                 className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
-                + Add Priority
+                {lang === 'fr' ? '+ Ajouter une priorité' : '+ Add Priority'}
               </button>
             </div>
 
@@ -333,7 +351,9 @@ export function VisionTab({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono-tabular text-[11px] font-semibold uppercase text-[var(--accent)]">
-                    Priority #{idx + 1}
+                    {lang === 'fr'
+                      ? `Priorité #${idx + 1}`
+                      : `Priority #${idx + 1}`}
                   </span>
                   <button
                     type="button"
@@ -343,14 +363,14 @@ export function VisionTab({
                     className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Trash2 className="h-3 w-3" />
-                    Remove
+                    {lang === 'fr' ? 'Retirer' : 'Remove'}
                   </button>
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-4">
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                      Priority Title
+                      {lang === 'fr' ? 'Titre de la priorité' : 'Priority Title'}
                     </label>
                     <input
                       type="text"
@@ -364,13 +384,15 @@ export function VisionTab({
                           )
                         )
                       }
-                      placeholder="Priority title"
+                      placeholder={
+                        lang === 'fr' ? 'Titre de la priorité' : 'Priority title'
+                      }
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                      Owner Team
+                      {lang === 'fr' ? 'Équipe responsable' : 'Owner Team'}
                     </label>
                     <select
                       value={p.ownerTeam}
@@ -390,14 +412,14 @@ export function VisionTab({
                     >
                       {TEAMS.map((t) => (
                         <option key={t} value={t}>
-                          {t}
+                          {translateTeam(t, lang)}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                      Weight (5–100)
+                      {lang === 'fr' ? 'Poids (5–100)' : 'Weight (5–100)'}
                     </label>
                     <input
                       type="number"
@@ -421,7 +443,7 @@ export function VisionTab({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                      Description
+                      {lang === 'fr' ? 'Description' : 'Description'}
                     </label>
                     <input
                       type="text"
@@ -435,13 +457,19 @@ export function VisionTab({
                           )
                         )
                       }
-                      placeholder="Operational outcome description"
+                      placeholder={
+                        lang === 'fr'
+                          ? 'Résultat opérationnel attendu'
+                          : 'Operational outcome description'
+                      }
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                      AI Keywords (comma-separated, min 2 chars each)
+                      {lang === 'fr'
+                        ? 'Mots-clés IA (séparés par des virgules)'
+                        : 'AI Keywords (comma-separated, min 2 chars each)'}
                     </label>
                     <input
                       type="text"
@@ -465,11 +493,13 @@ export function VisionTab({
           <div>
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-medium text-[var(--text-secondary)]">
-                Vision Document Content ({documentTitle})
+                {lang === 'fr'
+                  ? `Contenu du document Vision (${documentTitle})`
+                  : `Vision Document Content (${documentTitle})`}
               </label>
               <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-xs text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)]">
                 <Upload className="h-3 w-3" />
-                Upload .md / .txt
+                {lang === 'fr' ? 'Importer .md / .txt' : 'Upload .md / .txt'}
                 <input
                   type="file"
                   accept=".md,.txt"
@@ -498,14 +528,20 @@ export function VisionTab({
               onClick={() => setEditing(false)}
               className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
             >
-              Cancel
+              {lang === 'fr' ? 'Annuler' : 'Cancel'}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] cursor-pointer"
             >
-              {saving ? 'Saving...' : 'Save Vision & Priorities'}
+              {saving
+                ? lang === 'fr'
+                  ? 'Enregistrement...'
+                  : 'Saving...'
+                : lang === 'fr'
+                  ? 'Enregistrer Vision et priorités'
+                  : 'Save Vision & Priorities'}
             </button>
           </div>
         </form>
@@ -513,19 +549,41 @@ export function VisionTab({
         <>
           <div className="grid gap-4 lg:grid-cols-2">
             <DonutChart
-              title="Priority Weight Allocation"
-              subtitle="How heavily each company goal shapes AI alignment scores"
-              helpTitle={CONCEPT_EXPLANATIONS.vision_weight.title}
-              helpText={CONCEPT_EXPLANATIONS.vision_weight.body}
+              title={
+                lang === 'fr'
+                  ? 'Répartition du poids des priorités'
+                  : 'Priority Weight Allocation'
+              }
+              subtitle={
+                lang === 'fr'
+                  ? 'Poids de chaque objectif d’entreprise dans le score d’alignement IA'
+                  : 'How heavily each company goal shapes AI alignment scores'
+              }
+              helpTitle={getConceptExplanation('vision_weight', lang).title}
+              helpText={getConceptExplanation('vision_weight', lang).body}
               centerValue={`${totalWeight}%`}
-              centerLabel="Total weight"
+              centerLabel={lang === 'fr' ? 'Poids total' : 'Total weight'}
               segments={weightSegments}
             />
             <HorizontalBarChart
-              title="Aligned Requests per Priority"
-              subtitle="How many submitted requests match each active company goal"
-              helpTitle="Priority Coverage"
-              helpText="Shows which company priorities receive the most demand from teams."
+              title={
+                lang === 'fr'
+                  ? 'Demandes alignées par priorité'
+                  : 'Aligned Requests per Priority'
+              }
+              subtitle={
+                lang === 'fr'
+                  ? 'Nombre de demandes soumises correspondant à chaque objectif actif'
+                  : 'How many submitted requests match each active company goal'
+              }
+              helpTitle={
+                lang === 'fr' ? 'Couverture des priorités' : 'Priority Coverage'
+              }
+              helpText={
+                lang === 'fr'
+                  ? 'Indique quelles priorités d’entreprise concentrent le plus de demandes.'
+                  : 'Shows which company priorities receive the most demand from teams.'
+              }
               items={alignedBars}
             />
           </div>
@@ -547,15 +605,21 @@ export function VisionTab({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-[var(--accent)]">
-                        PRIORITY #{idx + 1} · {p.weight}% WEIGHT
+                        {lang === 'fr'
+                          ? `PRIORITÉ #${idx + 1} · POIDS ${p.weight}%`
+                          : `PRIORITY #${idx + 1} · ${p.weight}% WEIGHT`}
                         <InfoHint
-                          title={CONCEPT_EXPLANATIONS.vision_weight.title}
-                          content={CONCEPT_EXPLANATIONS.vision_weight.body}
+                          title={
+                            getConceptExplanation('vision_weight', lang).title
+                          }
+                          content={
+                            getConceptExplanation('vision_weight', lang).body
+                          }
                           placement="top"
                         />
                       </span>
                       <span className="rounded-full border border-[var(--card-tag-border)] bg-[var(--card-tag-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
-                        {p.ownerTeam}
+                        {translateTeam(p.ownerTeam, lang)}
                       </span>
                     </div>
                     <h4 className="mt-3 text-base font-semibold text-[var(--text-primary)]">
@@ -577,7 +641,9 @@ export function VisionTab({
                       ))}
                     </div>
                     <span className="font-semibold text-[var(--text-primary)]">
-                      {alignedCount} aligned request(s)
+                      {lang === 'fr'
+                        ? `${alignedCount} demande(s) alignée(s)`
+                        : `${alignedCount} aligned request(s)`}
                     </span>
                   </div>
                 </div>
@@ -592,7 +658,9 @@ export function VisionTab({
                 {vision.documentTitle}
               </div>
               <span className="text-[11px] text-[var(--text-muted)]">
-                Updated by {vision.updatedBy}
+                {lang === 'fr'
+                  ? `Mis à jour par ${vision.updatedBy}`
+                  : `Updated by ${vision.updatedBy}`}
               </span>
             </div>
             <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words rounded-2xl bg-[var(--bg-elevated)] p-4 font-mono-tabular text-xs leading-relaxed text-[var(--text-secondary)]">

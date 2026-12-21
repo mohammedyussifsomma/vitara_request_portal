@@ -305,7 +305,16 @@ export function AdminUsersTab({
                     type="email"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEmail(val);
+                      if (
+                        val.trim().toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL
+                      ) {
+                        setRole('super_admin');
+                        setPermissions([...PORTAL_PERMISSIONS]);
+                      }
+                    }}
                     placeholder="colleague@vitara.ag"
                     className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                   />

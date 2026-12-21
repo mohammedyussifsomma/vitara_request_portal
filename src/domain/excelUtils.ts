@@ -21,10 +21,59 @@ export interface ParsedExcelRequestRow {
   visibility: 'team' | 'restricted';
 }
 
-function normalizeTeam(raw: string): TeamName {
+export function normalizeTeam(raw: string): TeamName {
   const lower = raw.trim().toLowerCase();
-  if (lower.includes('operation') || lower === 'ops') return 'Ops';
-  if (lower.includes('business') || lower === 'bd') return 'BD';
+  if (!lower) return 'Ops';
+  if (
+    lower.includes('operation') ||
+    lower.includes('opération') ||
+    lower === 'ops'
+  ) {
+    return 'Ops';
+  }
+  if (
+    lower.includes('logisti')
+  ) {
+    return 'Logistics';
+  }
+  if (
+    lower.includes('finan')
+  ) {
+    return 'Finance';
+  }
+  if (
+    lower.includes('business') ||
+    lower.includes('développement commercial') ||
+    lower.includes('developpement commercial') ||
+    lower === 'bd'
+  ) {
+    return 'BD';
+  }
+  if (
+    lower.includes('engineer') ||
+    lower.includes('ingénier') ||
+    lower.includes('ingenier')
+  ) {
+    return 'Engineering';
+  }
+  if (
+    lower.includes('conserv') ||
+    lower.includes('environnement') ||
+    lower.includes('forêt') ||
+    lower.includes('foret')
+  ) {
+    return 'Conservation';
+  }
+  if (
+    lower.includes('product committee') ||
+    lower.includes('comité produit') ||
+    lower.includes('comite produit')
+  ) {
+    return 'Product Committee';
+  }
+  if (lower === 'other' || lower === 'autre') {
+    return 'Other';
+  }
   for (const t of TEAMS) {
     if (t.toLowerCase() === lower) return t;
   }

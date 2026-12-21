@@ -408,28 +408,25 @@ export function usePortalState() {
     showToast('Signed out of Staging Test Account.');
   }, [showToast]);
 
-  const handleSetSandboxRole = useCallback(
-    (nextRole: UserRole) => {
-      setSandboxRole(nextRole);
-      if (IS_STAGING) {
-        const matched = STAGING_DUMMY_ACCOUNTS.find(
-          (a) => a.role === nextRole && a.id !== 'dummy-custom-tester'
-        );
-        if (matched) {
-          setStagingDummyAccount(matched);
-          try {
-            window.localStorage.setItem(
-              STAGING_DUMMY_SESSION_KEY,
-              JSON.stringify(matched)
-            );
-          } catch {
-            // Ignore
-          }
+  const handleSetSandboxRole = useCallback((nextRole: UserRole) => {
+    setSandboxRole(nextRole);
+    if (process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging') {
+      const matched = STAGING_DUMMY_ACCOUNTS.find(
+        (a) => a.role === nextRole && a.id !== 'dummy-custom-tester'
+      );
+      if (matched) {
+        setStagingDummyAccount(matched);
+        try {
+          window.localStorage.setItem(
+            STAGING_DUMMY_SESSION_KEY,
+            JSON.stringify(matched)
+          );
+        } catch {
+          // Ignore
         }
       }
-    },
-    []
-  );
+    }
+  }, []);
 
   // Auth listener — resets ALL live state on sign-out and gates live mode on verified org access
   useEffect(() => {
@@ -1808,9 +1805,10 @@ export function usePortalState() {
     }
     const nowIso = new Date().toISOString();
     const id = input.id || `conn-${Date.now()}`;
+    const existingConn = sandboxConnectors.find((c) => c.id === id);
     const maskedUrl = input.webhookUrl
       ? `${input.webhookUrl.slice(0, 38)}***`
-      : sandboxConnectors.find((c) => c.id === id)?.maskedUrl ?? 'https://***';
+      : existingConn?.maskedUrl ?? 'https://***';
     const nextItem: ConnectorPublicConfig = {
       id,
       name: input.name,
@@ -1819,9 +1817,12 @@ export function usePortalState() {
       maskedUrl,
       events: input.events,
       teamFilter: input.teamFilter,
-      hasSigningSecret: Boolean(input.signingSecret),
-      lastStatus: 'never',
-      lastDispatchedAt: null,
+      hasSigningSecret:
+        input.signingSecret !== undefined
+          ? Boolean(input.signingSecret)
+          : existingConn?.hasSigningSecret ?? false,
+      lastStatus: existingConn?.lastStatus ?? 'never',
+      lastDispatchedAt: existingConn?.lastDispatchedAt ?? null,
       updatedAt: nowIso,
     };
     setSandboxConnectors((prev) =>
@@ -2117,7 +2118,10 @@ export function usePortalState() {
       showToast(res.summary);
       return res;
     }
-    const open = sandboxRequests.filter((r) => isOpenStatus(r.status));
+    // C1 Confidentiality parity: exclude restricted requests from broadcast digests
+    const open = sandboxRequests.filter(
+      (r) => isOpenStatus(r.status) && r.visibility !== 'restricted'
+    );
     const stale = open.filter((r) => computeNeedsUpdate(r).needed);
     const pendingUnits = Array.from(
       new Set(

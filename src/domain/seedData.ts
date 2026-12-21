@@ -30,7 +30,13 @@ export const SANDBOX_SUPER_ADMIN_NAME = 'Mohammed Yussif';
 export const SANDBOX_CUSTOM_TESTER_UID = 'sandbox-custom-tester';
 export const SANDBOX_CUSTOM_TESTER_NAME = 'Kouadio Yao';
 
-export const STAGING_DUMMY_PASSWORD = 'staging123';
+const ENABLE_STAGING_DUMMY_BUILD =
+  process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' ||
+  process.env.NODE_ENV === 'test';
+
+export const STAGING_DUMMY_PASSWORD: string = ENABLE_STAGING_DUMMY_BUILD
+  ? 'staging123'
+  : '';
 
 export interface StagingDummyAccount {
   id: string;
@@ -44,68 +50,79 @@ export interface StagingDummyAccount {
   taglineFr: string;
 }
 
-export const STAGING_DUMMY_ACCOUNTS: StagingDummyAccount[] = [
-  {
-    id: 'dummy-employee',
-    uid: SANDBOX_EMPLOYEE_UID,
-    displayName: SANDBOX_EMPLOYEE_NAME,
-    email: 'ama.boateng@vitara.ag',
-    role: 'employee',
-    unit: 'Ops',
-    permissions: [],
-    taglineEn: 'Submit, search, watch & withdraw own requests',
-    taglineFr: 'Soumettre, rechercher, suivre et retirer ses demandes',
-  },
-  {
-    id: 'dummy-unit-lead',
-    uid: SANDBOX_UNIT_LEAD_UID,
-    displayName: SANDBOX_UNIT_LEAD_NAME,
-    email: 'senyo.dordzi@vitara.ag',
-    role: 'unit_lead',
-    unit: 'Finance',
-    permissions: ['view_vision', 'export_data'],
-    taglineEn: 'Confirm or flag Finance unit impacts + view Vision & exports',
-    taglineFr: 'Valider/signaler les impacts Finance + voir Vision et exports',
-  },
-  {
-    id: 'dummy-custom-tester',
-    uid: SANDBOX_CUSTOM_TESTER_UID,
-    displayName: SANDBOX_CUSTOM_TESTER_NAME,
-    email: 'tester@vitara.ag',
-    role: 'employee',
-    unit: 'Logistics',
-    permissions: [
-      'view_vision',
-      'view_field_issues',
-      'promote_field_issues',
-      'export_data',
-    ],
-    taglineEn: 'Custom-permission tester (Field Issues, Promote & Exports)',
-    taglineFr: 'Testeur permissions personnalisées (Incidents, Promotion, Exports)',
-  },
-  {
-    id: 'dummy-admin',
-    uid: SANDBOX_ADMIN_UID,
-    displayName: SANDBOX_ADMIN_NAME,
-    email: 'product.lead@vitara.ag',
-    role: 'admin',
-    unit: 'Product Committee',
-    permissions: [...PORTAL_PERMISSIONS],
-    taglineEn: 'Update status/timing, manage Specs, Roadmap, Vision & Field Issues',
-    taglineFr: 'Gérer statuts, délais, Spécifications, Feuille de route et Incidents',
-  },
-  {
-    id: 'dummy-super-admin',
-    uid: SANDBOX_SUPER_ADMIN_UID,
-    displayName: SANDBOX_SUPER_ADMIN_NAME,
-    email: 'mohammedyussif@vitara.ag',
-    role: 'super_admin',
-    unit: null,
-    permissions: [...PORTAL_PERMISSIONS],
-    taglineEn: 'Primary Super Admin — full access, roles, invites & connected tools',
-    taglineFr: 'Super Admin principal — accès complet, rôles, invitations et outils',
-  },
-];
+export const STAGING_DUMMY_ACCOUNTS: StagingDummyAccount[] =
+  ENABLE_STAGING_DUMMY_BUILD
+    ? [
+        {
+          id: 'dummy-employee',
+          uid: SANDBOX_EMPLOYEE_UID,
+          displayName: SANDBOX_EMPLOYEE_NAME,
+          email: 'ama.boateng@vitara.ag',
+          role: 'employee',
+          unit: 'Ops',
+          permissions: [],
+          taglineEn: 'Submit, search, watch & withdraw own requests',
+          taglineFr: 'Soumettre, rechercher, suivre et retirer ses demandes',
+        },
+        {
+          id: 'dummy-unit-lead',
+          uid: SANDBOX_UNIT_LEAD_UID,
+          displayName: SANDBOX_UNIT_LEAD_NAME,
+          email: 'senyo.dordzi@vitara.ag',
+          role: 'unit_lead',
+          unit: 'Finance',
+          permissions: ['view_vision', 'export_data'],
+          taglineEn:
+            'Confirm or flag Finance unit impacts + view Vision & exports',
+          taglineFr:
+            'Valider/signaler les impacts Finance + voir Vision et exports',
+        },
+        {
+          id: 'dummy-custom-tester',
+          uid: SANDBOX_CUSTOM_TESTER_UID,
+          displayName: SANDBOX_CUSTOM_TESTER_NAME,
+          email: 'tester@vitara.ag',
+          role: 'employee',
+          unit: 'Logistics',
+          permissions: [
+            'view_vision',
+            'view_field_issues',
+            'promote_field_issues',
+            'export_data',
+          ],
+          taglineEn:
+            'Custom-permission tester (Field Issues, Promote & Exports)',
+          taglineFr:
+            'Testeur permissions personnalisées (Incidents, Promotion, Exports)',
+        },
+        {
+          id: 'dummy-admin',
+          uid: SANDBOX_ADMIN_UID,
+          displayName: SANDBOX_ADMIN_NAME,
+          email: 'product.lead@vitara.ag',
+          role: 'admin',
+          unit: 'Product Committee',
+          permissions: [...PORTAL_PERMISSIONS],
+          taglineEn:
+            'Update status/timing, manage Specs, Roadmap, Vision & Field Issues',
+          taglineFr:
+            'Gérer statuts, délais, Spécifications, Feuille de route et Incidents',
+        },
+        {
+          id: 'dummy-super-admin',
+          uid: SANDBOX_SUPER_ADMIN_UID,
+          displayName: SANDBOX_SUPER_ADMIN_NAME,
+          email: 'mohammedyussif@vitara.ag',
+          role: 'super_admin',
+          unit: null,
+          permissions: [...PORTAL_PERMISSIONS],
+          taglineEn:
+            'Primary Super Admin — full access, roles, invites & connected tools',
+          taglineFr:
+            'Super Admin principal — accès complet, rôles, invitations et outils',
+        },
+      ]
+    : [];
 
 export const SEED_VISION: VisionConfig = {
   id: 'active',
@@ -1606,20 +1623,24 @@ export const SEED_USERS: UserProfile[] = [
     permissions: ['view_vision', 'view_field_issues', 'export_data'],
     updatedAt: '2026-12-10T09:00:00Z',
   },
-  {
-    uid: SANDBOX_CUSTOM_TESTER_UID,
-    displayName: SANDBOX_CUSTOM_TESTER_NAME,
-    email: 'tester@vitara.ag',
-    role: 'employee',
-    unit: 'Logistics',
-    permissions: [
-      'view_vision',
-      'view_field_issues',
-      'promote_field_issues',
-      'export_data',
-    ],
-    updatedAt: '2026-12-20T12:00:00Z',
-  },
+  ...(ENABLE_STAGING_DUMMY_BUILD
+    ? [
+        {
+          uid: SANDBOX_CUSTOM_TESTER_UID,
+          displayName: SANDBOX_CUSTOM_TESTER_NAME,
+          email: 'tester@vitara.ag',
+          role: 'employee' as const,
+          unit: 'Logistics' as const,
+          permissions: [
+            'view_vision' as const,
+            'view_field_issues' as const,
+            'promote_field_issues' as const,
+            'export_data' as const,
+          ],
+          updatedAt: '2026-12-20T12:00:00Z',
+        },
+      ]
+    : []),
   {
     uid: SANDBOX_EMPLOYEE_UID,
     displayName: 'Ama Boateng',

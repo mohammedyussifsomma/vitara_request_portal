@@ -218,7 +218,7 @@ export function UpdateRequestModal({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Status
+                  {lang === 'fr' ? 'Statut' : 'Status'}
                 </label>
                 <select
                   value={status}
@@ -239,7 +239,7 @@ export function UpdateRequestModal({
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Priority label
+                  {lang === 'fr' ? 'Priorité' : 'Priority label'}
                 </label>
                 <input
                   type="text"
@@ -267,13 +267,28 @@ export function UpdateRequestModal({
               <>
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                    Honest timing mode
+                    {lang === 'fr'
+                      ? 'Mode de délai honnête'
+                      : 'Honest timing mode'}
                   </label>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     {[
-                      { key: 'not_estimated', label: 'Not estimated' },
-                      { key: 'provisional', label: 'Provisional estimate' },
-                      { key: 'committed', label: 'Committed date' },
+                      {
+                        key: 'not_estimated',
+                        label: lang === 'fr' ? 'Non estimée' : 'Not estimated',
+                      },
+                      {
+                        key: 'provisional',
+                        label:
+                          lang === 'fr'
+                            ? 'Estimation provisoire'
+                            : 'Provisional estimate',
+                      },
+                      {
+                        key: 'committed',
+                        label:
+                          lang === 'fr' ? 'Date confirmée' : 'Committed date',
+                      },
                     ].map((opt) => (
                       <button
                         key={opt.key}
@@ -296,13 +311,19 @@ export function UpdateRequestModal({
                 {timingType === 'not_estimated' ? (
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                      Next review date or cycle
+                      {lang === 'fr'
+                        ? 'Prochaine date ou cycle de revue'
+                        : 'Next review date or cycle'}
                     </label>
                     <input
                       type="text"
                       value={nextReview}
                       onChange={(e) => setNextReview(e.target.value)}
-                      placeholder="e.g., January planning cycle or Weekly triage (Thu)"
+                      placeholder={
+                        lang === 'fr'
+                          ? 'ex. Cycle de planification janvier ou Tri hebdomadaire (jeu)'
+                          : 'e.g., January planning cycle or Weekly triage (Thu)'
+                      }
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
                     />
                   </div>
@@ -311,8 +332,12 @@ export function UpdateRequestModal({
                     <div>
                       <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                         {timingType === 'committed'
-                          ? 'Committed delivery date *'
-                          : 'Provisional window *'}
+                          ? lang === 'fr'
+                            ? 'Date de livraison confirmée *'
+                            : 'Committed delivery date *'
+                          : lang === 'fr'
+                            ? 'Fenêtre provisoire *'
+                            : 'Provisional window *'}
                       </label>
                       <input
                         type="text"
@@ -321,8 +346,12 @@ export function UpdateRequestModal({
                         onChange={(e) => setTimingLabel(e.target.value)}
                         placeholder={
                           timingType === 'committed'
-                            ? 'e.g., 15 Jan 2027'
-                            : 'e.g., Sprint S2, 12 Jan to 23 Jan 2027'
+                            ? lang === 'fr'
+                              ? 'ex. 15 janv. 2027'
+                              : 'e.g., 15 Jan 2027'
+                            : lang === 'fr'
+                              ? 'ex. Cycle S2, 12 janv. au 23 janv. 2027'
+                              : 'e.g., Sprint S2, 12 Jan to 23 Jan 2027'
                         }
                         className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
                       />
@@ -348,7 +377,9 @@ export function UpdateRequestModal({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Roadmap item link
+                  {lang === 'fr'
+                    ? 'Lien feuille de route'
+                    : 'Roadmap item link'}
                 </label>
                 <select
                   value={linkedRoadmapId}
@@ -362,7 +393,11 @@ export function UpdateRequestModal({
                   }}
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
                 >
-                  <option value="">None / Custom text below</option>
+                  <option value="">
+                    {lang === 'fr'
+                      ? 'Aucun / Texte personnalisé ci-dessous'
+                      : 'None / Custom text below'}
+                  </option>
                   {roadmap.map((rm) => (
                     <option key={rm.id} value={rm.id}>
                       {rm.code} · {rm.title} ({rm.quarter})
@@ -373,7 +408,9 @@ export function UpdateRequestModal({
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Roadmap label override
+                  {lang === 'fr'
+                    ? 'Libellé feuille de route personnalisé'
+                    : 'Roadmap label override'}
                 </label>
                 <input
                   type="text"
@@ -416,7 +453,11 @@ export function UpdateRequestModal({
 
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-                <span>Impacted units requiring confirmation</span>
+                <span>
+                  {lang === 'fr'
+                    ? 'Unités concernées nécessitant une validation'
+                    : 'Impacted units requiring confirmation'}
+                </span>
                 <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
                   {impactedUnits.length}/{MAX_UNITS} max
                 </span>
@@ -452,7 +493,9 @@ export function UpdateRequestModal({
                   onChange={(e) => setComplianceCheck(e.target.checked)}
                   className="rounded accent-[var(--accent)]"
                 />
-                Flag for Compliance / Data-handling check
+                {lang === 'fr'
+                  ? 'Signaler pour vérification conformité / protection des données'
+                  : 'Flag for Compliance / Data-handling check'}
               </label>
               {complianceCheck && (
                 <textarea
@@ -460,7 +503,11 @@ export function UpdateRequestModal({
                   required
                   value={complianceNote}
                   onChange={(e) => setComplianceNote(e.target.value)}
-                  placeholder="Explain the compliance consideration or approval needed..."
+                  placeholder={
+                    lang === 'fr'
+                      ? 'Expliquez le point de conformité ou l’approbation requise...'
+                      : 'Explain the compliance consideration or approval needed...'
+                  }
                   className="mt-2 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 />
               )}
@@ -469,7 +516,7 @@ export function UpdateRequestModal({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Visibility
+                  {lang === 'fr' ? 'Visibilité' : 'Visibility'}
                 </label>
                 <select
                   value={visibility}
@@ -478,22 +525,32 @@ export function UpdateRequestModal({
                   }
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
                 >
-                  <option value="team">Team-wide</option>
-                  <option value="restricted">Restricted</option>
+                  <option value="team">
+                    {lang === 'fr' ? 'Toute l’équipe' : 'Team-wide'}
+                  </option>
+                  <option value="restricted">
+                    {lang === 'fr' ? 'Restreinte' : 'Restricted'}
+                  </option>
                 </select>
               </div>
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                Explanation for change log &amp; watchers *
+                {lang === 'fr'
+                  ? 'Explication pour l’historique et les abonnés *'
+                  : 'Explanation for change log & watchers *'}
               </label>
               <textarea
                 required
                 rows={3}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Explain what changed and why (visible on the request timeline and sent to watchers)..."
+                placeholder={
+                  lang === 'fr'
+                    ? 'Expliquez ce qui a changé et pourquoi (affiché dans l’historique et envoyé aux personnes qui suivent la demande)...'
+                    : 'Explain what changed and why (visible on the request timeline and sent to watchers)...'
+                }
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
               />
             </div>
@@ -510,14 +567,20 @@ export function UpdateRequestModal({
                 onClick={onClose}
                 className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
               >
-                Cancel
+                {lang === 'fr' ? 'Annuler' : 'Cancel'}
               </button>
               <button
                 type="submit"
                 disabled={saving}
                 className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
               >
-                {saving ? 'Saving...' : 'Save & Notify Watchers'}
+                {saving
+                  ? lang === 'fr'
+                    ? 'Enregistrement...'
+                    : 'Saving...'
+                  : lang === 'fr'
+                    ? 'Enregistrer et notifier'
+                    : 'Save & Notify Watchers'}
               </button>
             </div>
           </form>

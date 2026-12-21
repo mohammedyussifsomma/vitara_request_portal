@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildProviderRequestBody,
   dispatchAutomationEvent,
+  dispatchToSingleConnector,
   validateGoogleSheetsRedirectLocation,
 } from '../../../functions/src/automations';
 import {
@@ -9,7 +10,11 @@ import {
   updateRequestSchema as backendUpdateRequestSchema,
 } from '../../../functions/src/schemas';
 import { computeDeterministicAlignment } from '../aiScoring';
-import { matchExcelHeaderColumn, parseCsvRows } from '../excelUtils';
+import {
+  matchExcelHeaderColumn,
+  normalizeTeam,
+  parseCsvRows,
+} from '../excelUtils';
 import { composeTreesytFormRequest } from '../googleForm';
 import {
   formatHistoryFieldLabel,
@@ -451,5 +456,110 @@ describe('Super Admins, Staging Dummy Accounts, Complete Seed Data & i18n Zero-J
     );
     expect(scored.engine).toBe('Vitara Alignment Engine');
     expect(scored.complianceHint).not.toContain('PII');
+  });
+
+  it('normalizes French West Africa team names accurately during CSV/Excel import', () => {
+    expect(normalizeTeam('Logistique')).toBe('Logistics');
+    expect(normalizeTeam('Opérations')).toBe('Ops');
+    expect(normalizeTeam('Ingénierie')).toBe('Engineering');
+    expect(normalizeTeam('Conservation')).toBe('Conservation');
+    expect(normalizeTeam('Environnement')).toBe('Conservation');
+    expect(normalizeTeam('Comité produit')).toBe('Product Committee');
+    expect(normalizeTeam('Développement commercial')).toBe('BD');
+    expect(normalizeTeam('Autre')).toBe('Other');
+  });
+
+  it('does not trigger false-positive team filters on substring matches in Chatbot search', async () => {
+    const ctx = makeChatContext();
+    const res1 = await runAssistantTurn(
+      'Show all open requests about another warehouse issue',
+      [],
+      ctx
+    );
+    expect(res1.toolName).toBe('search_requests');
+    expect(res1.requestRefs?.length ?? 0).toBeGreaterThan(0);
+
+    const res2 = await runAssistantTurn(
+      'Show all open requests for laptops',
+      [],
+      ctx
+    );
+    expect(res2.toolName).toBe('search_requests');
+    expect(res2.requestRefs?.length ?? 0).toBeGreaterThan(0);
+
+    const res3 = await runAssistantTurn(
+      'Show all open requests about subdivision tracking',
+      [],
+      ctx
+    );
+    expect(res3.toolName).toBe('search_requests');
+    expect(res3.requestRefs?.length ?? 0).toBeGreaterThan(0);
+  });
+
+  it('includes sharedSecret in JSON body for Google Sheets Apps Script connectors and handles validated 302 redirects', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: {
+            location: 'https://script.googleusercontent.com/macros/echo?user_content_key=abc',
+          },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 })
+      );
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const fakeDb = {
+      collection: vi.fn(() => ({
+        doc: vi.fn(() => ({
+          set: vi.fn(async () => {}),
+        })),
+      })),
+      runTransaction: vi.fn(async () => {}),
+    } as unknown as Parameters<typeof dispatchToSingleConnector>[0];
+
+    try {
+      const result = await dispatchToSingleConnector(
+        fakeDb,
+        {
+          id: 'conn-sheets',
+          name: 'Vitara Live Sheet',
+          provider: 'google_sheets',
+          enabled: true,
+          webhookUrl: 'https://script.google.com/macros/s/AKfycb123/exec',
+          signingSecret: 'vitara-top-secret-key',
+          events: ['request.created'],
+          teamFilter: 'ALL',
+        },
+        'request.created',
+        {
+          displayId: 'REQ-107',
+          title: 'French receipt sync',
+          team: 'Ops',
+          status: 'Submitted',
+          timing: 'Not estimated',
+          summary: 'Submitted via Google Form',
+          visibility: 'team',
+          portalUrl: 'https://vitararequestportal-staging.web.app',
+        }
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.statusCode).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const firstInit = fetchMock.mock.calls[0][1] as RequestInit;
+      expect(firstInit.redirect).toBe('manual');
+      const sentBody = JSON.parse(String(firstInit.body));
+      expect(sentBody.sharedSecret).toBe('vitara-top-secret-key');
+      expect(sentBody.portalUrl).toBe(
+        'https://vitararequestportal-staging.web.app/?req=REQ-107'
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
