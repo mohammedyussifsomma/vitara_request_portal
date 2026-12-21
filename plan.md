@@ -68,5 +68,5 @@
 
 ## Pending (Post-Deploy Manual Actions)
 - [x] **Firebase AI Logic (`treesyt-3bac7`):** Enabled on project `treesyt-3bac7`.
-- [ ] **Firebase Auth Authorized Domains (CRITICAL for Live Google Sign-In):** In [Firebase Console → Authentication Settings](https://console.firebase.google.com/project/treesyt-3bac7/authentication/settings), add `vitararequestportal.web.app` and `vitararequestportal-staging.web.app` (and `vitararequestportal.firebaseapp.com`).
+- [x] **Firebase Auth Authorized Domains (CRITICAL for Live Google Sign-In):** Verified `vitararequestportal.web.app` and `vitararequestportal-staging.web.app` added under Authentication → Settings → Authorized domains on `treesyt-3bac7`.
 - [ ] Optional: configure `GEMINI_API_KEY` secret on `treesyt-3bac7` if you prefer Gemini Developer API fallback alongside Vertex AI IAM on Cloud Functions.
