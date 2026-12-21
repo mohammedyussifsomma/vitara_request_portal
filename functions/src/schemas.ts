@@ -1,0 +1,341 @@
+import { z } from 'zod';
+
+export const TEAMS = [
+  'Logistics',
+  'Finance',
+  'Ops',
+  'BD',
+  'Conservation',
+  'Product Committee',
+  'Engineering',
+  'Other',
+] as const;
+
+export type TeamName = (typeof TEAMS)[number];
+
+export const USER_ROLES = [
+  'employee',
+  'unit_lead',
+  'admin',
+  'super_admin',
+] as const;
+
+export type UserRole = (typeof USER_ROLES)[number];
+
+export const TIMING_TYPES = [
+  'not_estimated',
+  'provisional',
+  'committed',
+] as const;
+
+export const VISIBILITIES = ['team', 'restricted'] as const;
+
+export const REQUESTER_PRIORITIES = [
+  'Not yet assigned',
+  'Requester scored P1',
+  'Requester scored P2',
+  'Requester scored P3',
+] as const;
+
+export const PRODUCT_EDITABLE_STATUSES = [
+  'Submitted',
+  'Under review',
+  'Backlog',
+  'Planned',
+  'In progress',
+  'Done',
+  'Declined',
+] as const;
+
+export const ROADMAP_QUARTERS = [
+  'Q4 2026',
+  'Q1 2027',
+  'Q2 2027',
+  'Later',
+] as const;
+
+export const ROADMAP_ITEM_STATUSES = [
+  'Committed',
+  'Planned',
+  'In Progress',
+  'Shipped',
+  'Exploring',
+] as const;
+
+function isValidCalendarDate(val: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+  const [y, m, d] = val.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+const optionalTrimmedString = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null));
+
+const optionalCalendarDate = z
+  .string()
+  .trim()
+  .nullable()
+  .optional()
+  .transform((v) => (v && v.length > 0 ? v : null))
+  .refine((v) => v === null || isValidCalendarDate(v), {
+    message: 'Must be a valid YYYY-MM-DD date.',
+  });
+
+export const createRequestSchema = z
+  .object({
+    title: z.string().trim().min(5).max(160),
+    problem: z.string().trim().min(10).max(3000),
+    team: z.enum(TEAMS),
+    priority: z.enum(REQUESTER_PRIORITIES).default('Not yet assigned'),
+    visibility: z.enum(VISIBILITIES).default('team'),
+    source: z.string().trim().min(2).max(80).default('VitaraRequestPortal'),
+    impactedUnits: z.array(z.enum(TEAMS)).max(6).optional().default([]),
+  })
+  .strict();
+
+export const updateRequestSchema = z
+  .object({
+    requestId: z.string().trim().min(1).max(120),
+    status: z.enum(PRODUCT_EDITABLE_STATUSES),
+    timingType: z.enum(TIMING_TYPES),
+    timingLabel: optionalTrimmedString(120),
+    timingEndDate: optionalCalendarDate,
+    nextReview: optionalTrimmedString(120),
+    priority: z.string().trim().min(1).max(80),
+    roadmapLink: optionalTrimmedString(160),
+    complianceCheck: z.boolean(),
+    complianceNote: optionalTrimmedString(500),
+    visibility: z.enum(VISIBILITIES),
+    impactedUnits: z.array(z.enum(TEAMS)).max(6).optional(),
+    linkedPrdIds: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
+    linkedRoadmapId: optionalTrimmedString(80),
+    reason: z.string().trim().min(5).max(1000),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (
+      data.timingType !== 'not_estimated' &&
+      (!data.timingLabel || data.timingLabel.length < 2)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['timingLabel'],
+        message: 'Timing label is required for provisional or committed timing.',
+      });
+    }
+    if (data.status === 'Declined' && data.reason.length < 10) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['reason'],
+        message: 'Declining requires a reason of at least 10 characters.',
+      });
+    }
+    if (
+      data.complianceCheck &&
+      (!data.complianceNote || data.complianceNote.length < 5)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['complianceNote'],
+        message: 'Compliance note is required when Compliance check is enabled.',
+      });
+    }
+  });
+
+export const declineRequestSchema = z
+  .object({
+    requestId: z.string().trim().min(1).max(120),
+    reason: z.string().trim().min(10).max(1000),
+    complianceCheck: z.boolean().optional(),
+    complianceNote: optionalTrimmedString(500),
+  })
+  .strict();
+
+export const withdrawRequestSchema = z
+  .object({
+    requestId: z.string().trim().min(1).max(120),
+    reason: optionalTrimmedString(500),
+  })
+  .strict();
+
+export const toggleWatchSchema = z
+  .object({
+    requestId: z.string().trim().min(1).max(120),
+  })
+  .strict();
+
+export const respondUnitImpactSchema = z
+  .object({
+    requestId: z.string().trim().min(1).max(120),
+    unit: z.enum(TEAMS),
+    decision: z.enum(['confirmed', 'flagged']),
+    note: optionalTrimmedString(500),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.decision === 'flagged' && (!data.note || data.note.length < 5)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['note'],
+        message: 'Provide a reason when flagging a unit concern.',
+      });
+    }
+  });
+
+export const rescoreRequestSchema = z
+  .object({
+    requestId: z.string().trim().min(1).max(120),
+  })
+  .strict();
+
+export const visionPrioritySchema = z
+  .object({
+    id: z.string().trim().min(1).max(60),
+    title: z.string().trim().min(3).max(120),
+    description: z.string().trim().min(5).max(500),
+    ownerTeam: z.enum(TEAMS),
+    weight: z.number().min(5).max(100),
+    keywords: z.array(z.string().trim().min(2).max(40)).min(1).max(15),
+  })
+  .strict();
+
+export const updateVisionConfigSchema = z
+  .object({
+    visionStatement: z.string().trim().min(10).max(1000),
+    missionSummary: z.string().trim().min(10).max(1000),
+    quarterLabel: z.string().trim().min(2).max(40),
+    topPriorities: z.array(visionPrioritySchema).min(1).max(8),
+    documentTitle: z.string().trim().min(2).max(120),
+    documentContent: z.string().trim().min(10).max(20000),
+    externalDocUrl: optionalTrimmedString(300),
+  })
+  .strict();
+
+export const upsertPrdSchema = z
+  .object({
+    id: z.string().trim().max(80).optional(),
+    code: z.string().trim().min(2).max(30),
+    title: z.string().trim().min(4).max(160),
+    ownerTeam: z.enum(TEAMS),
+    status: z.enum(['Draft', 'In Review', 'Approved', 'Archived']),
+    summary: z.string().trim().min(10).max(600),
+    content: z.string().trim().min(10).max(25000),
+    externalUrl: optionalTrimmedString(300),
+    linkedRequestIds: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+  })
+  .strict();
+
+export const ingestRoadmapSchema = z
+  .object({
+    sourceDoc: z.string().trim().min(2).max(120),
+    rawText: z.string().trim().min(5).max(30000).optional(),
+    items: z
+      .array(
+        z
+          .object({
+            code: z.string().trim().min(2).max(30),
+            title: z.string().trim().min(3).max(160),
+            quarter: z.enum(ROADMAP_QUARTERS),
+            pillar: z.string().trim().min(2).max(80),
+            ownerTeam: z.enum(TEAMS),
+            status: z.enum(ROADMAP_ITEM_STATUSES),
+            description: z.string().trim().min(3).max(600),
+          })
+          .strict()
+      )
+      .max(50)
+      .optional(),
+  })
+  .strict()
+  .superRefine((d, ctx) => {
+    if (!d.rawText && (!d.items || d.items.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['rawText'],
+        message: 'Provide roadmap text or structured roadmap items.',
+      });
+    }
+  });
+
+export const updateDecisionFrameworkSchema = z
+  .object({
+    name: z.string().trim().min(3).max(120),
+    description: z.string().trim().min(10).max(600),
+    sprintCapacityPoints: z.number().int().min(5).max(200),
+    criteria: z
+      .array(
+        z
+          .object({
+            id: z.string().trim().min(1).max(60),
+            name: z.string().trim().min(2).max(80),
+            weight: z.number().int().min(5).max(90),
+            description: z.string().trim().min(5).max(300),
+            scaleGuide: z.string().trim().min(3).max(200),
+          })
+          .strict()
+      )
+      .min(2)
+      .max(8),
+  })
+  .strict()
+  .superRefine((d, ctx) => {
+    const sum = d.criteria.reduce((acc, c) => acc + c.weight, 0);
+    if (sum !== 100) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['criteria'],
+        message: `Criteria weights must sum to 100% (currently ${sum}%).`,
+      });
+    }
+  });
+
+export const markNotificationsReadSchema = z
+  .object({
+    notificationId: z.string().trim().min(1).max(120).optional(),
+    markAll: z.boolean().optional().default(false),
+  })
+  .strict();
+
+export const setUserRoleSchema = z
+  .object({
+    email: z.string().trim().email().max(200),
+    role: z.enum(USER_ROLES),
+    unit: z.enum(TEAMS).nullable().optional().default(null),
+  })
+  .strict();
+
+export const configureIntakeSettingsSchema = z
+  .object({
+    googleFormUrl: z.string().trim().max(400).default(''),
+    rotateSecret: z.boolean().optional().default(false),
+  })
+  .strict();
+
+export const seedPortalSchema = z
+  .object({
+    mode: z.enum(['seed', 'reset']).default('seed'),
+  })
+  .strict();
+
+export const googleFormWebhookSchema = z
+  .object({
+    formResponseId: z.string().trim().min(2).max(120).optional(),
+    title: z.string().trim().min(5).max(160),
+    problem: z.string().trim().min(10).max(3000),
+    team: z.enum(TEAMS),
+    requesterName: z.string().trim().min(2).max(80),
+    priority: z.enum(REQUESTER_PRIORITIES).default('Not yet assigned'),
+    impactedUnits: z.array(z.enum(TEAMS)).max(6).optional().default([]),
+  })
+  .strict();

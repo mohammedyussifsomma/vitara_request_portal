@@ -1,0 +1,268 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Database: request-tracker (Project: treesyt-3bac7)
+// Architecture: Read-only for clients; ALL creates, updates, and deletes
+// happen exclusively in Cloud Functions v2 via firebase-admin.
+// Authentication & RBAC use namespaced Firebase Auth Custom Claims:
+//   - request.auth.token.rtRole: 'employee' | 'unit_lead' | 'admin' | 'super_admin'
+//   - request.auth.token.rtUnit: string team/unit name (set when rtRole == 'unit_lead')
+//
+// Collection: requests
+// Document ID: Auto-generated or 'seed-*'
+// Fields (NO emails or PII stored):
+//   - displayId: string (required, e.g. 'REQ-016')
+//   - title: string (required, 5..160 chars)
+//   - problem: string (required, 10..3000 chars)
+//   - team: string (required, TeamName enum)
+//   - requesterUid: string (required, immutable, Firebase Auth UID)
+//   - requesterName: string (required, <= 80 chars)
+//   - source: string (required, 2..80 chars)
+//   - status: string (required, RequestStatus enum)
+//   - priority: string (required, <= 80 chars)
+//   - roadmapLink: string | null (optional, <= 160 chars)
+//   - timingType: string (required, 'not_estimated' | 'provisional' | 'committed')
+//   - timingLabel: string | null (optional, <= 120 chars)
+//   - timingEndDate: string | null (optional, YYYY-MM-DD)
+//   - nextReview: string | null (optional, <= 120 chars)
+//   - complianceCheck: bool (required)
+//   - complianceNote: string | null (optional, <= 500 chars)
+//   - visibility: string (required, 'team' | 'restricted')
+//   - latestUpdate: string (required)
+//   - latestUpdateAt: timestamp (required)
+//   - latestUpdateBy: string (required)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//   - aiAssessment: map | null (optional)
+//   - impactedUnits: list of maps (required, max 6 items)
+//   - impactedUnitNames: list of strings (required, max 6 items)
+//   - watchers: list of strings (required, UIDs)
+//   - linkedPrdIds: list of strings (required)
+//   - linkedRoadmapId: string | null (optional)
+//
+// Subcollection: requests/{requestId}/history
+// Document ID: Auto-generated or 'h-*'
+// Fields:
+//   - type: string (required, 'created' | 'updated' | 'declined' | 'withdrawn' | 'unit_impact' | 'ai_rescored')
+//   - actorUid: string (required, immutable)
+//   - actorName: string (required)
+//   - actorRole: string (required, UserRole enum)
+//   - reason: string (required)
+//   - changes: list of maps (required)
+//   - createdAt: timestamp (required, immutable)
+//
+// Collection: notifications
+// Document ID: Auto-generated
+// Fields:
+//   - recipientUid: string (required, immutable, Firebase Auth UID)
+//   - type: string (required, NotificationType enum)
+//   - requestId: string (required)
+//   - requestDisplayId: string (required)
+//   - requestTitle: string (required)
+//   - message: string (required)
+//   - read: bool (required)
+//   - createdAt: timestamp (required, immutable)
+//
+// Collection: user_profiles
+// Document ID: {uid} (Firebase Auth UID)
+// Fields (NO emails or sensitive PII):
+//   - uid: string (required, immutable, matches doc ID)
+//   - displayName: string (required)
+//   - role: string (required, UserRole enum)
+//   - unit: string | null (optional, TeamName enum)
+//   - updatedAt: timestamp (required)
+//
+// Collection: vision_config
+// Document ID: 'active' | 'intake_public'
+// Fields:
+//   - 'active': visionStatement, missionSummary, quarterLabel, topPriorities,
+//     documentTitle, documentContent, externalDocUrl, updatedAt, updatedBy
+//   - 'intake_public': googleFormUrl, hasSecret, updatedAt (no secrets)
+//
+// Collection: product_prds
+// Document ID: Auto-generated or seed ID
+// Fields:
+//   - code, title, ownerTeam, status, summary, content, externalUrl,
+//     linkedRequestIds, updatedAt, updatedBy
+//
+// Collection: roadmap_items
+// Document ID: Auto-generated or seed ID
+// Fields:
+//   - code, title, quarter, pillar, ownerTeam, status, description,
+//     sourceDoc, linkedRequestIds, updatedAt
+//
+// Collection: decision_framework
+// Document ID: 'active'
+// Fields:
+//   - name, description, sprintCapacityPoints, criteria, updatedAt, updatedBy
+//
+// Collection: intake_logs
+// Document ID: Auto-generated
+// Fields:
+//   - source, displayId, title, team, requesterName, aiScore, status, createdAt
+//
+// Collection: meta
+// Document ID: 'counters' | 'intake_config'
+// Fields:
+//   - 'counters': nextRequestNumber
+//   - 'intake_config': googleFormUrl, webhookSecretHash, hasSecret, updatedAt
+//   - Strictly server-only (no client read or write)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource (for user-owned documents)
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if user has Product Admin or Super Admin role via namespaced custom claims
+    function isAdmin() {
+      return isAuthenticated() &&
+             request.auth.token.rtRole in ['admin', 'super_admin'];
+    }
+
+    // Check if user has Super Admin role via namespaced custom claims
+    function isSuperAdmin() {
+      return isAuthenticated() &&
+             request.auth.token.rtRole == 'super_admin';
+    }
+
+    // Check if user is a Unit Lead for any unit in unitNames
+    function isUnitLeadFor(unitNames) {
+      return isAuthenticated() &&
+             request.auth.token.rtRole == 'unit_lead' &&
+             request.auth.token.rtUnit is string &&
+             request.auth.token.rtUnit in unitNames;
+    }
+
+    // Shared authorization check for reading a request document (used by requests and history)
+    function canReadRequestData(reqData) {
+      return reqData.visibility == 'team' ||
+             isAdmin() ||
+             reqData.requesterUid == request.auth.uid ||
+             isUnitLeadFor(reqData.impactedUnitNames);
+    }
+
+    // Reference to parent request document for history subcollection checks
+    function parentRequestPath(requestId) {
+      return /databases/$(database)/documents/requests/$(requestId);
+    }
+
+    // Verify parent request exists and caller is authorized to read it
+    function canReadParentRequest(requestId) {
+      return exists(parentRequestPath(requestId)) &&
+             canReadRequestData(get(parentRequestPath(requestId)).data);
+    }
+
+    // ===============================================================
+    // Write-Validation Architecture Note
+    // ===============================================================
+    // All client writes (create, update, delete) are unconditionally denied
+    // (`if false`) across every collection. All mutations are executed
+    // exclusively by Cloud Functions v2 (firebase-admin) after strict Zod
+    // schema, RBAC, and state-transition validation. Keeping write-only
+    // validator functions out of this ruleset prevents unused-function compiler
+    // warnings while ensuring zero client write attack surface.
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Requests:
+    // - Team-visible requests readable by any authenticated user
+    // - Restricted requests readable only by admins, the requester, or impacted unit leads
+    // - Supports queries:
+    //     * orderBy('updatedAt', 'desc') [admin/super_admin]
+    //     * where('visibility', '==', 'team'), orderBy('updatedAt', 'desc')
+    //     * where('requesterUid', '==', auth.uid), orderBy('updatedAt', 'desc')
+    //     * where('impactedUnitNames', 'array-contains', rtUnit), orderBy('updatedAt', 'desc') [unit_lead]
+    match /requests/{requestId} {
+      allow read: if isAuthenticated() && canReadRequestData(resource.data);
+      allow create, update, delete: if false;
+
+      // Request History Subcollection:
+      // - Readable only if caller is authenticated, parent request exists,
+      //   and caller is authorized to read the parent request.
+      match /history/{eventId} {
+        allow read: if isAuthenticated() && canReadParentRequest(requestId);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Notifications:
+    // - Users can only read/list notifications addressed to their own UID
+    // - Supports query: where('recipientUid', '==', auth.uid), orderBy('createdAt', 'desc')
+    match /notifications/{notifId} {
+      allow read: if isAuthenticated() && resource.data.recipientUid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // User Profiles (non-PII: uid, displayName, role, unit, updatedAt):
+    // - Users can read their own profile doc; super_admins can read/list all profiles
+    match /user_profiles/{uid} {
+      allow read: if isOwner(uid) || isSuperAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Vision & Public Intake Config ('active', 'intake_public'):
+    // - Readable by authenticated users (contains no secrets or PII)
+    match /vision_config/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if false;
+    }
+
+    // Product PRDs:
+    // - Readable by authenticated users
+    match /product_prds/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if false;
+    }
+
+    // Roadmap Items:
+    // - Readable by authenticated users
+    match /roadmap_items/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if false;
+    }
+
+    // Decision Framework:
+    // - Readable by authenticated users
+    match /decision_framework/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if false;
+    }
+
+    // Intake Logs:
+    // - Readable only by Product Admins and Super Admins
+    match /intake_logs/{docId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Internal Metadata & Secrets ('counters', 'intake_config' with webhookSecretHash):
+    // - Completely inaccessible from clients
+    match /meta/{docId} {
+      allow read, write: if false;
+    }
+
+    // Default Deny Fallback for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

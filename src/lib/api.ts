@@ -1,0 +1,503 @@
+import {
+  collection,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  Timestamp,
+  where,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import type {
+  AiAssessment,
+  DecisionFramework,
+  HistoryEntry,
+  IntakeLogEntry,
+  IntakeSettings,
+  PortalNotification,
+  PrdDocument,
+  RequestRecord,
+  RoadmapItem,
+  TeamName,
+  UserProfile,
+  UserRole,
+  VisionConfig,
+} from '@/domain/types';
+import { firebaseFunctions, firestoreDb } from './firebase';
+
+function toIso(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (typeof val === 'string') return val;
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (
+    typeof val === 'object' &&
+    val !== null &&
+    'toDate' in val &&
+    typeof (val as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  return new Date().toISOString();
+}
+
+export function extractErrorMessage(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const e = err as { message?: string; code?: string };
+    if (typeof e.message === 'string' && e.message.length > 0) {
+      return e.message.replace(/^FirebaseError:\s*/i, '');
+    }
+  }
+  return 'An unexpected error occurred.';
+}
+
+function mapRequestDoc(id: string, data: Record<string, unknown>): RequestRecord {
+  return {
+    id,
+    displayId: String(data.displayId ?? id),
+    title: String(data.title ?? ''),
+    problem: String(data.problem ?? ''),
+    team: String(data.team ?? 'Ops'),
+    requesterUid: String(data.requesterUid ?? ''),
+    requesterName: String(data.requesterName ?? 'Vitara User'),
+    source: String(data.source ?? 'VitaraRequestPortal'),
+    status: (data.status as RequestRecord['status']) ?? 'Submitted',
+    priority: String(data.priority ?? 'Not yet assigned'),
+    roadmapLink: (data.roadmapLink as string | null) ?? null,
+    timingType: (data.timingType as RequestRecord['timingType']) ?? 'not_estimated',
+    timingLabel: (data.timingLabel as string | null) ?? null,
+    timingEndDate: (data.timingEndDate as string | null) ?? null,
+    nextReview: (data.nextReview as string | null) ?? null,
+    complianceCheck: Boolean(data.complianceCheck),
+    complianceNote: (data.complianceNote as string | null) ?? null,
+    visibility: (data.visibility as RequestRecord['visibility']) ?? 'team',
+    latestUpdate: String(data.latestUpdate ?? ''),
+    latestUpdateAt: toIso(data.latestUpdateAt),
+    latestUpdateBy: String(data.latestUpdateBy ?? 'Product Team'),
+    createdAt: toIso(data.createdAt),
+    updatedAt: toIso(data.updatedAt),
+    aiAssessment: (data.aiAssessment as AiAssessment | null) ?? null,
+    impactedUnits: Array.isArray(data.impactedUnits)
+      ? (data.impactedUnits as RequestRecord['impactedUnits'])
+      : [],
+    impactedUnitNames: Array.isArray(data.impactedUnitNames)
+      ? (data.impactedUnitNames as TeamName[])
+      : [],
+    watchers: Array.isArray(data.watchers) ? (data.watchers as string[]) : [],
+    linkedPrdIds: Array.isArray(data.linkedPrdIds)
+      ? (data.linkedPrdIds as string[])
+      : [],
+    linkedRoadmapId: (data.linkedRoadmapId as string | null) ?? null,
+  };
+}
+
+export function subscribeToRequests(
+  uid: string,
+  role: UserRole,
+  unit: TeamName | null,
+  onData: (items: RequestRecord[]) => void,
+  onError: (msg: string) => void
+): Unsubscribe {
+  if (!firestoreDb) return () => {};
+
+  const reqCol = collection(firestoreDb, 'requests');
+
+  if (role === 'admin' || role === 'super_admin') {
+    const q = query(reqCol, orderBy('updatedAt', 'desc'));
+    return onSnapshot(
+      q,
+      (snap) => {
+        onData(snap.docs.map((d) => mapRequestDoc(d.id, d.data())));
+      },
+      (err) => onError(extractErrorMessage(err))
+    );
+  }
+
+  const buckets = new Map<string, Map<string, RequestRecord>>();
+  const emitMerged = () => {
+    const merged = new Map<string, RequestRecord>();
+    for (const m of buckets.values()) {
+      for (const [id, rec] of m.entries()) {
+        merged.set(id, rec);
+      }
+    }
+    const sorted = Array.from(merged.values()).sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    );
+    onData(sorted);
+  };
+
+  const unsubs: Unsubscribe[] = [];
+
+  const listen = (key: string, q: ReturnType<typeof query>) => {
+    buckets.set(key, new Map());
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const m = new Map<string, RequestRecord>();
+        for (const d of snap.docs) {
+          m.set(d.id, mapRequestDoc(d.id, d.data() as Record<string, unknown>));
+        }
+        buckets.set(key, m);
+        emitMerged();
+      },
+      (err) => onError(extractErrorMessage(err))
+    );
+    unsubs.push(unsub);
+  };
+
+  listen(
+    'team',
+    query(reqCol, where('visibility', '==', 'team'), orderBy('updatedAt', 'desc'))
+  );
+  listen(
+    'mine',
+    query(reqCol, where('requesterUid', '==', uid), orderBy('updatedAt', 'desc'))
+  );
+
+  if (role === 'unit_lead' && unit) {
+    listen(
+      'unit',
+      query(
+        reqCol,
+        where('impactedUnitNames', 'array-contains', unit),
+        orderBy('updatedAt', 'desc')
+      )
+    );
+  }
+
+  return () => {
+    for (const u of unsubs) u();
+  };
+}
+
+export function subscribeToHistory(
+  requestId: string,
+  onData: (entries: HistoryEntry[]) => void,
+  onError: (msg: string) => void
+): Unsubscribe {
+  if (!firestoreDb) return () => {};
+  const q = query(
+    collection(firestoreDb, 'requests', requestId, 'history'),
+    orderBy('createdAt', 'desc')
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            type: (data.type as HistoryEntry['type']) ?? 'updated',
+            actorUid: String(data.actorUid ?? ''),
+            actorName: String(data.actorName ?? 'Vitara User'),
+            actorRole: (data.actorRole as UserRole) ?? 'employee',
+            reason: String(data.reason ?? ''),
+            changes: Array.isArray(data.changes)
+              ? (data.changes as HistoryEntry['changes'])
+              : [],
+            createdAt: toIso(data.createdAt),
+          };
+        })
+      );
+    },
+    (err) => onError(extractErrorMessage(err))
+  );
+}
+
+export function subscribeToVision(
+  onData: (v: VisionConfig | null) => void,
+  onIntake: (s: IntakeSettings | null) => void
+): Unsubscribe {
+  if (!firestoreDb) return () => {};
+  const u1 = onSnapshot(
+    doc(firestoreDb, 'vision_config', 'active'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      onData({
+        id: snap.id,
+        visionStatement: String(d.visionStatement ?? ''),
+        missionSummary: String(d.missionSummary ?? ''),
+        quarterLabel: String(d.quarterLabel ?? ''),
+        topPriorities: Array.isArray(d.topPriorities) ? d.topPriorities : [],
+        documentTitle: String(d.documentTitle ?? 'Vision Charter.md'),
+        documentContent: String(d.documentContent ?? ''),
+        externalDocUrl: (d.externalDocUrl as string | null) ?? null,
+        updatedAt: toIso(d.updatedAt),
+        updatedBy: String(d.updatedBy ?? ''),
+      });
+    },
+    () => onData(null)
+  );
+  const u2 = onSnapshot(
+    doc(firestoreDb, 'vision_config', 'intake_public'),
+    (snap) => {
+      if (!snap.exists()) {
+        onIntake(null);
+        return;
+      }
+      const d = snap.data();
+      onIntake({
+        googleFormUrl: String(d.googleFormUrl ?? ''),
+        hasSecret: Boolean(d.hasSecret),
+        updatedAt: d.updatedAt ? toIso(d.updatedAt) : null,
+      });
+    },
+    () => onIntake(null)
+  );
+  return () => {
+    u1();
+    u2();
+  };
+}
+
+export function subscribeToPrds(onData: (items: PrdDocument[]) => void): Unsubscribe {
+  if (!firestoreDb) return () => {};
+  return onSnapshot(
+    collection(firestoreDb, 'product_prds'),
+    (snap) => {
+      onData(
+        snap.docs.map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            code: String(x.code ?? ''),
+            title: String(x.title ?? ''),
+            ownerTeam: (x.ownerTeam as TeamName) ?? 'Product Committee',
+            status: (x.status as PrdDocument['status']) ?? 'Draft',
+            summary: String(x.summary ?? ''),
+            content: String(x.content ?? ''),
+            externalUrl: (x.externalUrl as string | null) ?? null,
+            linkedRequestIds: Array.isArray(x.linkedRequestIds)
+              ? (x.linkedRequestIds as string[])
+              : [],
+            updatedAt: toIso(x.updatedAt),
+            updatedBy: String(x.updatedBy ?? ''),
+          };
+        })
+      );
+    },
+    () => {}
+  );
+}
+
+export function subscribeToRoadmap(onData: (items: RoadmapItem[]) => void): Unsubscribe {
+  if (!firestoreDb) return () => {};
+  return onSnapshot(
+    collection(firestoreDb, 'roadmap_items'),
+    (snap) => {
+      onData(
+        snap.docs.map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            code: String(x.code ?? ''),
+            title: String(x.title ?? ''),
+            quarter: (x.quarter as RoadmapItem['quarter']) ?? 'Q1 2027',
+            pillar: String(x.pillar ?? ''),
+            ownerTeam: (x.ownerTeam as TeamName) ?? 'Engineering',
+            status: (x.status as RoadmapItem['status']) ?? 'Planned',
+            description: String(x.description ?? ''),
+            sourceDoc: String(x.sourceDoc ?? ''),
+            linkedRequestIds: Array.isArray(x.linkedRequestIds)
+              ? (x.linkedRequestIds as string[])
+              : [],
+            updatedAt: toIso(x.updatedAt),
+          };
+        })
+      );
+    },
+    () => {}
+  );
+}
+
+export function subscribeToFramework(
+  onData: (fw: DecisionFramework | null) => void
+): Unsubscribe {
+  if (!firestoreDb) return () => {};
+  return onSnapshot(
+    doc(firestoreDb, 'decision_framework', 'active'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      onData({
+        id: snap.id,
+        name: String(d.name ?? ''),
+        description: String(d.description ?? ''),
+        sprintCapacityPoints: Number(d.sprintCapacityPoints ?? 40),
+        criteria: Array.isArray(d.criteria) ? d.criteria : [],
+        updatedAt: toIso(d.updatedAt),
+        updatedBy: String(d.updatedBy ?? ''),
+      });
+    },
+    () => onData(null)
+  );
+}
+
+export function subscribeToNotifications(
+  uid: string,
+  onData: (items: PortalNotification[]) => void
+): Unsubscribe {
+  if (!firestoreDb) return () => {};
+  const q = query(
+    collection(firestoreDb, 'notifications'),
+    where('recipientUid', '==', uid),
+    orderBy('createdAt', 'desc')
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            recipientUid: String(x.recipientUid ?? ''),
+            type: (x.type as PortalNotification['type']) ?? 'status_evolution',
+            requestId: String(x.requestId ?? ''),
+            requestDisplayId: String(x.requestDisplayId ?? ''),
+            requestTitle: String(x.requestTitle ?? ''),
+            message: String(x.message ?? ''),
+            read: Boolean(x.read),
+            createdAt: toIso(x.createdAt),
+          };
+        })
+      );
+    },
+    () => {}
+  );
+}
+
+export function subscribeToIntakeLogs(
+  isAdmin: boolean,
+  onData: (items: IntakeLogEntry[]) => void
+): Unsubscribe {
+  if (!firestoreDb || !isAdmin) return () => {};
+  const q = query(
+    collection(firestoreDb, 'intake_logs'),
+    orderBy('createdAt', 'desc')
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.slice(0, 30).map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            source: (x.source as IntakeLogEntry['source']) ?? 'Portal',
+            displayId: String(x.displayId ?? ''),
+            title: String(x.title ?? ''),
+            team: (x.team as TeamName) ?? 'Ops',
+            requesterName: String(x.requesterName ?? ''),
+            aiScore: Number(x.aiScore ?? 0),
+            status: (x.status as IntakeLogEntry['status']) ?? 'accepted',
+            createdAt: toIso(x.createdAt),
+          };
+        })
+      );
+    },
+    () => {}
+  );
+}
+
+export function subscribeToUserProfiles(
+  isSuperAdmin: boolean,
+  onData: (items: UserProfile[]) => void
+): Unsubscribe {
+  if (!firestoreDb || !isSuperAdmin) return () => {};
+  return onSnapshot(
+    collection(firestoreDb, 'user_profiles'),
+    (snap) => {
+      onData(
+        snap.docs.map((d) => {
+          const x = d.data();
+          return {
+            uid: d.id,
+            displayName: String(x.displayName ?? 'Vitara User'),
+            role: (x.role as UserRole) ?? 'employee',
+            unit: (x.unit as TeamName | null) ?? null,
+            updatedAt: toIso(x.updatedAt),
+          };
+        })
+      );
+    },
+    () => {}
+  );
+}
+
+async function callFn<Req, Res>(name: string, payload: Req): Promise<Res> {
+  if (!firebaseFunctions) {
+    throw new Error('Firebase is not initialized.');
+  }
+  const fn = httpsCallable<Req, Res>(firebaseFunctions, name);
+  const res = await fn(payload);
+  return res.data;
+}
+
+export const api = {
+  syncUserProfile: () =>
+    callFn<Record<string, never>, { role: UserRole; unit: TeamName | null; claimUpdated: boolean }>(
+      'vrpSyncUserProfile',
+      {}
+    ),
+  createRequest: (payload: unknown) =>
+    callFn<unknown, { id: string; displayId: string; aiAssessment: AiAssessment }>(
+      'vrpCreateRequest',
+      payload
+    ),
+  updateRequest: (payload: unknown) =>
+    callFn<unknown, { ok: boolean }>('vrpUpdateRequest', payload),
+  declineRequest: (payload: unknown) =>
+    callFn<unknown, { ok: boolean }>('vrpDeclineRequest', payload),
+  withdrawRequest: (payload: unknown) =>
+    callFn<unknown, { ok: boolean }>('vrpWithdrawRequest', payload),
+  toggleWatchRequest: (requestId: string) =>
+    callFn<{ requestId: string }, { watching: boolean }>(
+      'vrpToggleWatchRequest',
+      { requestId }
+    ),
+  respondUnitImpact: (payload: unknown) =>
+    callFn<unknown, { ok: boolean }>('vrpRespondUnitImpact', payload),
+  rescoreRequest: (requestId: string) =>
+    callFn<{ requestId: string }, { aiAssessment: AiAssessment }>(
+      'vrpRescoreRequest',
+      { requestId }
+    ),
+  updateVisionConfig: (payload: unknown) =>
+    callFn<unknown, { ok: boolean }>('vrpUpdateVisionConfig', payload),
+  upsertPrd: (payload: unknown) =>
+    callFn<unknown, { id: string }>('vrpUpsertPrd', payload),
+  ingestRoadmapDoc: (payload: unknown) =>
+    callFn<unknown, { count: number }>('vrpIngestRoadmapDoc', payload),
+  updateDecisionFramework: (payload: unknown) =>
+    callFn<unknown, { ok: boolean }>('vrpUpdateDecisionFramework', payload),
+  markNotificationsRead: (payload: { notificationId?: string; markAll?: boolean }) =>
+    callFn<typeof payload, { updated: number }>('vrpMarkNotificationsRead', payload),
+  setUserRole: (payload: { email: string; role: UserRole; unit?: TeamName | null }) =>
+    callFn<typeof payload, { uid: string; role: UserRole; unit: TeamName | null }>(
+      'vrpSetUserRole',
+      payload
+    ),
+  configureIntakeSettings: (payload: {
+    googleFormUrl: string;
+    rotateSecret?: boolean;
+  }) =>
+    callFn<typeof payload, { ok: boolean; plainSecret: string | null }>(
+      'vrpConfigureIntakeSettings',
+      payload
+    ),
+  seedPortalData: (mode: 'seed' | 'reset') =>
+    callFn<{ mode: 'seed' | 'reset' }, { ok: boolean; count: number }>(
+      'vrpSeedPortalData',
+      { mode }
+    ),
+};
