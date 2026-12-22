@@ -496,8 +496,8 @@ function doPost(e) {
     if (isLive) {
       onError(
         lang === 'fr'
-          ? 'La simulation Google Forms est réservée au mode Aperçu Staging afin de ne pas altérer les données réelles.'
-          : 'Live Google Form simulation is Preview-only so test entries do not affect live production records.'
+          ? 'La simulation Google Forms est réservée au mode Aperçu afin de ne pas altérer les données réelles.'
+          : 'Google Form simulation is Preview-only so test entries do not affect live records.'
       );
       return;
     }
@@ -1694,8 +1694,8 @@ function doPost(e) {
                 <p className="text-xs text-[var(--text-secondary)]">
                   {isLive
                     ? lang === 'fr'
-                      ? 'Utilisez le mode Aperçu Staging pour tester les envois Google Form sans ajouter d’entrées de test dans votre espace en direct.'
-                      : 'Use Staging Preview mode to test Google Form entries without adding test items to your live workspace.'
+                      ? 'La simulation Google Form est disponible uniquement en mode Aperçu afin de ne pas ajouter d’entrées de test dans votre espace.'
+                      : 'Google Form simulation is available in Preview mode only so test entries are not added to your live workspace.'
                     : lang === 'fr'
                       ? 'Simule un employé soumettant le formulaire TREESYT pour prévisualiser le score IA et les alertes aux chefs d’unité.'
                       : 'Simulates an employee submitting the TREESYT Feature Request Google Form to preview AI scoring and Unit Lead alerts.'}

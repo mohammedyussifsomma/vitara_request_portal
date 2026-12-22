@@ -968,9 +968,7 @@ export function PortalShell() {
                               : lang === 'fr'
                                 ? ' · Aperçu Staging'
                                 : ' · Staging Preview'
-                          : lang === 'fr'
-                            ? ' · Production en direct'
-                            : ' · Live Production'}
+                          : null}
                       </p>
                     </div>
 
@@ -1084,21 +1082,15 @@ export function PortalShell() {
                           : t('hideChecklist')}
                       </button>
 
-                      <a
-                        href={
-                          state.isStaging
-                            ? 'https://vitararequestportal.web.app'
-                            : 'https://vitararequestportal-staging.web.app'
-                        }
-                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-                      >
-                        <span>
-                          {state.isStaging
-                            ? t('switchToProd')
-                            : t('openStaging')}
-                        </span>
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
+                      {state.isStaging && (
+                        <a
+                          href="https://vitararequestportal.web.app"
+                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                        >
+                          <span>{t('switchToProd')}</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
                     </div>
 
                     {/* Sign in / Switch Test Account / Sign out */}
