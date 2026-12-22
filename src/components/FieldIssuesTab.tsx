@@ -161,8 +161,10 @@ export function FieldIssuesTab({
   onAnalyzeRef.current = onAnalyze;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const fetchSeqRef = useRef(0);
 
   const loadIssues = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const next = await onAnalyzeRef.current({
@@ -171,12 +173,16 @@ export function FieldIssuesTab({
         limit: 120,
         includeStorageAudit: true,
       });
+      if (seq !== fetchSeqRef.current) return;
       setReport(next);
       setAiSynthesis(null);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       onErrorRef.current(err);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [env, days]);
 
@@ -188,7 +194,12 @@ export function FieldIssuesTab({
     if (!report) return;
     setAiLoading(true);
     try {
-      const res = await analyzeIssuesWithFirebaseAi(report, aiSettings, isLive);
+      const res = await analyzeIssuesWithFirebaseAi(
+        report,
+        aiSettings,
+        isLive,
+        lang
+      );
       setAiSynthesis(res);
     } catch (err) {
       onError(err);
@@ -214,11 +225,14 @@ export function FieldIssuesTab({
     const q = netQuery.trim().toLowerCase();
     return report.networkErrors.filter((n) => {
       if (!q) return true;
-      return `${n.id} ${n.method} ${n.normalizedEndpoint} ${n.endpoint} ${n.errorCode} ${n.responseMessage} ${n.organisationName} ${n.userName}`
+      const plainArea = formatPlainServiceArea(n.normalizedEndpoint, lang);
+      const plainEn = formatPlainServiceArea(n.normalizedEndpoint, 'en');
+      const plainFr = formatPlainServiceArea(n.normalizedEndpoint, 'fr');
+      return `${n.id} ${n.method} ${n.normalizedEndpoint} ${n.endpoint} ${plainArea} ${plainEn} ${plainFr} ${n.errorCode} ${n.responseMessage} ${n.organisationName} ${n.userName}`
         .toLowerCase()
         .includes(q);
     });
-  }, [report, netQuery]);
+  }, [report, netQuery, lang]);
 
   const severitySegments = useMemo(() => {
     if (!report) return [];
@@ -290,7 +304,9 @@ export function FieldIssuesTab({
 
           <div className="flex flex-wrap items-center gap-2">
             <select
-              aria-label="TreeSyt Environment"
+              aria-label={
+                lang === 'fr' ? 'Environnement TreeSyt' : 'TreeSyt Environment'
+              }
               value={env}
               onChange={(e) => setEnv(e.target.value as IssuesEnvironment)}
               className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] outline-none"
@@ -313,7 +329,9 @@ export function FieldIssuesTab({
             </select>
 
             <select
-              aria-label="Lookback window"
+              aria-label={
+                lang === 'fr' ? 'Période d’analyse' : 'Lookback window'
+              }
               value={days}
               onChange={(e) => setDays(Number(e.target.value))}
               className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] outline-none"
@@ -464,7 +482,7 @@ export function FieldIssuesTab({
             <div className="flex h-full flex-col justify-between rounded-2xl surface-card p-4 card-interactive">
               <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <span className="inline-flex items-center gap-1.5">
-                  <ServerCrash className="h-3.5 w-3.5 text-rose-500" />
+                  <ServerCrash className="h-3.5 w-3.5 text-[var(--status-danger-text)]" />
                   {lang === 'fr' ? 'Erreurs connexion' : 'Connection Errors'}
                 </span>
                 <InfoHint
@@ -814,15 +832,36 @@ export function FieldIssuesTab({
                           <div className="flex justify-end border-t border-[var(--border-subtle)] pt-3">
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                const sevFr =
+                                  cluster.severity === 'Critical'
+                                    ? 'Critique'
+                                    : cluster.severity === 'High'
+                                      ? 'Haute'
+                                      : cluster.severity === 'Medium'
+                                        ? 'Moyenne'
+                                        : 'Faible';
                                 onPromoteToRequest({
-                                  title: cluster.draftRequestTitle,
-                                  problem: cluster.draftRequestProblem,
+                                  title:
+                                    lang === 'fr'
+                                      ? `Résoudre incident TreeSyt (${sevFr}) : ${cluster.title}`.slice(
+                                          0,
+                                          160
+                                        )
+                                      : cluster.draftRequestTitle,
+                                  problem:
+                                    lang === 'fr'
+                                      ? `Créée depuis le regroupement d’incidents terrain TreeSyt (${cluster.category}, gravité ${sevFr}).\nOccurrences : ${cluster.occurrences} · Agents touchés : ${cluster.affectedUsers} · Organisations : ${cluster.affectedOrgs.join(', ') || 'Équipes terrain'}${
+                                          cluster.topVersions.length > 0
+                                            ? `\nVersions concernées : ${cluster.topVersions.map((v) => `v${v}`).join(', ')}`
+                                            : ''
+                                        }\n\nSynthèse :\n${cluster.summary}`
+                                      : cluster.draftRequestProblem,
                                   team: cluster.suggestedTeam,
                                   priority: cluster.suggestedPriority,
                                   source: 'TreeSyt Field Issue',
-                                })
-                              }
+                                });
+                              }}
                               className="inline-flex items-center gap-1 rounded-full bg-[var(--pill-active-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
                             >
                               {lang === 'fr'
@@ -883,8 +922,31 @@ export function FieldIssuesTab({
                 </select>
               </div>
 
-              <div className="space-y-3">
-                {filteredReports.map((r) => (
+              {filteredReports.length === 0 ? (
+                <div className="rounded-3xl surface-card px-6 py-10 text-center text-xs">
+                  <p className="font-semibold text-[var(--text-primary)]">
+                    {lang === 'fr'
+                      ? 'Aucun signalement terrain ne correspond à vos filtres.'
+                      : 'No user reports match your current filters.'}
+                  </p>
+                  {(reportQuery.trim() !== '' || reportStatus !== 'ALL') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReportQuery('');
+                        setReportStatus('ALL');
+                      }}
+                      className="mt-3 rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
+                    >
+                      {lang === 'fr'
+                        ? 'Effacer les filtres'
+                        : 'Clear filters'}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredReports.map((r) => (
                   <div
                     key={r.id}
                     className="rounded-3xl surface-card p-4 space-y-3"
@@ -917,8 +979,20 @@ export function FieldIssuesTab({
                           type="button"
                           onClick={() =>
                             onPromoteToRequest({
-                              title: `Field Report (${r.id}): ${r.description.slice(0, 72)}`,
-                              problem: `Promoted from TreeSyt field report ${r.id}.\nReporter: ${r.userName} (${r.organisationName})\nDevice: ${r.platform} ${r.model} (OS ${r.osVersion}) · App v${r.appVersion}\n\nDescription:\n${r.description}`,
+                              title:
+                                lang === 'fr'
+                                  ? `Signalement terrain (${r.id}) : ${r.description.slice(0, 72)}`.slice(
+                                      0,
+                                      160
+                                    )
+                                  : `Field Report (${r.id}): ${r.description.slice(0, 72)}`.slice(
+                                      0,
+                                      160
+                                    ),
+                              problem:
+                                lang === 'fr'
+                                  ? `Créée depuis le signalement terrain TreeSyt ${r.id}.\nAuteur : ${r.userName} (${r.organisationName})\nAppareil : ${r.platform} ${r.model} (OS ${r.osVersion}) · App v${r.appVersion}\n\nDescription :\n${r.description}`
+                                  : `Promoted from TreeSyt field report ${r.id}.\nReporter: ${r.userName} (${r.organisationName})\nDevice: ${r.platform} ${r.model} (OS ${r.osVersion}) · App v${r.appVersion}\n\nDescription:\n${r.description}`,
                               team: 'Ops',
                               priority: 'Requester scored P2',
                               source: 'TreeSyt Field Issue',
@@ -968,7 +1042,7 @@ export function FieldIssuesTab({
                                 </span>
                               )}
                               {!att.exists && (
-                                <span className="text-rose-500">
+                                <span className="text-[var(--status-danger-text)]">
                                   ({lang === 'fr' ? 'manquant' : 'missing'})
                                 </span>
                               )}
@@ -979,7 +1053,8 @@ export function FieldIssuesTab({
                     </div>
                   </div>
                 ))}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -992,8 +1067,15 @@ export function FieldIssuesTab({
                     ? 'Fonctionnalités les plus touchées'
                     : 'Most Affected Features'}
                 </h4>
-                <div className="grid gap-3 md:grid-cols-2">
-                  {report.topEndpoints.map((ep) => {
+                {report.topEndpoints.length === 0 ? (
+                  <p className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
+                    {lang === 'fr'
+                      ? 'Aucune erreur de connexion enregistrée sur cette période.'
+                      : 'No connection failures recorded in this time window.'}
+                  </p>
+                ) : (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {report.topEndpoints.map((ep) => {
                     const plainArea = formatPlainServiceArea(ep.endpoint, lang);
                     const plainAreaEn = formatPlainServiceArea(ep.endpoint, 'en');
                     return (
@@ -1026,8 +1108,20 @@ export function FieldIssuesTab({
                               type="button"
                               onClick={() =>
                                 onPromoteToRequest({
-                                  title: `Fix TreeSyt ${plainAreaEn} (${ep.errorCodes.join('/')})`,
-                                  problem: `Mobile connection logs recorded ${ep.count} failure(s) during ${plainAreaEn} (error code ${ep.errorCodes.join(', ')}) affecting ${ep.affectedUsers} user(s).\n\nSample error: ${ep.sampleMessage}`,
+                                  title:
+                                    lang === 'fr'
+                                      ? `Corriger TreeSyt · ${plainArea} (${ep.errorCodes.join('/')})`.slice(
+                                          0,
+                                          160
+                                        )
+                                      : `Fix TreeSyt ${plainAreaEn} (${ep.errorCodes.join('/')})`.slice(
+                                          0,
+                                          160
+                                        ),
+                                  problem:
+                                    lang === 'fr'
+                                      ? `Les journaux de connexion mobile ont enregistré ${ep.count} échec(s) lors de « ${plainArea} » (code d’erreur ${ep.errorCodes.join(', ')}) touchant ${ep.affectedUsers} agent(s).\n\nExemple d’erreur : ${ep.sampleMessage}`
+                                      : `Mobile connection logs recorded ${ep.count} failure(s) during ${plainAreaEn} (error code ${ep.errorCodes.join(', ')}) affecting ${ep.affectedUsers} user(s).\n\nSample error: ${ep.sampleMessage}`,
                                   team: 'Engineering',
                                   priority: 'Requester scored P1',
                                   source: 'TreeSyt Field Issue',
@@ -1042,7 +1136,8 @@ export function FieldIssuesTab({
                       </div>
                     );
                   })}
-                </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs">
@@ -1060,8 +1155,28 @@ export function FieldIssuesTab({
                 />
               </div>
 
-              <div className="space-y-2.5">
-                {filteredNetErrors.map((n) => (
+              {filteredNetErrors.length === 0 ? (
+                <div className="rounded-3xl surface-card px-6 py-10 text-center text-xs">
+                  <p className="font-semibold text-[var(--text-primary)]">
+                    {lang === 'fr'
+                      ? 'Aucune erreur de connexion ne correspond à votre recherche.'
+                      : 'No connection errors match your search.'}
+                  </p>
+                  {netQuery.trim() !== '' && (
+                    <button
+                      type="button"
+                      onClick={() => setNetQuery('')}
+                      className="mt-3 rounded-full bg-[var(--pill-active-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 cursor-pointer"
+                    >
+                      {lang === 'fr'
+                        ? 'Effacer la recherche'
+                        : 'Clear search'}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredNetErrors.map((n) => (
                   <div
                     key={n.id}
                     className="rounded-2xl surface-card p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
@@ -1103,7 +1218,8 @@ export function FieldIssuesTab({
                     )}
                   </div>
                 ))}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1155,7 +1271,7 @@ export function FieldIssuesTab({
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     {lang === 'fr' ? 'Envois incomplets' : 'Incomplete Uploads'}
                   </p>
-                  <p className="mt-1 font-mono-tabular text-xl font-bold text-rose-500">
+                  <p className="mt-1 font-mono-tabular text-xl font-bold text-[var(--status-danger-text)]">
                     {report.storageBreakdown.missingRefs}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
@@ -1170,8 +1286,15 @@ export function FieldIssuesTab({
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {report.storageGallery.map((att) => (
+              {report.storageGallery.length === 0 ? (
+                <div className="rounded-3xl surface-card px-6 py-10 text-center text-xs text-[var(--text-muted)]">
+                  {lang === 'fr'
+                    ? 'Aucune capture ni pièce jointe trouvée sur cette période.'
+                    : 'No screenshots or attached files found in this time window.'}
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {report.storageGallery.map((att) => (
                   <div
                     key={`${att.reportId}-${att.path}`}
                     className="rounded-3xl surface-card p-4 flex h-full flex-col justify-between gap-3"
@@ -1204,7 +1327,11 @@ export function FieldIssuesTab({
                         >
                           <img
                             src={att.url}
-                            alt={`Field issue attachment ${att.path}`}
+                            alt={
+                              lang === 'fr'
+                                ? `Pièce jointe incident terrain ${att.path}`
+                                : `Field issue attachment ${att.path}`
+                            }
                             className="h-36 w-full object-cover"
                           />
                         </button>
@@ -1242,7 +1369,8 @@ export function FieldIssuesTab({
                     </div>
                   </div>
                 ))}
-              </div>
+                </div>
+              )}
             </div>
           )}
         </>
@@ -1290,7 +1418,11 @@ export function FieldIssuesTab({
               <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-black/5">
                 <img
                   src={lightboxAttachment.url}
-                  alt={`Field issue attachment ${lightboxAttachment.path}`}
+                  alt={
+                    lang === 'fr'
+                      ? `Pièce jointe incident terrain ${lightboxAttachment.path}`
+                      : `Field issue attachment ${lightboxAttachment.path}`
+                  }
                   className="max-h-[60vh] w-full object-contain"
                 />
               </div>
@@ -1299,7 +1431,7 @@ export function FieldIssuesTab({
                 {lightboxAttachment.exists ? (
                   <FileText className="h-5 w-5 shrink-0 text-[var(--accent)]" />
                 ) : (
-                  <AlertTriangle className="h-5 w-5 shrink-0 text-rose-500" />
+                  <AlertTriangle className="h-5 w-5 shrink-0 text-[var(--status-danger-text)]" />
                 )}
                 <div>
                   <p className="font-semibold text-[var(--text-primary)]">

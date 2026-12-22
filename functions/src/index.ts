@@ -27,6 +27,7 @@ import {
 } from './automations';
 import { runReportedIssuesAnalysis } from './issuesAnalytics';
 import {
+  canBindWebhookRequester,
   hasExplicitPortalClaim,
   isWatcherAuthorizedForRestricted,
   PRIMARY_SUPER_ADMIN_EMAIL,
@@ -48,7 +49,9 @@ import {
   importGoogleDocSchema,
   ingestRoadmapSchema,
   markNotificationsReadSchema,
+  normalizeChatStatusQueryId,
   rescoreRequestSchema,
+  resolveTeamAlias,
   respondUnitImpactSchema,
   seedPortalSchema,
   setUserRoleSchema,
@@ -62,6 +65,8 @@ import {
   PORTAL_PERMISSIONS,
   TEAMS,
   USER_ROLES,
+  validateConnectorWebhookUrl,
+  validateGoogleDocFetchUrl,
   withdrawRequestSchema,
   type PortalPermission,
   type TeamName,
@@ -154,7 +159,6 @@ const DEFAULT_BOOTSTRAP_SUPER_ADMINS = [
   'benjamin@vitara.ag',
   'douglas@vitara.ag',
 ];
-const ALLOWED_ORG_DOMAINS = ['@vitara.ag', '@sommalife.com'];
 const TERMINAL_STATUSES = new Set(['Done', 'Declined', 'Withdrawn']);
 const MIN_REQUEST_SEQ = 108;
 const MAX_IMPACTED_UNITS = 6;
@@ -166,6 +170,15 @@ function inviteDocIdForEmail(email: string): string {
     .digest('hex')
     .slice(0, 24);
   return `inv_${hash}`;
+}
+
+function formResponseDedupDocId(formResponseId: string): string {
+  const hash = crypto
+    .createHash('sha256')
+    .update(formResponseId.trim())
+    .digest('hex')
+    .slice(0, 32);
+  return `form_resp_${hash}`;
 }
 
 const ROLE_RANK: Record<UserRole, number> = {
@@ -215,10 +228,11 @@ function getPermissionsFromClaims(
   );
 }
 
+const ALLOWED_ORG_EMAIL_REGEX = /^[^@\s]+@(vitara\.ag|sommalife\.com)$/i;
+
 function isAllowedOrgEmail(email: string | null): boolean {
   if (!email) return false;
-  const lower = email.toLowerCase();
-  return ALLOWED_ORG_DOMAINS.some((domain) => lower.endsWith(domain));
+  return ALLOWED_ORG_EMAIL_REGEX.test(email.trim());
 }
 
 function isAdminRole(role: UserRole): boolean {
@@ -723,11 +737,16 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       team: input.team,
       priority: input.priority,
       requestedImpactedUnits: input.impactedUnits,
+      visibility: input.visibility,
     },
     aiCtx.vision,
     aiCtx.roadmap,
     aiCtx.framework,
-    { model: aiCtx.model, backend: aiCtx.backend }
+    {
+      model: aiCtx.model,
+      backend: aiCtx.backend,
+      allowExternalAi: input.visibility !== 'restricted',
+    }
   );
 
   const { aiAssessment, detectedUnits } = applyAiPolicy(rawAssessment, aiCtx);
@@ -899,8 +918,14 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
     // Normalize timing & nextReview consistently for Declined, Done, or dated items
     const isTerminalStatus =
       input.status === 'Declined' || input.status === 'Done';
+    const hasValidTimingLabel = Boolean(
+      input.timingLabel && input.timingLabel.trim().length >= 2
+    );
     const effectiveTimingType =
-      input.status === 'Declined' ? 'not_estimated' : input.timingType;
+      input.status === 'Declined' ||
+      (input.status === 'Done' && !hasValidTimingLabel)
+        ? 'not_estimated'
+        : input.timingType;
     const effectiveTimingLabel =
       effectiveTimingType === 'not_estimated' ? null : input.timingLabel;
     const effectiveTimingEndDate =
@@ -1035,7 +1060,11 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
     const prevLinkedPrds: string[] = Array.isArray(existing.linkedPrdIds)
       ? (existing.linkedPrdIds as string[])
       : [];
-    const nextLinkedPrds = input.linkedPrdIds ?? prevLinkedPrds;
+    // Confidentiality: restricted requests cannot link to shared Product Specs
+    const nextLinkedPrds =
+      input.visibility === 'restricted'
+        ? []
+        : input.linkedPrdIds ?? prevLinkedPrds;
     if (
       [...prevLinkedPrds].sort().join(',') !==
       [...nextLinkedPrds].sort().join(',')
@@ -1104,6 +1133,26 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       );
     }
 
+    // If request is restricted, detach it from any shared product_prds and roadmap_items atomically
+    let prdRefsToUnlink: FirebaseFirestore.DocumentReference[] = [];
+    let roadmapRefsToUnlink: FirebaseFirestore.DocumentReference[] = [];
+    if (input.visibility === 'restricted') {
+      const [prdSnap, roadmapSnap] = await Promise.all([
+        tx.get(
+          db
+            .collection('product_prds')
+            .where('linkedRequestIds', 'array-contains', input.requestId)
+        ),
+        tx.get(
+          db
+            .collection('roadmap_items')
+            .where('linkedRequestIds', 'array-contains', input.requestId)
+        ),
+      ]);
+      prdRefsToUnlink = prdSnap.docs.map((d) => d.ref);
+      roadmapRefsToUnlink = roadmapSnap.docs.map((d) => d.ref);
+    }
+
     const nowTs = FieldValue.serverTimestamp();
     const eventType = input.status === 'Declined' ? 'declined' : 'updated';
 
@@ -1128,6 +1177,17 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       latestUpdateBy: caller.displayName,
       updatedAt: nowTs,
     });
+
+    for (const prdRef of prdRefsToUnlink) {
+      tx.update(prdRef, {
+        linkedRequestIds: FieldValue.arrayRemove(input.requestId),
+      });
+    }
+    for (const rmRef of roadmapRefsToUnlink) {
+      tx.update(rmRef, {
+        linkedRequestIds: FieldValue.arrayRemove(input.requestId),
+      });
+    }
 
     tx.set(historyRef, {
       type: eventType,
@@ -1242,6 +1302,55 @@ export const vrpDeclineRequest = onVrpCall(async (request) => {
     const nowTs = FieldValue.serverTimestamp();
     const complianceCheck =
       input.complianceCheck ?? Boolean(existing.complianceCheck);
+    const effectiveComplianceNote = complianceCheck
+      ? String(
+          input.complianceNote ?? existing.complianceNote ?? input.reason
+        ).slice(0, 500)
+      : null;
+
+    const declineChanges: Array<{ field: string; from: string; to: string }> = [
+      {
+        field: 'status',
+        from: String(existing.status),
+        to: 'Declined',
+      },
+    ];
+    if (existing.timingType && existing.timingType !== 'not_estimated') {
+      const oldTiming = `${existing.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${existing.timingLabel ?? ''}`;
+      declineChanges.push({
+        field: 'timing',
+        from: oldTiming,
+        to: 'Not estimated',
+      });
+    }
+    if (existing.timingEndDate) {
+      declineChanges.push({
+        field: 'timingEndDate',
+        from: String(existing.timingEndDate),
+        to: '—',
+      });
+    }
+    if (existing.nextReview) {
+      declineChanges.push({
+        field: 'nextReview',
+        from: String(existing.nextReview),
+        to: '—',
+      });
+    }
+    if (Boolean(existing.complianceCheck) !== complianceCheck) {
+      declineChanges.push({
+        field: 'complianceCheck',
+        from: existing.complianceCheck ? 'Flagged' : 'Clear',
+        to: complianceCheck ? 'Flagged' : 'Clear',
+      });
+    }
+    if ((existing.complianceNote ?? null) !== effectiveComplianceNote) {
+      declineChanges.push({
+        field: 'complianceNote',
+        from: existing.complianceNote ? String(existing.complianceNote) : '—',
+        to: effectiveComplianceNote ?? '—',
+      });
+    }
 
     tx.update(reqRef, {
       status: 'Declined',
@@ -1250,9 +1359,7 @@ export const vrpDeclineRequest = onVrpCall(async (request) => {
       timingEndDate: null,
       nextReview: null,
       complianceCheck,
-      complianceNote: complianceCheck
-        ? input.complianceNote ?? existing.complianceNote ?? input.reason
-        : null,
+      complianceNote: effectiveComplianceNote,
       latestUpdate: `Declined: ${input.reason}`,
       latestUpdateAt: nowTs,
       latestUpdateBy: caller.displayName,
@@ -1265,13 +1372,7 @@ export const vrpDeclineRequest = onVrpCall(async (request) => {
       actorName: caller.displayName,
       actorRole: caller.role,
       reason: input.reason,
-      changes: [
-        {
-          field: 'status',
-          from: String(existing.status),
-          to: 'Declined',
-        },
-      ],
+      changes: declineChanges,
       createdAt: nowTs,
     });
 
@@ -1382,19 +1483,43 @@ export const vrpWithdrawRequest = onVrpCall(async (request) => {
       updatedAt: nowTs,
     });
 
+    const withdrawChanges: Array<{ field: string; from: string; to: string }> = [
+      {
+        field: 'status',
+        from: String(existing.status),
+        to: 'Withdrawn',
+      },
+    ];
+    if (existing.timingType && existing.timingType !== 'not_estimated') {
+      const oldTiming = `${existing.timingType === 'committed' ? 'Committed' : 'Estimate'}: ${existing.timingLabel ?? ''}`;
+      withdrawChanges.push({
+        field: 'timing',
+        from: oldTiming,
+        to: 'Not estimated',
+      });
+    }
+    if (existing.timingEndDate) {
+      withdrawChanges.push({
+        field: 'timingEndDate',
+        from: String(existing.timingEndDate),
+        to: '—',
+      });
+    }
+    if (existing.nextReview) {
+      withdrawChanges.push({
+        field: 'nextReview',
+        from: String(existing.nextReview),
+        to: '—',
+      });
+    }
+
     tx.set(historyRef, {
       type: 'withdrawn',
       actorUid: caller.uid,
       actorName: caller.displayName,
       actorRole: caller.role,
       reason: reasonText,
-      changes: [
-        {
-          field: 'status',
-          from: String(existing.status),
-          to: 'Withdrawn',
-        },
-      ],
+      changes: withdrawChanges,
       createdAt: nowTs,
     });
 
@@ -1672,6 +1797,8 @@ export const vrpRescoreRequest = onVrpCall(async (request) => {
   }
 
   const { vision, roadmap, framework, model, backend } = await loadAiContext();
+  const existingVisibility: 'team' | 'restricted' =
+    existing.visibility === 'restricted' ? 'restricted' : 'team';
   const aiAssessment = await scoreRequestWithAi(
     {
       title: String(existing.title),
@@ -1681,17 +1808,33 @@ export const vrpRescoreRequest = onVrpCall(async (request) => {
       requestedImpactedUnits: Array.isArray(existing.impactedUnitNames)
         ? (existing.impactedUnitNames as TeamName[])
         : [],
+      visibility: existingVisibility,
     },
     vision,
     roadmap,
     framework,
-    { model, backend }
+    {
+      model,
+      backend,
+      allowExternalAi: existingVisibility !== 'restricted',
+    }
   );
 
   const nowTs = FieldValue.serverTimestamp();
-  const oldScore = existing.aiAssessment?.alignmentScore ?? '—';
 
   await db.runTransaction(async (tx) => {
+    const latestSnap = await tx.get(reqRef);
+    if (!latestSnap.exists) {
+      throw new HttpsError('not-found', 'Request not found.');
+    }
+    const latest = latestSnap.data()!;
+    if (latest.status === 'Withdrawn' || latest.status === 'Declined') {
+      throw new HttpsError(
+        'failed-precondition',
+        `Closed (${latest.status}) requests cannot be re-scored.`
+      );
+    }
+    const oldScore = latest.aiAssessment?.alignmentScore ?? '—';
     tx.update(reqRef, {
       aiAssessment,
       updatedAt: nowTs,
@@ -1736,21 +1879,38 @@ export const vrpUpsertPrd = onVrpCall(async (request) => {
   const caller = requireAdmin(request);
   const input = parseOrThrow(upsertPrdSchema, request.data);
 
+  const uniqueLinkedIds = Array.from(new Set(input.linkedRequestIds));
   const docRef = input.id
     ? db.collection('product_prds').doc(input.id)
     : db.collection('product_prds').doc();
 
-  await docRef.set({
-    code: input.code,
-    title: input.title,
-    ownerTeam: input.ownerTeam,
-    status: input.status,
-    summary: input.summary,
-    content: input.content,
-    externalUrl: input.externalUrl,
-    linkedRequestIds: input.linkedRequestIds,
-    updatedAt: new Date().toISOString(),
-    updatedBy: caller.displayName,
+  await db.runTransaction(async (tx) => {
+    if (uniqueLinkedIds.length > 0) {
+      const reqSnaps = await Promise.all(
+        uniqueLinkedIds.map((id) => tx.get(db.collection('requests').doc(id)))
+      );
+      for (const reqSnap of reqSnaps) {
+        if (reqSnap.exists && reqSnap.data()?.visibility === 'restricted') {
+          throw new HttpsError(
+            'failed-precondition',
+            'Restricted requests cannot be linked to shared Product Specs.'
+          );
+        }
+      }
+    }
+
+    tx.set(docRef, {
+      code: input.code,
+      title: input.title,
+      ownerTeam: input.ownerTeam,
+      status: input.status,
+      summary: input.summary,
+      content: input.content,
+      externalUrl: input.externalUrl,
+      linkedRequestIds: uniqueLinkedIds,
+      updatedAt: new Date().toISOString(),
+      updatedBy: caller.displayName,
+    });
   });
 
   return { id: docRef.id };
@@ -2264,18 +2424,80 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
   }
   const input = parsed.data;
 
-  // Idempotency check if Google Forms response ID is supplied
-  if (input.formResponseId) {
+  // Fast pre-check if Google Forms response ID is supplied (atomic lock is enforced inside db.runTransaction below)
+  const dedupRef = input.formResponseId
+    ? db.collection('meta').doc(formResponseDedupDocId(input.formResponseId))
+    : null;
+
+  const logDuplicateAndRespond = async (dupInfo: {
+    id: string;
+    displayId: string;
+    title?: string;
+    team?: TeamName;
+    requesterName?: string;
+    aiScore?: number;
+  }) => {
+    try {
+      await db.collection('intake_logs').doc().set({
+        source: 'Google Form',
+        displayId: dupInfo.displayId || dupInfo.id,
+        title: (dupInfo.title ?? input.title ?? 'Duplicate Form Entry').slice(
+          0,
+          160
+        ),
+        team: dupInfo.team ?? 'Ops',
+        requesterName: (
+          dupInfo.requesterName ??
+          input.requesterName ??
+          'Google Form Requester'
+        ).slice(0, 80),
+        aiScore: Number(dupInfo.aiScore ?? 0),
+        status: 'duplicate',
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal logging
+    }
+    res.status(200).json({
+      duplicate: true,
+      id: dupInfo.id,
+      displayId: dupInfo.displayId,
+    });
+  };
+
+  if (input.formResponseId && dedupRef) {
+    const preDedupSnap = await dedupRef.get();
+    if (preDedupSnap.exists) {
+      const d = preDedupSnap.data()!;
+      await logDuplicateAndRespond({
+        id: String(d.requestId ?? ''),
+        displayId: String(d.displayId ?? ''),
+        title: typeof d.title === 'string' ? d.title : undefined,
+        team: d.team as TeamName | undefined,
+        requesterName:
+          typeof d.requesterName === 'string' ? d.requesterName : undefined,
+        aiScore: typeof d.aiScore === 'number' ? d.aiScore : undefined,
+      });
+      return;
+    }
     const dupSnap = await db
       .collection('requests')
       .where('sourceResponseId', '==', input.formResponseId)
       .limit(1)
       .get();
     if (!dupSnap.empty) {
-      res.status(200).json({
-        duplicate: true,
+      const existingDup = dupSnap.docs[0].data();
+      await logDuplicateAndRespond({
         id: dupSnap.docs[0].id,
-        displayId: dupSnap.docs[0].data().displayId,
+        displayId: String(existingDup.displayId ?? dupSnap.docs[0].id),
+        title:
+          typeof existingDup.title === 'string' ? existingDup.title : undefined,
+        team: existingDup.team as TeamName | undefined,
+        requesterName:
+          typeof existingDup.requesterName === 'string'
+            ? existingDup.requesterName
+            : undefined,
+        aiScore: Number(existingDup.aiAssessment?.alignmentScore ?? 0),
       });
       return;
     }
@@ -2348,20 +2570,22 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       const userRecord = await auth.getUserByEmail(
         input.requesterEmail.toLowerCase()
       );
-      requesterUid = userRecord.uid;
-      watchers = [userRecord.uid];
-      const profileSnap = await db
-        .collection('user_profiles')
-        .doc(userRecord.uid)
-        .get();
-      const rawUnit = profileSnap.exists
-        ? (profileSnap.data()?.unit as string | undefined)
-        : undefined;
-      if (rawUnit && (TEAMS as readonly string[]).includes(rawUnit)) {
-        profileUnit = rawUnit as TeamName;
+      if (canBindWebhookRequester(userRecord)) {
+        requesterUid = userRecord.uid;
+        watchers = [userRecord.uid];
+        const profileSnap = await db
+          .collection('user_profiles')
+          .doc(userRecord.uid)
+          .get();
+        const rawUnit = profileSnap.exists
+          ? (profileSnap.data()?.unit as string | undefined)
+          : undefined;
+        if (rawUnit && (TEAMS as readonly string[]).includes(rawUnit)) {
+          profileUnit = rawUnit as TeamName;
+        }
       }
     } catch {
-      // Unregistered or external email — keep anonymous intake identity
+      // Unregistered, disabled, unverified, or external email — keep anonymous intake identity
     }
   }
 
@@ -2378,6 +2602,7 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       team: resolvedTeam,
       priority: input.priority,
       requestedImpactedUnits: input.impactedUnits,
+      visibility: 'team',
     },
     aiCtx.vision,
     aiCtx.roadmap,
@@ -2407,7 +2632,50 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
   const reqRef = db.collection('requests').doc();
   const counterRef = db.collection('meta').doc('counters');
 
-  const created = await db.runTransaction(async (tx) => {
+  const txOutcome = await db.runTransaction(async (tx) => {
+    // Atomic idempotency check inside transaction eliminates concurrent duplicate-creation race
+    if (input.formResponseId && dedupRef) {
+      const dedupSnap = await tx.get(dedupRef);
+      if (dedupSnap.exists) {
+        const d = dedupSnap.data()!;
+        return {
+          duplicate: true as const,
+          id: String(d.requestId ?? ''),
+          displayId: String(d.displayId ?? ''),
+          title: typeof d.title === 'string' ? d.title : resolvedTitle,
+          team: (d.team as TeamName) ?? resolvedTeam,
+          requesterName:
+            typeof d.requesterName === 'string'
+              ? d.requesterName
+              : requesterName,
+          aiScore:
+            typeof d.aiScore === 'number'
+              ? d.aiScore
+              : aiAssessment.alignmentScore,
+        };
+      }
+      const legacyDupSnap = await tx.get(
+        db
+          .collection('requests')
+          .where('sourceResponseId', '==', input.formResponseId)
+          .limit(1)
+      );
+      if (!legacyDupSnap.empty) {
+        const existingDup = legacyDupSnap.docs[0].data();
+        return {
+          duplicate: true as const,
+          id: legacyDupSnap.docs[0].id,
+          displayId: String(
+            existingDup.displayId ?? legacyDupSnap.docs[0].id
+          ),
+          title: String(existingDup.title ?? resolvedTitle),
+          team: (existingDup.team as TeamName) ?? resolvedTeam,
+          requesterName: String(existingDup.requesterName ?? requesterName),
+          aiScore: Number(existingDup.aiAssessment?.alignmentScore ?? 0),
+        };
+      }
+    }
+
     const counterSnap = await tx.get(counterRef);
     const currentNext = counterSnap.exists
       ? Number(counterSnap.data()?.nextRequestNumber ?? MIN_REQUEST_SEQ)
@@ -2420,6 +2688,19 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
 
     tx.set(counterRef, { nextRequestNumber: seq + 1 }, { merge: true });
     const nowTs = FieldValue.serverTimestamp();
+
+    if (input.formResponseId && dedupRef) {
+      tx.set(dedupRef, {
+        sourceResponseId: input.formResponseId,
+        requestId: reqRef.id,
+        displayId,
+        title: resolvedTitle,
+        team: resolvedTeam,
+        requesterName,
+        aiScore: aiAssessment.alignmentScore,
+        createdAt: nowTs,
+      });
+    }
 
     tx.set(reqRef, {
       displayId,
@@ -2474,15 +2755,28 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       createdAt: nowTs,
     });
 
-    return { id: reqRef.id, displayId };
+    return { duplicate: false as const, id: reqRef.id, displayId };
   });
+
+  if (txOutcome.duplicate) {
+    await logDuplicateAndRespond(txOutcome);
+    return;
+  }
+
+  const created = txOutcome;
 
   await Promise.all([
     notifyUnitLeads(
       impactedUnitNames,
       created.id,
       created.displayId,
-      resolvedTitle
+      resolvedTitle,
+      {
+        status: 'Submitted',
+        timing: 'Not estimated',
+        visibility: 'team',
+        actorUid: requesterUid,
+      }
     ),
     dispatchAutomationEvent(db, 'request.created', {
       displayId: created.displayId,
@@ -2559,6 +2853,11 @@ export const vrpUpsertConnector = onVrpCall(async (request) => {
         'invalid-argument',
         'Webhook URL is required for a new connector.'
       );
+    }
+
+    const urlCheck = validateConnectorWebhookUrl(webhookUrl, input.provider);
+    if (!urlCheck.ok) {
+      throw new HttpsError('invalid-argument', urlCheck.message);
     }
 
     const signingSecret =
@@ -2688,11 +2987,16 @@ export const vrpBulkImportRequests = onVrpCall(async (request) => {
         team: row.team,
         priority: row.priority,
         requestedImpactedUnits: [row.team],
+        visibility: row.visibility,
       },
       aiCtx.vision,
       aiCtx.roadmap,
       aiCtx.framework,
-      { model: aiCtx.model, backend: aiCtx.backend }
+      {
+        model: aiCtx.model,
+        backend: aiCtx.backend,
+        allowExternalAi: row.visibility !== 'restricted',
+      }
     );
 
     const { aiAssessment, detectedUnits } = applyAiPolicy(rawAssessment, aiCtx);
@@ -2847,12 +3151,75 @@ export const vrpImportGoogleDoc = onVrpCall(async (request) => {
   const exportUrl = `https://docs.google.com/document/d/${encodeURIComponent(docId)}/export?format=txt`;
   let rawText = '';
 
+  const restrictedDocError = () =>
+    new HttpsError(
+      'failed-precondition',
+      'Could not export this Google Doc directly (it may be restricted to signed-in Workspace users). Set link access to "Anyone with the link can view", or paste/upload the exported .txt/.md content.'
+    );
+
   try {
-    const res = await fetch(exportUrl, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: AbortSignal.timeout(12000),
-    });
+    let currentUrl = exportUrl;
+    let res: Response | null = null;
+    const deadlineMs = Date.now() + 15000;
+    for (let hop = 0; hop <= 5; hop++) {
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs <= 0) {
+        throw new HttpsError(
+          'unavailable',
+          'Timed out fetching Google Doc export. Verify sharing permissions and retry.'
+        );
+      }
+      const check = validateGoogleDocFetchUrl(currentUrl);
+      if (!check.ok) {
+        if (check.restricted) throw restrictedDocError();
+        throw new HttpsError('failed-precondition', check.message);
+      }
+      res = await fetch(check.url, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(remainingMs),
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        void res.body?.cancel().catch(() => {});
+        if (!location) {
+          throw new HttpsError(
+            'failed-precondition',
+            'Google Doc export returned an invalid redirect.'
+          );
+        }
+        const nextCheck = validateGoogleDocFetchUrl(location, check.url);
+        if (!nextCheck.ok) {
+          if (nextCheck.restricted) throw restrictedDocError();
+          throw new HttpsError('failed-precondition', nextCheck.message);
+        }
+        if (hop === 5) {
+          throw new HttpsError(
+            'failed-precondition',
+            'Too many redirects while exporting Google Doc.'
+          );
+        }
+        currentUrl = nextCheck.url;
+        continue;
+      }
+      break;
+    }
+
+    if (!res) {
+      throw new HttpsError(
+        'unavailable',
+        'Could not complete Google Doc export request.'
+      );
+    }
+
+    if (res.url) {
+      const finalCheck = validateGoogleDocFetchUrl(res.url);
+      if (!finalCheck.ok) {
+        if (finalCheck.restricted) throw restrictedDocError();
+        throw new HttpsError('failed-precondition', finalCheck.message);
+      }
+    }
+
     const body = await res.text();
     const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
 
@@ -2861,10 +3228,7 @@ export const vrpImportGoogleDoc = onVrpCall(async (request) => {
       contentType.includes('text/html') ||
       /<!doctype html|<html|ServiceLogin|accounts\.google\.com/i.test(body.slice(0, 500))
     ) {
-      throw new HttpsError(
-        'failed-precondition',
-        'Could not export this Google Doc directly (it may be restricted to signed-in Workspace users). Set link access to "Anyone with the link can view", or paste/upload the exported .txt/.md content.'
-      );
+      throw restrictedDocError();
     }
     rawText = body.replace(/^\uFEFF/, '').trim().slice(0, 25000);
   } catch (err) {
@@ -2886,10 +3250,16 @@ export const vrpImportGoogleDoc = onVrpCall(async (request) => {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
-  const inferredTitle =
+  const maxTitleLen = input.target === 'vision' ? 120 : 160;
+  const rawInferredTitle = (
     input.titleOverride?.trim() ||
-    lines[0]?.replace(/^#+\s*/, '').slice(0, 120) ||
-    `Google Doc ${docId.slice(0, 8)}`;
+    lines[0]?.replace(/^#+\s*/, '') ||
+    `Google Doc ${docId.slice(0, 8)}`
+  ).slice(0, maxTitleLen);
+  const inferredTitle =
+    rawInferredTitle.length >= 4
+      ? rawInferredTitle
+      : `${rawInferredTitle} (Google Doc)`.slice(0, maxTitleLen);
 
   const nowIso = new Date().toISOString();
 
@@ -3001,12 +3371,17 @@ async function executeStalenessSweep(actorName: string) {
       timingType !== 'not_estimated' &&
       Boolean(timingEndDate) &&
       timingEndDate! < todayUtc;
+    const trimmedReview = nextReview?.trim() ?? '';
+    const reviewDatePassed =
+      timingType === 'not_estimated' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(trimmedReview) &&
+      trimmedReview < todayUtc;
     const missingTiming =
       timingType === 'not_estimated' &&
-      !nextReview?.trim() &&
+      !trimmedReview &&
       ['Under review', 'Backlog', 'Planned', 'In progress'].includes(status);
 
-    if (datePassed || missingTiming) {
+    if (datePassed || reviewDatePassed || missingTiming) {
       staleList.push({
         displayId: String(d.displayId ?? doc.id),
         title: String(d.title ?? ''),
@@ -3144,9 +3519,11 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
   ).slice(0, 80);
 
   const portalUrl = getActivePortalUrl();
-  const statusMatch = rawText.match(/^\/?status\s+([A-Z]+-?\d+)/i);
+  const statusMatch = rawText.match(
+    /^\/?(?:status|statut)\s+([A-Z]+(?:[-\s]?\d+))/i
+  );
   if (statusMatch) {
-    const queryId = statusMatch[1].toUpperCase();
+    const queryId = normalizeChatStatusQueryId(statusMatch[1]);
     const snap = await db
       .collection('requests')
       .where('displayId', '==', queryId)
@@ -3175,13 +3552,14 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
     return;
   }
 
-  const reqMatch = rawText.match(/^\/?request\s+(.+)$/is);
+  const reqMatch = rawText.match(/^\/?(?:request|demande)\s+(.+)$/is);
   if (reqMatch) {
     const parts = reqMatch[1].split('|').map((p) => p.trim());
-    const teamRaw = parts.length >= 3 ? parts[0] : 'Ops';
-    const title = (parts.length >= 3 ? parts[1] : parts[0] || '').slice(0, 160);
+    const hasExplicitTeam = parts.length >= 3;
+    const teamRaw = hasExplicitTeam ? parts[0] : '';
+    const title = (hasExplicitTeam ? parts[1] : parts[0] || '').slice(0, 160);
     const problem = (
-      parts.length >= 3 ? parts.slice(2).join(' | ') : parts[1] || title
+      hasExplicitTeam ? parts.slice(2).join(' | ') : parts[1] || title
     ).slice(0, 3000);
 
     if (title.length < 5 || problem.length < 10) {
@@ -3191,26 +3569,13 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
       return;
     }
 
-    const teamLower = teamRaw.toLowerCase();
     const team: TeamName =
-      teamLower === 'operations'
-        ? 'Ops'
-        : teamLower === 'business development'
-          ? 'BD'
-          : ([
-              'Logistics',
-              'Finance',
-              'Ops',
-              'BD',
-              'Conservation',
-              'Product Committee',
-              'Engineering',
-              'Other',
-            ] as const).find((t) => t.toLowerCase() === teamLower) ?? 'Ops';
+      (hasExplicitTeam ? resolveTeamAlias(teamRaw) : undefined) ??
+      inferTeamFromText(`${title}\n${problem}`);
 
     const aiCtx = await loadAiContext();
     const rawAssessment = await scoreRequestWithAi(
-      { title, problem, team },
+      { title, problem, team, visibility: 'team' },
       aiCtx.vision,
       aiCtx.roadmap,
       aiCtx.framework,

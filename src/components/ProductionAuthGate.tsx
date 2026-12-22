@@ -15,13 +15,14 @@ import {
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { extractErrorMessage } from '@/lib/api';
+import { formatAuthError } from '@/domain/validation';
 import { firebaseAuth, googleProvider, hasFirebaseConfig } from '@/lib/firebase';
 import { LanguageSelect, useLanguage } from './LanguageProvider';
 import { useTheme } from './ThemeProvider';
 
 interface ProductionAuthGateProps {
   errorBanner: string | null;
+  onClearError?: () => void;
 }
 
 const ALLOWED_DOMAINS = ['@vitara.ag', '@sommalife.com'];
@@ -31,7 +32,10 @@ function isAllowedWorkEmail(email: string): boolean {
   return ALLOWED_DOMAINS.some((domain) => lower.endsWith(domain));
 }
 
-export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
+export function ProductionAuthGate({
+  errorBanner,
+  onClearError,
+}: ProductionAuthGateProps) {
   const { theme } = useTheme();
   const { t, lang } = useLanguage();
   const [showEmailForm, setShowEmailForm] = useState(false);
@@ -50,10 +54,12 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
     if (!firebaseAuth) return;
     setLoading(true);
     setError(null);
+    onClearError?.();
     try {
       await signInWithPopup(firebaseAuth, googleProvider);
     } catch (err) {
-      setError(extractErrorMessage(err));
+      const msg = formatAuthError(err, lang);
+      if (msg) setError(msg);
     } finally {
       setLoading(false);
     }
@@ -63,6 +69,7 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
     e.preventDefault();
     if (!firebaseAuth) return;
     setError(null);
+    onClearError?.();
     setVerificationSent(false);
     setResetSent(false);
 
@@ -81,7 +88,8 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
         await sendPasswordResetEmail(firebaseAuth, normalizedEmail);
         setResetSent(true);
       } catch (err) {
-        setError(extractErrorMessage(err));
+        const msg = formatAuthError(err, lang);
+        if (msg) setError(msg);
       } finally {
         setLoading(false);
       }
@@ -129,7 +137,8 @@ export function ProductionAuthGate({ errorBanner }: ProductionAuthGateProps) {
         }
       }
     } catch (err) {
-      setError(extractErrorMessage(err));
+      const msg = formatAuthError(err, lang);
+      if (msg) setError(msg);
     } finally {
       setLoading(false);
     }

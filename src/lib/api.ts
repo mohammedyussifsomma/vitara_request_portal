@@ -103,7 +103,7 @@ export function subscribeToRequests(
   uid: string,
   role: UserRole,
   unit: TeamName | null,
-  onData: (items: RequestRecord[]) => void,
+  onData: (items: RequestRecord[], allBucketsLoaded?: boolean) => void,
   onError: (msg: string) => void
 ): Unsubscribe {
   if (!firestoreDb) return () => {};
@@ -112,15 +112,31 @@ export function subscribeToRequests(
 
   if (role === 'admin' || role === 'super_admin') {
     const q = query(reqCol, orderBy('updatedAt', 'desc'), limit(200));
+    let settled = false;
     return onSnapshot(
       q,
       (snap) => {
-        onData(snap.docs.map((d) => mapRequestDoc(d.id, d.data())));
+        settled = true;
+        onData(
+          snap.docs.map((d) => mapRequestDoc(d.id, d.data())),
+          true
+        );
       },
-      (err) => onError(extractErrorMessage(err))
+      (err) => {
+        if (!settled) {
+          settled = true;
+          onData([], true);
+        }
+        onError(extractErrorMessage(err));
+      }
     );
   }
 
+  const expectedKeys = new Set<string>(['team', 'mine']);
+  if (role === 'unit_lead' && unit) {
+    expectedKeys.add('unit');
+  }
+  const loadedKeys = new Set<string>();
   const buckets = new Map<string, Map<string, RequestRecord>>();
   const emitMerged = () => {
     const merged = new Map<string, RequestRecord>();
@@ -132,7 +148,7 @@ export function subscribeToRequests(
     const sorted = Array.from(merged.values()).sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt)
     );
-    onData(sorted);
+    onData(sorted, loadedKeys.size >= expectedKeys.size);
   };
 
   const unsubs: Unsubscribe[] = [];
@@ -147,9 +163,15 @@ export function subscribeToRequests(
           m.set(d.id, mapRequestDoc(d.id, d.data() as Record<string, unknown>));
         }
         buckets.set(key, m);
+        loadedKeys.add(key);
         emitMerged();
       },
-      (err) => onError(extractErrorMessage(err))
+      (err) => {
+        buckets.set(key, new Map());
+        loadedKeys.add(key);
+        emitMerged();
+        onError(extractErrorMessage(err));
+      }
     );
     unsubs.push(unsub);
   };

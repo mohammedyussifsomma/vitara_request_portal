@@ -489,6 +489,7 @@ export async function scoreRequestWithAi(
     team: TeamName;
     priority?: string;
     requestedImpactedUnits?: TeamName[];
+    visibility?: 'team' | 'restricted';
   },
   vision: VisionContext,
   roadmap: RoadmapContextItem[],
@@ -497,6 +498,7 @@ export async function scoreRequestWithAi(
     model?: string;
     backend?: 'firebase_google_ai' | 'firebase_vertex_ai';
     projectId?: string;
+    allowExternalAi?: boolean;
   }
 ): Promise<AiAssessment> {
   const baseline = computeDeterministicAlignment(
@@ -505,6 +507,12 @@ export async function scoreRequestWithAi(
     roadmap,
     framework
   );
+
+  // Confidentiality: restricted requests must remain strictly local/deterministic
+  // and must NEVER be transmitted to external Gemini / Vertex AI services.
+  if (input.visibility === 'restricted' || options?.allowExternalAi === false) {
+    return baseline;
+  }
 
   const selectedModel = options?.model || 'gemini-2.5-flash';
   const selectedBackend = options?.backend || 'firebase_google_ai';

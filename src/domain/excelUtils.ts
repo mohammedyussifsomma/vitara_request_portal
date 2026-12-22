@@ -52,6 +52,9 @@ export function normalizeTeam(raw: string): TeamName {
     lower.includes('business') ||
     lower.includes('développement commercial') ||
     lower.includes('developpement commercial') ||
+    lower.includes('dév. commercial') ||
+    lower.includes('dev. commercial') ||
+    lower.includes('dev commercial') ||
     lower === 'bd'
   ) {
     return 'BD';

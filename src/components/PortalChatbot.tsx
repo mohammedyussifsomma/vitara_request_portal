@@ -242,13 +242,19 @@ export function PortalChatbot({
   const updateDraftField = (
     msgId: string,
     baseDraft: ChatRequestDraft,
-    patch: Partial<Pick<ChatRequestDraft, 'title' | 'problem' | 'team' | 'priority'>>
+    patch: Partial<
+      Pick<
+        ChatRequestDraft,
+        'title' | 'problem' | 'team' | 'priority' | 'visibility'
+      >
+    >
   ) => {
     const current = draftEdits[msgId] ?? baseDraft;
     const nextTitle = patch.title ?? current.title;
     const nextProblem = patch.problem ?? current.problem;
     const nextTeam = patch.team ?? current.team;
     const nextPriority = patch.priority ?? current.priority;
+    const nextVisibility = patch.visibility ?? current.visibility;
 
     const recalculated = computeDeterministicAlignment(
       {
@@ -270,6 +276,7 @@ export function PortalChatbot({
         problem: nextProblem,
         team: nextTeam,
         priority: nextPriority,
+        visibility: nextVisibility,
         impactedUnits: recalculated.impactedUnits,
         assessment: recalculated,
       },
@@ -345,7 +352,11 @@ export function PortalChatbot({
             <button
               type="button"
               onClick={() => onOpenChange(true)}
-              aria-label="Open Vitara AI Assistant"
+              aria-label={
+                lang === 'fr'
+                  ? 'Ouvrir l’Assistant IA Vitara'
+                  : 'Open Vitara AI Assistant'
+              }
               className="inline-flex items-center gap-2 rounded-full border px-4 py-3 text-xs font-bold shadow-2xl animate-pulse-soft btn-tactile cursor-pointer"
               style={{
                 backgroundColor: 'var(--header-bg)',
@@ -428,7 +439,11 @@ export function PortalChatbot({
 
               <button
                 type="button"
-                aria-label="Reset conversation"
+                aria-label={
+                  lang === 'fr'
+                    ? 'Réinitialiser la conversation'
+                    : 'Reset conversation'
+                }
                 onClick={() => {
                   setMessages([initialGreeting]);
                   setDraftEdits({});
@@ -441,7 +456,11 @@ export function PortalChatbot({
 
               <button
                 type="button"
-                aria-label="Close Vitara Assistant"
+                aria-label={
+                  lang === 'fr'
+                    ? 'Fermer l’Assistant Vitara'
+                    : 'Close Vitara Assistant'
+                }
                 onClick={() => onOpenChange(false)}
                 className="rounded-full p-1.5 opacity-80 hover:opacity-100 cursor-pointer"
               >
@@ -554,7 +573,8 @@ export function PortalChatbot({
                               : 'Ready Request Draft'}
                           </span>
                           <span className="rounded-full px-2 py-0.5 font-mono-tabular text-[10px] font-bold badge-accent">
-                            AI {draft.assessment.alignmentScore}/100 ·{' '}
+                            {lang === 'fr' ? 'IA' : 'AI'}{' '}
+                            {draft.assessment.alignmentScore}/100 ·{' '}
                             {translateTier(draft.assessment.alignmentTier, lang)}
                           </span>
                         </div>
@@ -622,6 +642,39 @@ export function PortalChatbot({
 
                         <div>
                           <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                            {lang === 'fr' ? 'Visibilité' : 'Visibility'}
+                          </label>
+                          <select
+                            aria-label={
+                              lang === 'fr'
+                                ? 'Visibilité du brouillon'
+                                : 'Draft visibility'
+                            }
+                            value={draft.visibility}
+                            onChange={(e) =>
+                              updateDraftField(msg.id, draft, {
+                                visibility: e.target.value as
+                                  | 'team'
+                                  | 'restricted',
+                              })
+                            }
+                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
+                          >
+                            <option value="team">
+                              {lang === 'fr'
+                                ? 'Toute l’équipe'
+                                : 'Team-wide'}
+                            </option>
+                            <option value="restricted">
+                              {lang === 'fr'
+                                ? 'Restreinte (Confidentiel)'
+                                : 'Restricted (Confidential)'}
+                            </option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                             {lang === 'fr' ? 'Problème et impact' : 'Problem & Impact'}
                           </label>
                           <textarea
@@ -663,6 +716,7 @@ export function PortalChatbot({
                                 problem: draft.problem,
                                 team: draft.team,
                                 priority: draft.priority,
+                                visibility: draft.visibility,
                                 source: 'Portal Assistant',
                               })
                             }
@@ -793,7 +847,9 @@ export function PortalChatbot({
               <button
                 type="submit"
                 disabled={thinking || input.trim().length === 0}
-                aria-label="Send message"
+                aria-label={
+                  lang === 'fr' ? 'Envoyer le message' : 'Send message'
+                }
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] transition-opacity hover:opacity-90 btn-tactile disabled:opacity-40 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />

@@ -724,17 +724,27 @@ export function OnboardingModal({
           <div
             className="flex items-center gap-1.5"
             role="tablist"
-            aria-label="Tutorial screen selector"
+            aria-label={
+              lang === 'fr'
+                ? 'Sélecteur d’écran du guide'
+                : 'Tutorial screen selector'
+            }
           >
             {TUTORIAL_SLIDES.map((s, idx) => {
               const active = idx === slideIndex;
+              const dotTitle =
+                lang === 'fr' ? SLIDES_FR[s.id]?.title ?? s.title : s.title;
               return (
                 <button
                   key={s.id}
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  aria-label={`Screen ${idx + 1}: ${s.title}`}
+                  aria-label={
+                    lang === 'fr'
+                      ? `Écran ${idx + 1} : ${dotTitle}`
+                      : `Screen ${idx + 1}: ${dotTitle}`
+                  }
                   onClick={() => setSlideIndex(idx)}
                   className={`h-2 rounded-full transition-all cursor-pointer ${
                     active ? 'w-6' : 'w-2 opacity-40 hover:opacity-75'

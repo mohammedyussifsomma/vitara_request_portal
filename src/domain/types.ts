@@ -276,7 +276,7 @@ export interface PortalNotification {
 
 export interface IntakeLogEntry {
   id: string;
-  source: 'Google Form' | 'Portal';
+  source: 'Google Form' | 'Google Chat' | 'Portal';
   displayId: string;
   title: string;
   team: TeamName;

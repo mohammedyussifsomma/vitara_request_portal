@@ -35,6 +35,8 @@ export function normalizeEndpointPath(raw: string): string {
   );
 }
 
+const PRE_TERM_REGEX = /(?<![a-z0-9-])pres?(?![a-z0-9-])/i;
+
 export function formatPlainServiceArea(
   endpoint: string,
   lang: 'en' | 'fr' = 'en'
@@ -58,7 +60,7 @@ export function formatPlainServiceArea(
       : 'Warehouse & Bag Sync';
   }
   if (
-    lower.includes('pre') ||
+    PRE_TERM_REGEX.test(lower) ||
     lower.includes('purchase') ||
     lower.includes('payment')
   ) {
@@ -474,9 +476,9 @@ export function buildIssuesAnalysis(params: {
     const codes = Array.from(ep.errorCodes).sort((a, b) => a - b);
     const orgs = Array.from(ep.orgs).slice(0, 4);
     const plainServiceArea = formatPlainServiceArea(ep.endpoint);
-    const suggestedTeam: TeamName = ep.endpoint.includes('pre') || ep.endpoint.includes('payment')
+    const suggestedTeam: TeamName = PRE_TERM_REGEX.test(ep.endpoint) || ep.endpoint.toLowerCase().includes('payment')
       ? 'Finance'
-      : ep.endpoint.includes('inventory') || ep.endpoint.includes('bag')
+      : ep.endpoint.toLowerCase().includes('inventory') || ep.endpoint.toLowerCase().includes('bag')
         ? 'Logistics'
         : 'Engineering';
 

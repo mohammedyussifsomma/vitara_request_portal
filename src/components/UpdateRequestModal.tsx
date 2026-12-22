@@ -12,6 +12,7 @@ import {
 } from '@/domain/types';
 import {
   formatValidationError,
+  PRE_PLANNED_STATUSES,
   PRODUCT_EDITABLE_STATUSES,
   updateRequestSchema,
 } from '@/domain/validation';
@@ -45,6 +46,7 @@ interface UpdateRequestModalProps {
 }
 
 const MAX_UNITS = 6;
+const MAX_PRDS = 10;
 
 export function UpdateRequestModal({
   request,
@@ -68,22 +70,35 @@ export function UpdateRequestModal({
   const [complianceNote, setComplianceNote] = useState('');
   const [visibility, setVisibility] = useState<'team' | 'restricted'>('team');
   const [reason, setReason] = useState('');
+  const [legacyTimingAdjusted, setLegacyTimingAdjusted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!request) return;
-    setStatus(
-      request.status === 'Withdrawn' ? 'Under review' : request.status
-    );
-    setTimingType(request.timingType);
+    const initialStatus =
+      request.status === 'Withdrawn' ? 'Under review' : request.status;
+    const hasLegacyCommittedOnPrePlanned =
+      (PRE_PLANNED_STATUSES as readonly string[]).includes(initialStatus) &&
+      request.timingType === 'committed';
+    const safeInitialTiming: TimingType = hasLegacyCommittedOnPrePlanned
+      ? request.timingLabel && request.timingLabel.trim().length >= 2
+        ? 'provisional'
+        : 'not_estimated'
+      : request.timingType;
+
+    setStatus(initialStatus);
+    setTimingType(safeInitialTiming);
+    setLegacyTimingAdjusted(hasLegacyCommittedOnPrePlanned);
     setTimingLabel(request.timingLabel ?? '');
     setTimingEndDate(request.timingEndDate ?? '');
     setNextReview(request.nextReview ?? '');
     setPriority(request.priority);
     setRoadmapLink(request.roadmapLink ?? '');
     setLinkedRoadmapId(request.linkedRoadmapId ?? '');
-    setLinkedPrdIds(request.linkedPrdIds ?? []);
+    setLinkedPrdIds(
+      request.visibility === 'restricted' ? [] : request.linkedPrdIds ?? []
+    );
     setImpactedUnits((request.impactedUnitNames ?? []).slice(0, MAX_UNITS));
     setComplianceCheck(request.complianceCheck);
     setComplianceNote(request.complianceNote ?? '');
@@ -93,8 +108,13 @@ export function UpdateRequestModal({
     setSaving(false);
   }, [request]);
 
+  const isPrePlanned = (PRE_PLANNED_STATUSES as readonly string[]).includes(
+    status
+  );
+
   const handleStatusChange = (nextStatus: RequestRecord['status']) => {
     setStatus(nextStatus);
+    setLegacyTimingAdjusted(false);
     if (nextStatus === 'Declined') {
       setTimingType('not_estimated');
       setTimingLabel('');
@@ -102,10 +122,24 @@ export function UpdateRequestModal({
       setNextReview('');
     } else if (nextStatus === 'Done') {
       setNextReview('');
+      if (timingType !== 'not_estimated' && timingLabel.trim().length < 2) {
+        setTimingType('not_estimated');
+        setTimingLabel('');
+        setTimingEndDate('');
+      }
+    } else if (
+      (PRE_PLANNED_STATUSES as readonly string[]).includes(nextStatus) &&
+      timingType === 'committed'
+    ) {
+      setTimingType(
+        timingLabel.trim().length >= 2 ? 'provisional' : 'not_estimated'
+      );
     }
   };
 
   const handleTimingTypeChange = (nextType: TimingType) => {
+    if (nextType === 'committed' && isPrePlanned) return;
+    setLegacyTimingAdjusted(false);
     setTimingType(nextType);
     if (nextType !== 'not_estimated') {
       setNextReview('');
@@ -113,9 +147,11 @@ export function UpdateRequestModal({
   };
 
   const togglePrd = (id: string) => {
-    setLinkedPrdIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
+    setLinkedPrdIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= MAX_PRDS) return prev;
+      return [...prev, id];
+    });
   };
 
   const toggleUnit = (u: TeamName) => {
@@ -135,11 +171,16 @@ export function UpdateRequestModal({
     const isDone = status === 'Done';
     const effectiveTimingType: TimingType = isDeclined
       ? 'not_estimated'
-      : timingType;
+      : isDone && timingType !== 'not_estimated' && timingLabel.trim().length < 2
+        ? 'not_estimated'
+        : timingType;
     const effectiveNextReview =
       isDeclined || isDone || effectiveTimingType !== 'not_estimated'
         ? null
         : nextReview || null;
+
+    const effectiveLinkedPrdIds =
+      visibility === 'restricted' ? [] : linkedPrdIds;
 
     const parsed = updateRequestSchema.safeParse({
       requestId: request.id,
@@ -156,7 +197,7 @@ export function UpdateRequestModal({
       complianceNote: complianceCheck ? complianceNote : null,
       visibility,
       impactedUnits,
-      linkedPrdIds,
+      linkedPrdIds: effectiveLinkedPrdIds,
       linkedRoadmapId: linkedRoadmapId || null,
       reason,
     });
@@ -171,7 +212,7 @@ export function UpdateRequestModal({
       await onSave({
         ...parsed.data,
         impactedUnits,
-        linkedPrdIds,
+        linkedPrdIds: effectiveLinkedPrdIds,
         linkedRoadmapId: linkedRoadmapId || null,
       });
       onClose();
@@ -208,7 +249,11 @@ export function UpdateRequestModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close update dialog"
+              aria-label={
+                lang === 'fr'
+                  ? 'Fermer la fenêtre de mise à jour'
+                  : 'Close update dialog'
+              }
               className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] cursor-pointer"
             >
               <X className="h-4 w-4" />
@@ -290,23 +335,42 @@ export function UpdateRequestModal({
                         label:
                           lang === 'fr' ? 'Date confirmée' : 'Committed date',
                       },
-                    ].map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() =>
-                          handleTimingTypeChange(opt.key as TimingType)
-                        }
-                        className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                          timingType === opt.key
-                            ? 'badge-accent'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                    ].map((opt) => {
+                      const optDisabled =
+                        opt.key === 'committed' && isPrePlanned;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          disabled={optDisabled}
+                          onClick={() =>
+                            handleTimingTypeChange(opt.key as TimingType)
+                          }
+                          className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                            timingType === opt.key
+                              ? 'badge-accent'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
+                  {legacyTimingAdjusted && (
+                    <div className="mt-2 rounded-xl px-3 py-2 text-[11px] badge-warning">
+                      {lang === 'fr'
+                        ? 'Cette fiche portait une date confirmée alors qu’elle n’est pas encore planifiée. Elle a été ajustée en mode honnête (Estimation provisoire ou Non estimée) pour respecter les règles Vitara.'
+                        : 'This legacy record had a committed date while unscheduled. Timing was adjusted to an honest Provisional estimate / Not estimated mode before saving.'}
+                    </div>
+                  )}
+                  {isPrePlanned && (
+                    <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                      {lang === 'fr'
+                        ? 'Les demandes Soumises, En examen ou En réserve ne peuvent pas porter de date confirmée. Passez-les d’abord en Planifiée ou En cours.'
+                        : 'Submitted, Under review, and Backlog items cannot carry a committed delivery date. Move the request to Planned or In progress first.'}
+                    </p>
+                  )}
                 </div>
 
                 {timingType === 'not_estimated' ? (
@@ -425,30 +489,48 @@ export function UpdateRequestModal({
 
             {prds.length > 0 && (
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === 'fr'
-                    ? 'Spécifications produit liées'
-                    : 'Linked Product Specs'}
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {prds.map((p) => {
-                    const active = linkedPrdIds.includes(p.id);
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => togglePrd(p.id)}
-                        className={`rounded-full border px-3 py-1 text-xs font-medium cursor-pointer ${
-                          active
-                            ? 'badge-accent'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {p.code}
-                      </button>
-                    );
-                  })}
+                <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
+                  <span>
+                    {lang === 'fr'
+                      ? 'Spécifications produit liées'
+                      : 'Linked Product Specs'}
+                  </span>
+                  {visibility !== 'restricted' && (
+                    <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                      {linkedPrdIds.length}/{MAX_PRDS} max
+                    </span>
+                  )}
                 </div>
+                {visibility === 'restricted' ? (
+                  <p className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
+                    {lang === 'fr'
+                      ? 'Les demandes restreintes ne peuvent pas être liées aux Spécifications produit partagées.'
+                      : 'Restricted requests cannot be linked to shared Product Specs.'}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {prds.map((p) => {
+                      const active = linkedPrdIds.includes(p.id);
+                      const disabled =
+                        !active && linkedPrdIds.length >= MAX_PRDS;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => togglePrd(p.id)}
+                          className={`rounded-full border px-3 py-1 text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                            active
+                              ? 'badge-accent'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {p.code}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -521,9 +603,13 @@ export function UpdateRequestModal({
                 </label>
                 <select
                   value={visibility}
-                  onChange={(e) =>
-                    setVisibility(e.target.value as 'team' | 'restricted')
-                  }
+                  onChange={(e) => {
+                    const nextVis = e.target.value as 'team' | 'restricted';
+                    setVisibility(nextVis);
+                    if (nextVis === 'restricted') {
+                      setLinkedPrdIds([]);
+                    }
+                  }}
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
                 >
                   <option value="team">

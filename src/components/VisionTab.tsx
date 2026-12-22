@@ -100,9 +100,14 @@ export function VisionTab({
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    setDocumentTitle(file.name);
-    setDocumentContent(text.slice(0, 20000));
+    try {
+      const text = await file.text();
+      const clampedTitle = file.name.trim().slice(0, 120);
+      setDocumentTitle(clampedTitle.length >= 2 ? clampedTitle : 'Vision.md');
+      setDocumentContent(text.slice(0, 20000));
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const addPriority = () => {
@@ -113,8 +118,14 @@ export function VisionTab({
       ...p,
       {
         id: newId,
-        title: 'New Strategic Priority',
-        description: 'Describe target operational outcome...',
+        title:
+          lang === 'fr'
+            ? 'Nouvelle priorité stratégique'
+            : 'New Strategic Priority',
+        description:
+          lang === 'fr'
+            ? 'Décrivez le résultat opérationnel attendu...'
+            : 'Describe target operational outcome...',
         ownerTeam: 'Ops',
         weight: 15,
         keywords: defaultKeywords,
@@ -363,7 +374,11 @@ export function VisionTab({
                     type="button"
                     disabled={priorities.length <= 1}
                     onClick={() => removePriority(p.id)}
-                    aria-label={`Remove priority ${p.title}`}
+                    aria-label={
+                      lang === 'fr'
+                        ? `Retirer la priorité ${p.title}`
+                        : `Remove priority ${p.title}`
+                    }
                     className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Trash2 className="h-3 w-3" />

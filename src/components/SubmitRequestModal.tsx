@@ -37,6 +37,7 @@ interface SubmitRequestModalProps {
     problem: string;
     team: TeamName;
     priority?: string;
+    visibility?: 'team' | 'restricted';
     source?: string;
   } | null;
   onSubmit: (input: {
@@ -83,9 +84,16 @@ export function SubmitRequestModal({
       setProblem(prefill.problem.slice(0, 3000));
       setTeam(prefill.team);
       setPriority(prefill.priority || 'Requester scored P1');
+      setVisibility(prefill.visibility ?? 'team');
       setImpactedUnits([prefill.team]);
       setAiDraftEngine(
-        prefill.source ? `From ${prefill.source}` : 'Prefilled Draft'
+        prefill.source
+          ? lang === 'fr'
+            ? `Depuis ${prefill.source}`
+            : `From ${prefill.source}`
+          : lang === 'fr'
+            ? 'Brouillon pré-rempli'
+            : 'Prefilled Draft'
       );
       return;
     }
@@ -101,7 +109,7 @@ export function SubmitRequestModal({
       setError(null);
       setSubmitting(false);
     }
-  }, [open, prefill]);
+  }, [open, prefill, lang]);
 
   const livePreview = useMemo(() => {
     if (title.trim().length < 5 || problem.trim().length < 10) return null;
@@ -179,7 +187,11 @@ export function SubmitRequestModal({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close submit request dialog"
+          aria-label={
+            lang === 'fr'
+              ? 'Fermer la fenêtre de soumission'
+              : 'Close submit request dialog'
+          }
           className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <X className="h-4 w-4" />
@@ -218,6 +230,7 @@ export function SubmitRequestModal({
               disabled={aiDrafting || roughIdea.trim().length < 5}
               onClick={async () => {
                 setAiDrafting(true);
+                setError(null);
                 try {
                   const res = await draftRequestWithFirebaseAi(
                     roughIdea,
@@ -225,14 +238,23 @@ export function SubmitRequestModal({
                     roadmap,
                     framework,
                     aiSettings,
-                    isLive
+                    isLive && visibility !== 'restricted',
+                    lang
                   );
                   setTitle(res.title);
                   setProblem(res.problem);
                   setTeam(res.team);
                   setPriority(res.priority);
                   setImpactedUnits(res.impactedUnits.slice(0, MAX_UNITS));
-                  setAiDraftEngine(res.engine);
+                  setAiDraftEngine(
+                    visibility === 'restricted'
+                      ? lang === 'fr'
+                        ? 'Vitara IA (Local · Confidentiel)'
+                        : 'Vitara AI (Local · Confidential)'
+                      : res.engine
+                  );
+                } catch (err) {
+                  setError(extractErrorMessage(err));
                 } finally {
                   setAiDrafting(false);
                 }

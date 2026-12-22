@@ -45,7 +45,7 @@ export function DeclineModal({
       requestId: request.id,
       reason,
       complianceCheck,
-      complianceNote: complianceCheck ? reason : null,
+      complianceNote: complianceCheck ? reason.trim().slice(0, 500) : null,
     });
     if (!parsed.success) {
       setError(formatValidationError(parsed.error.issues[0]?.message, lang));
@@ -87,7 +87,11 @@ export function DeclineModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close decline dialog"
+              aria-label={
+                lang === 'fr'
+                  ? 'Fermer la fenêtre de refus'
+                  : 'Close decline dialog'
+              }
               className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] cursor-pointer"
             >
               <X className="h-4 w-4" />
