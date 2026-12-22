@@ -55,7 +55,7 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
       employee:
         'Start by browsing open requests or filtering by your team to see what is already planned.',
       unit_lead:
-        'Use the "Unit Lead check" sidebar filter to immediately spot requests awaiting your sign-off.',
+        'Use the "Unit Lead check" filter to immediately spot requests awaiting your sign-off.',
       admin:
         'Keep the tracker credible by checking "Needs an update" items during weekly product reviews.',
       super_admin:

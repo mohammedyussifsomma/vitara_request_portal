@@ -29,6 +29,13 @@ import {
 import { buildSandboxIssuesReport } from '../seedIssuesData';
 import type { RequestRecord, UserProfile } from '../types';
 
+// Radix checkboxes measure themselves; jsdom has no ResizeObserver.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 afterEach(() => {
   cleanup();
 });
@@ -73,12 +80,12 @@ describe('UI Component Audit Regressions', () => {
       name: /Committed date/i,
     }) as HTMLButtonElement;
     expect(committedBtn.disabled).toBe(true);
-    expect(committedBtn.className).not.toContain('badge-accent');
+    expect(committedBtn.getAttribute('aria-pressed')).toBe('false');
 
     const provisionalBtn = screen.getByRole('button', {
       name: /Provisional estimate/i,
     }) as HTMLButtonElement;
-    expect(provisionalBtn.className).toContain('badge-accent');
+    expect(provisionalBtn.getAttribute('aria-pressed')).toBe('true');
 
     // Providing a valid reason allows saving cleanly without fighting a broken disabled state
     const reasonInput = screen.getByPlaceholderText(
@@ -213,7 +220,6 @@ describe('UI Component Audit Regressions', () => {
       isLive: false,
       openCount: 10,
       needsUpdateCount: 2,
-      avgAlignment: 75,
       sandboxHistory: SEED_HISTORY,
       selectedRequestId: restricted.id,
       onSelectRequest: vi.fn(),
@@ -222,7 +228,11 @@ describe('UI Component Audit Regressions', () => {
       timingFilter: 'ALL' as const,
       statusFilter: 'ALL' as const,
       minAiScore: 0,
+      onSearchChange: vi.fn(),
       onStatusFilterChange: vi.fn(),
+      onTeamFilterChange: vi.fn(),
+      onTimingFilterChange: vi.fn(),
+      onMinAiScoreChange: vi.fn(),
       onResetTopFilters: vi.fn(),
       onOpenSubmitModal: vi.fn(),
       onEdit: vi.fn(),
@@ -237,12 +247,37 @@ describe('UI Component Audit Regressions', () => {
 
     wrap(React.createElement(RequestsTab, commonProps));
 
-    // Restricted request details modal must NOT offer "Draft Product Spec with AI"
+    // Restricted request details must NOT offer "Draft Product Spec with AI"
+    expect(screen.getByRole('dialog', { name: restricted.title })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Draft Product Spec with AI/i })).toBeNull();
 
-    // French team search "Logistique" finds Logistics requests (non-zero articles rendered)
-    const articles = document.querySelectorAll('article');
-    expect(articles.length).toBeGreaterThan(0);
+    // French team search "Logistique" finds Logistics requests
+    const rows = document.querySelectorAll('[data-request-id]');
+    expect(rows.length).toBeGreaterThan(0);
+
+    // The table is the default view: opening a row selects it exactly once, and
+    // watching from the row does not also open the request.
+    cleanup();
+    commonProps.onSelectRequest.mockClear();
+    const target = SEED_REQUESTS.find((r) => r.visibility === 'team')!;
+    wrap(
+      React.createElement(RequestsTab, {
+        ...commonProps,
+        search: '',
+        selectedRequestId: null,
+      })
+    );
+    expect(screen.getByRole('table')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: target.title }));
+    expect(commonProps.onSelectRequest).toHaveBeenCalledTimes(1);
+    expect(commonProps.onSelectRequest).toHaveBeenCalledWith(target.id);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: new RegExp(`watch(ing)? ${target.displayId}$`, 'i'),
+      })
+    );
+    expect(commonProps.onToggleWatch).toHaveBeenCalledWith(target.id);
+    expect(commonProps.onSelectRequest).toHaveBeenCalledTimes(1);
   });
 
   it('ProductHubTab hides restricted requests from Linked Requests picker and clamps uploaded PRD filename to 160 chars', async () => {

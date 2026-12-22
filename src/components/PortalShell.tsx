@@ -7,7 +7,6 @@ import {
   BookOpen,
   BookOpenCheck,
   Bug,
-  CalendarClock,
   ChevronDown,
   Compass,
   ExternalLink,
@@ -15,12 +14,9 @@ import {
   FlaskConical,
   HelpCircle,
   Inbox,
-  Layers,
   LogIn,
   LogOut,
   Plus,
-  Search,
-  SlidersHorizontal,
   Sparkles,
   Users,
   X,
@@ -29,7 +25,6 @@ import { CONCEPT_EXPLANATIONS, getConceptExplanation } from '@/domain/explanatio
 import {
   PORTAL_LOCALES,
   translateRole,
-  translateStatus,
   translateTeam,
 } from '@/domain/i18n';
 import { STAGING_DUMMY_ACCOUNTS } from '@/domain/seedData';
@@ -47,9 +42,7 @@ import {
 import {
   AI_MODEL_LABELS,
   getAiModelLabel,
-  REQUEST_STATUSES,
   ROLE_LABELS,
-  TEAMS,
   type RequestRecord,
   type RequestStatus,
   type TeamName,
@@ -146,7 +139,6 @@ export function PortalShell() {
   const [chatbotOpen, setChatbotOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
-  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const langMenuRef = useRef<HTMLDivElement>(null);
   const deepLinkAppliedRef = useRef(false);
@@ -705,7 +697,13 @@ export function PortalShell() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)]">
+    <div
+      className={
+        activeTab === 'requests'
+          ? 'min-h-screen bg-background text-foreground'
+          : 'min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)]'
+      }
+    >
       {/* Minimal Two-Tier Deep Pine Header */}
       <header className="z-30 border-b border-[var(--header-border)] lg:sticky lg:top-0">
         {/* TIER 1: Brand + Centered Horizontal Tab Nav + Clean Account/Preferences Menu */}
@@ -1182,7 +1180,8 @@ export function PortalShell() {
           </div>
         </div>
 
-        {/* TIER 2: Minimal Integrated Filter Strip (Requests Tab) or Compact Header (Other Tabs) */}
+        {/* TIER 2: Compact Header (the Requests tab has its own page header) */}
+        {activeTab !== 'requests' && (
         <div
           className="border-b"
           style={{
@@ -1191,238 +1190,61 @@ export function PortalShell() {
             color: 'var(--header-text)',
           }}
         >
-          {activeTab === 'requests' ? (
-            <div className="mx-auto max-w-[1440px] px-4 py-2.5 sm:px-6 space-y-2.5">
-              <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-0 lg:divide-x lg:divide-[#234f3b]">
-                {/* Search */}
-                <div className="flex h-9 min-w-0 flex-1 items-center gap-2 lg:pr-4">
-                  <Search
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: 'var(--header-muted)' }}
-                  />
-                  <input
-                    type="text"
-                    aria-label={t('searchPlaceholder')}
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={t('searchPlaceholder')}
-                    className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[#89ae9b]"
-                    style={{ color: 'var(--header-text)' }}
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      aria-label={lang === 'fr' ? 'Effacer la recherche' : 'Clear search'}
-                      onClick={() => setSearch('')}
-                      className="flex h-6 w-6 items-center justify-center rounded-full opacity-75 hover:opacity-100 cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Team Selector */}
-                <div className="flex h-9 items-center gap-2 lg:w-52 lg:px-4">
-                  <Users
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: 'var(--header-muted)' }}
-                  />
-                  <select
-                    aria-label={t('allTeams')}
-                    value={teamFilter}
-                    onChange={(e) => setTeamFilter(e.target.value)}
-                    className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
-                    style={{ color: 'var(--header-text)' }}
-                  >
-                    <option value="ALL" className="text-black">
-                      {t('allTeams')}
-                    </option>
-                    {TEAMS.map((teamName) => (
-                      <option
-                        key={teamName}
-                        value={teamName}
-                        className="text-black"
-                      >
-                        {translateTeam(teamName, lang)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Status Selector */}
-                <div className="flex h-9 items-center gap-2 lg:w-52 lg:px-4">
-                  <Layers
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: 'var(--header-muted)' }}
-                  />
-                  <select
-                    aria-label={t('allStatuses')}
-                    value={statusFilter}
-                    onChange={(e) =>
-                      setStatusFilter(e.target.value as 'ALL' | RequestStatus)
-                    }
-                    className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
-                    style={{ color: 'var(--header-text)' }}
-                  >
-                    <option value="ALL" className="text-black">
-                      {t('allStatuses')} ({state.requests.length})
-                    </option>
-                    {REQUEST_STATUSES.map((s) => (
-                      <option key={s} value={s} className="text-black">
-                        {translateStatus(s, lang)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* More Filters Toggle (Timing & AI Score) */}
-                <div className="flex h-9 items-center justify-end lg:pl-4">
-                  <button
-                    type="button"
-                    onClick={() => setMoreFiltersOpen((v) => !v)}
-                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-colors hover:opacity-90 cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        moreFiltersOpen ||
-                        timingFilter !== 'ALL' ||
-                        minAiScore > 0
-                          ? 'var(--header-accent)'
-                          : 'var(--header-surface)',
-                      borderColor: 'var(--header-border)',
-                      color:
-                        moreFiltersOpen ||
-                        timingFilter !== 'ALL' ||
-                        minAiScore > 0
-                          ? '#072014'
-                          : 'var(--header-text)',
-                    }}
-                  >
-                    <SlidersHorizontal className="h-3 w-3" />
-                    <span>{t('filters')}</span>
-                    {(timingFilter !== 'ALL' || minAiScore > 0) && (
-                      <span className="font-mono-tabular">
-                        ({(timingFilter !== 'ALL' ? 1 : 0) + (minAiScore > 0 ? 1 : 0)})
-                      </span>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {moreFiltersOpen && (
-                <div className="grid grid-cols-1 gap-3 border-t border-[#234f3b] pt-2.5 sm:grid-cols-2">
-                  <div className="flex items-center gap-2">
-                    <CalendarClock
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{ color: 'var(--header-muted)' }}
-                    />
-                    <select
-                      aria-label={
-                        lang === 'fr'
-                          ? 'Filtrer par mode de délai'
-                          : 'Filter by timing mode'
-                      }
-                      value={timingFilter}
-                      onChange={(e) =>
-                        setTimingFilter(e.target.value as typeof timingFilter)
-                      }
-                      className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
-                      style={{ color: 'var(--header-text)' }}
-                    >
-                      <option value="ALL" className="text-black">
-                        {t('allTiming')}
-                      </option>
-                      <option value="committed" className="text-black">
-                        {t('committedDate')}
-                      </option>
-                      <option value="provisional" className="text-black">
-                        {t('estimateProvisional')}
-                      </option>
-                      <option value="not_estimated" className="text-black">
-                        {t('notEstimated')}
-                      </option>
-                    </select>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <span
-                      className="shrink-0 text-[11px] font-medium"
-                      style={{ color: 'var(--header-muted)' }}
-                    >
-                      {t('minAiScore')}:
-                    </span>
-                    <input
-                      type="range"
-                      aria-label={
-                        lang === 'fr'
-                          ? 'Score d’alignement IA minimum'
-                          : 'Minimum AI alignment score'
-                      }
-                      min={0}
-                      max={90}
-                      step={5}
-                      value={minAiScore}
-                      onChange={(e) => setMinAiScore(Number(e.target.value))}
-                      className="vitara-range flex-1"
-                    />
-                    <span className="w-12 text-right font-mono-tabular text-[11px] font-semibold">
-                      {minAiScore}+
-                    </span>
-                  </div>
-                </div>
-              )}
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+            <div className="min-w-0">
+              <h1 className="font-serif-editorial text-xl font-medium tracking-tight">
+                {objectives[activeTab].title}
+              </h1>
+              <p
+                className="text-xs"
+                style={{ color: 'var(--header-muted)' }}
+              >
+                {objectives[activeTab].subtitle}
+              </p>
             </div>
-          ) : (
-            <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-              <div className="min-w-0">
-                <h1 className="font-serif-editorial text-xl font-medium tracking-tight">
-                  {objectives[activeTab].title}
-                </h1>
-                <p
-                  className="text-xs"
-                  style={{ color: 'var(--header-muted)' }}
-                >
-                  {objectives[activeTab].subtitle}
-                </p>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {objectives[activeTab].kpis.map((k) => (
-                  <div
-                    key={k.label}
-                    className="rounded-full border px-3 py-1 text-[11px]"
-                    style={{
-                      backgroundColor: 'var(--header-surface)',
-                      borderColor: 'var(--header-border)',
-                    }}
-                  >
-                    <span style={{ color: 'var(--header-muted)' }}>
-                      {k.label}:{' '}
-                    </span>
-                    <span className="font-mono-tabular font-semibold">
-                      {k.value}
-                    </span>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setSubmitOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold hover:opacity-90 cursor-pointer"
+            <div className="flex flex-wrap items-center gap-2">
+              {objectives[activeTab].kpis.map((k) => (
+                <div
+                  key={k.label}
+                  className="rounded-full border px-3 py-1 text-[11px]"
                   style={{
-                    backgroundColor: 'var(--header-accent)',
-                    color: '#072014',
+                    backgroundColor: 'var(--header-surface)',
+                    borderColor: 'var(--header-border)',
                   }}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('newRequest')}
-                </button>
-              </div>
+                  <span style={{ color: 'var(--header-muted)' }}>
+                    {k.label}:{' '}
+                  </span>
+                  <span className="font-mono-tabular font-semibold">
+                    {k.value}
+                  </span>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => setSubmitOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--header-accent)',
+                  color: '#072014',
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('newRequest')}
+              </button>
             </div>
-          )}
+          </div>
         </div>
+        )}
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-[1440px] space-y-5 px-4 pt-6 pb-24 sm:px-6">
+      <main
+        className={`mx-auto max-w-[1440px] space-y-5 px-4 pt-6 pb-24 sm:px-6 ${
+          activeTab === 'requests' ? 'ui-plain' : ''
+        }`}
+      >
         {/* STAGING-ONLY Dummy Test Login Bar (strictly absent in Production) */}
         {process.env.NEXT_PUBLIC_PORTAL_ENV === 'staging' && !state.isLive && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2.5 text-xs">
@@ -1546,7 +1368,6 @@ export function PortalShell() {
             canExportData={state.canExportData}
             openCount={openCount}
             needsUpdateCount={needsUpdateCount}
-            avgAlignment={avgAlignment}
             sandboxHistory={state.sandboxHistory}
             selectedRequestId={selectedRequestId}
             onSelectRequest={handleSelectRequest}
@@ -1555,8 +1376,11 @@ export function PortalShell() {
             timingFilter={timingFilter}
             statusFilter={statusFilter}
             minAiScore={minAiScore}
+            onSearchChange={setSearch}
             onStatusFilterChange={setStatusFilter}
             onTeamFilterChange={setTeamFilter}
+            onTimingFilterChange={setTimingFilter}
+            onMinAiScoreChange={setMinAiScore}
             onResetTopFilters={resetTopFilters}
             onOpenSubmitModal={() => {
               updateOnboarding((prev) =>
@@ -1565,7 +1389,6 @@ export function PortalShell() {
               setSubmitOpen(true);
             }}
             requestedSignal={requestedSignal}
-            onOpenTutorial={() => setTutorialOpen(true)}
             onEdit={setEditTarget}
             onDecline={setDeclineTarget}
             onWithdraw={setWithdrawTarget}
@@ -1782,6 +1605,7 @@ export function PortalShell() {
       <PortalChatbot
         open={chatbotOpen}
         onOpenChange={setChatbotOpen}
+        showLauncher={activeTab !== 'requests'}
         context={chatbotContext}
         hasOtherModalOpen={Boolean(
           authOpen ||

@@ -40,6 +40,8 @@ interface PortalChatbotProps {
   onOpenChange: (open: boolean) => void;
   context: PortalToolContext;
   hasOtherModalOpen?: boolean;
+  /** Off where the header's own Ask AI button is enough. */
+  showLauncher?: boolean;
 }
 
 const CATEGORY_LABELS_EN: Record<PortalToolCategory, string> = {
@@ -86,6 +88,7 @@ export function PortalChatbot({
   onOpenChange,
   context,
   hasOtherModalOpen = false,
+  showLauncher = true,
 }: PortalChatbotProps) {
   const { lang, t } = useLanguage();
   const categoryLabels = lang === 'fr' ? CATEGORY_LABELS_FR : CATEGORY_LABELS_EN;
@@ -342,7 +345,7 @@ export function PortalChatbot({
   return (
     <>
       {/* Floating Assistant Launcher */}
-      {!open && (
+      {!open && showLauncher && (
         <div className="fixed bottom-5 right-5 z-40">
           <HelpTooltip
             title={getConceptExplanation('assistant_chatbot', lang).title}

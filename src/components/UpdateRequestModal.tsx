@@ -1,7 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { DialogFooter } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { NativeSelect } from '@/components/ui/native-select';
+import { Textarea } from '@/components/ui/textarea';
 import {
   TEAMS,
   type PrdDocument,
@@ -20,7 +27,12 @@ import {
 import { translateStatus, translateTeam } from '@/domain/i18n';
 import { extractErrorMessage } from '@/lib/api';
 import { useLanguage } from './LanguageProvider';
-import { ModalFrame } from './ModalFrame';
+import {
+  ChoiceButton,
+  Field,
+  RequestDialog,
+  UnitPicker,
+} from './requests/RequestDialog';
 
 interface UpdateRequestModalProps {
   request: RequestRecord | null;
@@ -58,6 +70,7 @@ export function UpdateRequestModal({
   onSave,
 }: UpdateRequestModalProps) {
   const { lang } = useLanguage();
+  const fr = lang === 'fr';
   const [status, setStatus] = useState<RequestRecord['status']>('Under review');
   const [timingType, setTimingType] = useState<TimingType>('not_estimated');
   const [timingLabel, setTimingLabel] = useState('');
@@ -260,497 +273,406 @@ export function UpdateRequestModal({
     }
   };
 
+  if (!request) return null;
+
+  const timingOptions: Array<{ key: TimingType; label: string }> = [
+    { key: 'not_estimated', label: fr ? 'Non estimée' : 'Not estimated' },
+    {
+      key: 'provisional',
+      label: fr ? 'Estimation provisoire' : 'Provisional estimate',
+    },
+    { key: 'committed', label: fr ? 'Date confirmée' : 'Committed date' },
+  ];
+
   return (
-    <ModalFrame
-      open={Boolean(request)}
+    <RequestDialog
       onClose={onClose}
-      labelledBy="update-request-title"
-      maxWidthClass="max-w-2xl"
+      title={
+        fr
+          ? `Mettre à jour ${request.displayId}`
+          : `Update ${request.displayId}`
+      }
+      description={request.title}
+      closeLabel={
+        fr ? 'Fermer la fenêtre de mise à jour' : 'Close update dialog'
+      }
+      className="sm:max-w-2xl"
     >
-      {request && (
-        <>
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <span className="font-mono-tabular text-xs font-semibold text-[var(--accent)]">
-                {request.displayId} · {translateTeam(request.team, lang)}
-              </span>
-              <h2
-                id="update-request-title"
-                className="mt-0.5 font-serif-editorial text-xl font-medium text-[var(--text-primary)]"
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={fr ? 'Statut' : 'Status'}>
+            {(id) => (
+              <NativeSelect
+                id={id}
+                wrapperClassName="w-full"
+                value={status}
+                onChange={(e) =>
+                  handleStatusChange(e.target.value as RequestRecord['status'])
+                }
               >
-                {lang === 'fr'
-                  ? 'Mettre à jour statut, délais et liens'
-                  : 'Update status, timing & roadmap links'}
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={
-                lang === 'fr'
-                  ? 'Fermer la fenêtre de mise à jour'
-                  : 'Close update dialog'
-              }
-              className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                {PRODUCT_EDITABLE_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {translateStatus(s, lang)}
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
+          </Field>
+          <Field label={fr ? 'Priorité' : 'Priority label'}>
+            {(id) => (
+              <Input
+                id={id}
+                type="text"
+                required
+                value={priority}
+                onChange={(e) => setPriority(e.target.value)}
+              />
+            )}
+          </Field>
+        </div>
+
+        {status === 'Declined' ? (
+          <Alert variant="warning">
+            <AlertDescription>
+              {fr
+                ? 'Les demandes refusées effacent automatiquement les estimations et dates de revue. Fournissez une explication claire ci-dessous (au moins 10 caractères).'
+                : 'Declined requests automatically clear timing estimates and next review dates. Provide a clear explanation below (minimum 10 characters).'}
+            </AlertDescription>
+          </Alert>
+        ) : status === 'Done' ? (
+          <Alert>
+            <AlertDescription>
+              {fr
+                ? 'Cette demande est marquée Terminée. Les champs de prochaine revue sont automatiquement effacés.'
+                : 'This request is marked Done. Next review reminders are automatically cleared.'}
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <div className="space-y-4">
+            <div
+              role="group"
+              aria-label={fr ? 'Délai prévu' : 'Timing'}
+              className="space-y-1.5"
             >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === 'fr' ? 'Statut' : 'Status'}
-                </label>
-                <select
-                  value={status}
-                  onChange={(e) =>
-                    handleStatusChange(
-                      e.target.value as RequestRecord['status']
-                    )
-                  }
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                >
-                  {PRODUCT_EDITABLE_STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {translateStatus(s, lang)}
-                    </option>
-                  ))}
-                </select>
+              <span className="text-sm font-medium">
+                {fr ? 'Délai prévu' : 'Timing'}
+              </span>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {timingOptions.map((opt) => (
+                  <ChoiceButton
+                    key={opt.key}
+                    size="default"
+                    selected={timingType === opt.key}
+                    disabled={opt.key === 'committed' && isPrePlanned}
+                    onClick={() => handleTimingTypeChange(opt.key)}
+                  >
+                    {opt.label}
+                  </ChoiceButton>
+                ))}
               </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === 'fr' ? 'Priorité' : 'Priority label'}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value)}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                />
-              </div>
+              {isPrePlanned && (
+                <p className="text-xs text-muted-foreground">
+                  {fr
+                    ? 'Les demandes Soumises, En examen ou En réserve ne peuvent pas porter de date confirmée. Passez-les d’abord en Planifiée ou En cours.'
+                    : 'Submitted, Under review, and Backlog items cannot carry a committed delivery date. Move the request to Planned or In progress first.'}
+                </p>
+              )}
             </div>
 
-            {status === 'Declined' ? (
-              <div className="rounded-xl p-3 text-xs badge-warning">
-                {lang === 'fr'
-                  ? 'Les demandes refusées effacent automatiquement les estimations et dates de revue. Fournissez une explication claire ci-dessous (au moins 10 caractères).'
-                  : 'Declined requests automatically clear timing estimates and next review dates. Provide a clear explanation below (minimum 10 characters).'}
-              </div>
-            ) : status === 'Done' ? (
-              <div className="rounded-xl p-3 text-xs badge-success">
-                {lang === 'fr'
-                  ? 'Cette demande est marquée Terminée. Les champs de prochaine revue sont automatiquement effacés.'
-                  : 'This request is marked Done. Next review reminders are automatically cleared.'}
-              </div>
-            ) : (
-              <>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                    {lang === 'fr'
-                      ? 'Mode de délai honnête'
-                      : 'Honest timing mode'}
-                  </label>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    {[
-                      {
-                        key: 'not_estimated',
-                        label: lang === 'fr' ? 'Non estimée' : 'Not estimated',
-                      },
-                      {
-                        key: 'provisional',
-                        label:
-                          lang === 'fr'
-                            ? 'Estimation provisoire'
-                            : 'Provisional estimate',
-                      },
-                      {
-                        key: 'committed',
-                        label:
-                          lang === 'fr' ? 'Date confirmée' : 'Committed date',
-                      },
-                    ].map((opt) => {
-                      const optDisabled =
-                        opt.key === 'committed' && isPrePlanned;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          disabled={optDisabled}
-                          onClick={() =>
-                            handleTimingTypeChange(opt.key as TimingType)
-                          }
-                          className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                            timingType === opt.key
-                              ? 'badge-accent'
-                              : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {legacyTimingAdjusted && (
-                    <div className="mt-2 rounded-xl px-3 py-2 text-[11px] badge-warning">
-                      {lang === 'fr'
-                        ? 'Cette fiche portait une date confirmée alors qu’elle n’est pas encore planifiée. Elle a été ajustée en mode honnête (Estimation provisoire ou Non estimée) pour respecter les règles Vitara.'
-                        : 'This legacy record had a committed date while unscheduled. Timing was adjusted to an honest Provisional estimate / Not estimated mode before saving.'}
-                    </div>
-                  )}
-                  {isPrePlanned && (
-                    <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                      {lang === 'fr'
-                        ? 'Les demandes Soumises, En examen ou En réserve ne peuvent pas porter de date confirmée. Passez-les d’abord en Planifiée ou En cours.'
-                        : 'Submitted, Under review, and Backlog items cannot carry a committed delivery date. Move the request to Planned or In progress first.'}
-                    </p>
-                  )}
-                </div>
-
-                {timingType === 'not_estimated' ? (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="next-review-label"
-                      className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-                    >
-                      {lang === 'fr'
-                        ? 'Prochaine date ou cycle de revue'
-                        : 'Next review date or cycle'}
-                    </label>
-                    <input
-                      id="next-review-label"
-                      type="text"
-                      value={nextReview}
-                      onChange={(e) => setNextReview(e.target.value)}
-                      placeholder={
-                        lang === 'fr'
-                          ? 'ex. Cycle de planification janvier ou Tri hebdomadaire (jeu)'
-                          : 'e.g., January planning cycle or Weekly triage (Thu)'
-                      }
-                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="next-review-date"
-                      className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-                    >
-                      {lang === 'fr'
-                        ? 'Signaler si non revue après le'
-                        : 'Flag if not reviewed by'}
-                    </label>
-                    <input
-                      id="next-review-date"
-                      type="date"
-                      value={nextReviewDate}
-                      onChange={(e) => setNextReviewDate(e.target.value)}
-                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                    />
-                  </div>
-                  {keepsOverdueReview && (
-                    <p className="rounded-xl px-3 py-2 text-[11px] badge-warning sm:col-span-2">
-                      {lang === 'fr'
-                        ? 'Cette revue est en retard. Choisissez une nouvelle date pour retirer le signalement.'
-                        : 'This review is overdue. Choose a new date to clear the flag.'}
-                    </p>
-                  )}
-                  </div>
-                ) : (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                        {timingType === 'committed'
-                          ? lang === 'fr'
-                            ? 'Date de livraison confirmée *'
-                            : 'Committed delivery date *'
-                          : lang === 'fr'
-                            ? 'Fenêtre provisoire *'
-                            : 'Provisional window *'}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={timingLabel}
-                        onChange={(e) => setTimingLabel(e.target.value)}
-                        placeholder={
-                          timingType === 'committed'
-                            ? lang === 'fr'
-                              ? 'ex. 15 janv. 2027'
-                              : 'e.g., 15 Jan 2027'
-                            : lang === 'fr'
-                              ? 'ex. Cycle S2, 12 janv. au 23 janv. 2027'
-                              : 'e.g., Sprint S2, 12 Jan to 23 Jan 2027'
-                        }
-                        className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                        {lang === 'fr'
-                          ? 'Date de fin estimée (pour les rappels de mise à jour)'
-                          : 'Window end date (for needs-update alerts)'}
-                      </label>
-                      <input
-                        type="date"
-                        value={timingEndDate}
-                        onChange={(e) => setTimingEndDate(e.target.value)}
-                        className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                      />
-                    </div>
-                  </div>
-                )}
-              </>
+            {legacyTimingAdjusted && (
+              <Alert variant="warning">
+                <AlertDescription>
+                  {fr
+                    ? 'Cette fiche portait une date confirmée alors qu’elle n’est pas encore planifiée. Elle a été ajustée en Estimation provisoire ou Non estimée avant l’enregistrement.'
+                    : 'This legacy record had a committed date while unscheduled. Timing was adjusted to Provisional estimate or Not estimated before saving.'}
+                </AlertDescription>
+              </Alert>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === 'fr'
-                    ? 'Lien feuille de route'
-                    : 'Roadmap item link'}
-                </label>
-                <select
-                  value={linkedRoadmapId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setLinkedRoadmapId(id);
-                    const found = roadmap.find((r) => r.id === id);
-                    setRoadmapLink(
-                      found ? `${found.code} · ${found.title}` : ''
-                    );
-                  }}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                >
-                  <option value="">
-                    {lang === 'fr'
-                      ? 'Aucun / Texte personnalisé ci-dessous'
-                      : 'None / Custom text below'}
-                  </option>
-                  {roadmap.map((rm) => (
-                    <option key={rm.id} value={rm.id}>
-                      {rm.code} · {rm.title} ({rm.quarter})
-                    </option>
-                  ))}
-                </select>
+            {timingType === 'not_estimated' ? (
+              <div className="grid items-end gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="next-review-label">
+                    {fr
+                      ? 'Prochaine date ou cycle de revue'
+                      : 'Next review date or cycle'}
+                  </Label>
+                  <Input
+                    id="next-review-label"
+                    type="text"
+                    value={nextReview}
+                    onChange={(e) => setNextReview(e.target.value)}
+                    placeholder={
+                      fr
+                        ? 'ex. Cycle de planification janvier'
+                        : 'e.g., January planning cycle'
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="next-review-date">
+                    {fr
+                      ? 'Signaler si non revue après le'
+                      : 'Flag if not reviewed by'}
+                  </Label>
+                  <Input
+                    id="next-review-date"
+                    type="date"
+                    value={nextReviewDate}
+                    onChange={(e) => setNextReviewDate(e.target.value)}
+                  />
+                </div>
+                {keepsOverdueReview && (
+                  <Alert variant="warning" className="sm:col-span-2">
+                    <AlertDescription>
+                      {fr
+                        ? 'Cette revue est en retard. Choisissez une nouvelle date pour retirer le signalement.'
+                        : 'This review is overdue. Choose a new date to clear the flag.'}
+                    </AlertDescription>
+                  </Alert>
+                )}
               </div>
+            ) : (
+              <div className="grid items-end gap-4 sm:grid-cols-2">
+                <Field
+                  label={
+                    timingType === 'committed'
+                      ? fr
+                        ? 'Date de livraison confirmée *'
+                        : 'Committed delivery date *'
+                      : fr
+                        ? 'Fenêtre provisoire *'
+                        : 'Provisional window *'
+                  }
+                >
+                  {(id) => (
+                    <Input
+                      id={id}
+                      type="text"
+                      required
+                      value={timingLabel}
+                      onChange={(e) => setTimingLabel(e.target.value)}
+                      placeholder={
+                        timingType === 'committed'
+                          ? fr
+                            ? 'ex. 15 janv. 2027'
+                            : 'e.g., 15 Jan 2027'
+                          : fr
+                            ? 'ex. Cycle S2, 12 janv. au 23 janv. 2027'
+                            : 'e.g., Sprint S2, 12 Jan to 23 Jan 2027'
+                      }
+                    />
+                  )}
+                </Field>
+                <Field
+                  label={
+                    fr
+                      ? 'Date de fin (pour les rappels)'
+                      : 'Window end date (for reminders)'
+                  }
+                >
+                  {(id) => (
+                    <Input
+                      id={id}
+                      type="date"
+                      value={timingEndDate}
+                      onChange={(e) => setTimingEndDate(e.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
+            )}
+          </div>
+        )}
 
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === 'fr'
-                    ? 'Libellé feuille de route personnalisé'
-                    : 'Roadmap label override'}
-                </label>
-                <input
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={fr ? 'Lien feuille de route' : 'Roadmap item link'}>
+            {(id) => (
+              <NativeSelect
+                id={id}
+                wrapperClassName="w-full"
+                value={linkedRoadmapId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setLinkedRoadmapId(nextId);
+                  const found = roadmap.find((r) => r.id === nextId);
+                  setRoadmapLink(found ? `${found.code} · ${found.title}` : '');
+                }}
+              >
+                <option value="">
+                  {fr
+                    ? 'Aucun / Texte personnalisé'
+                    : 'None / Custom text'}
+                </option>
+                {roadmap.map((rm) => (
+                  <option key={rm.id} value={rm.id}>
+                    {rm.code} · {rm.title} ({rm.quarter})
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
+          </Field>
+          <Field
+            label={
+              fr
+                ? 'Libellé feuille de route personnalisé'
+                : 'Roadmap label override'
+            }
+          >
+            {(id) => (
+              <>
+                <Input
+                  id={id}
                   type="text"
                   value={roadmapLink}
                   onChange={(e) => setRoadmapLink(e.target.value)}
                   placeholder="e.g., F11 · HR commissions reporting"
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
                 />
                 {roadmapSuggestion && roadmapSuggestion !== roadmapLink && (
-                  <button
+                  <Button
                     type="button"
+                    variant="link"
                     onClick={() => setRoadmapLink(roadmapSuggestion)}
-                    className="mt-1.5 text-left text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                    className="h-auto p-0 text-left text-xs whitespace-normal"
                   >
-                    {lang === 'fr'
+                    {fr
                       ? `Utiliser la suggestion IA : ${roadmapSuggestion}`
                       : `Use AI suggestion: ${roadmapSuggestion}`}
-                  </button>
+                  </Button>
                 )}
-              </div>
-            </div>
-
-            {prds.length > 0 && (
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-                  <span>
-                    {lang === 'fr'
-                      ? 'Spécifications produit liées'
-                      : 'Linked Product Specs'}
-                  </span>
-                  {visibility !== 'restricted' && (
-                    <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                      {linkedPrdIds.length}/{MAX_PRDS} max
-                    </span>
-                  )}
-                </div>
-                {visibility === 'restricted' ? (
-                  <p className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
-                    {lang === 'fr'
-                      ? 'Les demandes restreintes ne peuvent pas être liées aux Spécifications produit partagées.'
-                      : 'Restricted requests cannot be linked to shared Product Specs.'}
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {prds.map((p) => {
-                      const active = linkedPrdIds.includes(p.id);
-                      const disabled =
-                        !active && linkedPrdIds.length >= MAX_PRDS;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => togglePrd(p.id)}
-                          className={`rounded-full border px-3 py-1 text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                            active
-                              ? 'badge-accent'
-                              : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          {p.code}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              </>
             )}
+          </Field>
+        </div>
 
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-                <span>
-                  {lang === 'fr'
-                    ? 'Unités concernées nécessitant une validation'
-                    : 'Impacted units requiring confirmation'}
-                </span>
-                <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                  {impactedUnits.length}/{MAX_UNITS} max
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {TEAMS.map((u) => {
-                  const active = impactedUnits.includes(u);
-                  const disabled = !active && impactedUnits.length >= MAX_UNITS;
-                  return (
-                    <button
-                      key={u}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => toggleUnit(u)}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                        active
-                          ? 'badge-accent'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {translateTeam(u, lang)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+        {prds.length > 0 &&
+          (visibility === 'restricted' ? (
+            <p className="text-sm text-muted-foreground">
+              {fr
+                ? 'Les demandes restreintes ne peuvent pas être liées aux Spécifications produit partagées.'
+                : 'Restricted requests cannot be linked to shared Product Specs.'}
+            </p>
+          ) : (
+            <UnitPicker
+              label={
+                fr ? 'Spécifications produit liées' : 'Linked Product Specs'
+              }
+              options={prds.map((p) => ({ value: p.id, label: p.code }))}
+              selected={linkedPrdIds}
+              max={MAX_PRDS}
+              onToggle={togglePrd}
+            />
+          ))}
 
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
-              <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={complianceCheck}
-                  onChange={(e) => setComplianceCheck(e.target.checked)}
-                  className="rounded accent-[var(--accent)]"
-                />
-                {lang === 'fr'
-                  ? 'Signaler pour vérification conformité / protection des données'
-                  : 'Flag for Compliance / Data-handling check'}
-              </label>
-              {complianceCheck && (
-                <textarea
-                  rows={2}
-                  required
-                  value={complianceNote}
-                  onChange={(e) => setComplianceNote(e.target.value)}
-                  placeholder={
-                    lang === 'fr'
-                      ? 'Expliquez le point de conformité ou l’approbation requise...'
-                      : 'Explain the compliance consideration or approval needed...'
-                  }
-                  className="mt-2 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                />
-              )}
-            </div>
+        <UnitPicker
+          label={
+            fr
+              ? 'Unités concernées nécessitant une validation'
+              : 'Affected units that need to confirm'
+          }
+          options={TEAMS.map((u) => ({
+            value: u,
+            label: translateTeam(u, lang),
+          }))}
+          selected={impactedUnits}
+          max={MAX_UNITS}
+          onToggle={toggleUnit}
+        />
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === 'fr' ? 'Visibilité' : 'Visibility'}
-                </label>
-                <select
-                  value={visibility}
-                  onChange={(e) => {
-                    const nextVis = e.target.value as 'team' | 'restricted';
-                    setVisibility(nextVis);
-                    if (nextVis === 'restricted') {
-                      setLinkedPrdIds([]);
-                    }
-                  }}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-                >
-                  <option value="team">
-                    {lang === 'fr' ? 'Toute l’équipe' : 'Team-wide'}
-                  </option>
-                  <option value="restricted">
-                    {lang === 'fr' ? 'Restreinte' : 'Restricted'}
-                  </option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                {lang === 'fr'
-                  ? 'Explication pour l’historique et les abonnés *'
-                  : 'Explanation for change log & watchers *'}
-              </label>
-              <textarea
-                required
-                rows={3}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder={
-                  lang === 'fr'
-                    ? 'Expliquez ce qui a changé et pourquoi (affiché dans l’historique et envoyé aux personnes qui suivent la demande)...'
-                    : 'Explain what changed and why (visible on the request timeline and sent to watchers)...'
+        <Field label={fr ? 'Visibilité' : 'Visibility'}>
+          {(id) => (
+            <NativeSelect
+              id={id}
+              wrapperClassName="w-full sm:w-1/2"
+              value={visibility}
+              onChange={(e) => {
+                const nextVis = e.target.value as 'team' | 'restricted';
+                setVisibility(nextVis);
+                if (nextVis === 'restricted') {
+                  setLinkedPrdIds([]);
                 }
-                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
-              />
-            </div>
+              }}
+            >
+              <option value="team">
+                {fr ? 'Toute l’équipe' : 'Team-wide'}
+              </option>
+              <option value="restricted">
+                {fr ? 'Restreinte' : 'Restricted'}
+              </option>
+            </NativeSelect>
+          )}
+        </Field>
 
-            {error && (
-              <div className="rounded-xl px-3 py-2 text-xs badge-danger">
-                {error}
-              </div>
-            )}
+        <div className="space-y-2">
+          <Label className="leading-snug font-normal">
+            <Checkbox
+              checked={complianceCheck}
+              onCheckedChange={(checked) => setComplianceCheck(checked === true)}
+            />
+            {fr
+              ? 'Signaler pour vérification conformité / protection des données'
+              : 'Flag for Compliance / Data-handling check'}
+          </Label>
+          {complianceCheck && (
+            <Textarea
+              rows={2}
+              required
+              aria-label={fr ? 'Note de conformité' : 'Compliance note'}
+              value={complianceNote}
+              onChange={(e) => setComplianceNote(e.target.value)}
+              placeholder={
+                fr
+                  ? 'Expliquez le point de conformité ou l’approbation requise...'
+                  : 'Explain the compliance consideration or approval needed...'
+              }
+            />
+          )}
+        </div>
 
-            <div className="flex justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
-              >
-                {lang === 'fr' ? 'Annuler' : 'Cancel'}
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
-              >
-                {saving
-                  ? lang === 'fr'
-                    ? 'Enregistrement...'
-                    : 'Saving...'
-                  : lang === 'fr'
-                    ? 'Enregistrer et notifier'
-                    : 'Save & Notify Watchers'}
-              </button>
-            </div>
-          </form>
-        </>
-      )}
-    </ModalFrame>
+        <Field
+          label={
+            fr
+              ? 'Explication pour l’historique et les abonnés *'
+              : 'What changed and why *'
+          }
+        >
+          {(id) => (
+            <Textarea
+              id={id}
+              required
+              rows={3}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder={
+                fr
+                  ? 'Expliquez ce qui a changé et pourquoi (affiché dans l’historique et envoyé aux personnes qui suivent la demande)...'
+                  : 'Explain what changed and why (visible on the request timeline and sent to watchers)...'
+              }
+            />
+          )}
+        </Field>
+
+        {error && (
+          <Alert variant="danger">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            {fr ? 'Annuler' : 'Cancel'}
+          </Button>
+          <Button type="submit" disabled={saving}>
+            {saving
+              ? fr
+                ? 'Enregistrement...'
+                : 'Saving...'
+              : fr
+                ? 'Enregistrer et notifier'
+                : 'Save & Notify Watchers'}
+          </Button>
+        </DialogFooter>
+      </form>
+    </RequestDialog>
   );
 }

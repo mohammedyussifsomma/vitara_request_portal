@@ -1,7 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { DialogFooter } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native-select';
+import { Textarea } from '@/components/ui/textarea';
 import { computeDeterministicAlignment } from '@/domain/aiScoring';
 import {
   REQUESTER_PRIORITIES,
@@ -21,7 +26,7 @@ import {
 import { extractErrorMessage } from '@/lib/api';
 import { draftRequestWithFirebaseAi } from '@/lib/firebaseAi';
 import { useLanguage } from './LanguageProvider';
-import { ModalFrame } from './ModalFrame';
+import { Field, RequestDialog, UnitPicker } from './requests/RequestDialog';
 
 interface SubmitRequestModalProps {
   open: boolean;
@@ -66,6 +71,7 @@ export function SubmitRequestModal({
   onSubmit,
 }: SubmitRequestModalProps) {
   const { lang } = useLanguage();
+  const fr = lang === 'fr';
   const [roughIdea, setRoughIdea] = useState('');
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiDraftEngine, setAiDraftEngine] = useState<string | null>(null);
@@ -163,320 +169,268 @@ export function SubmitRequestModal({
     }
   };
 
+  const fillFromRoughIdea = async () => {
+    setAiDrafting(true);
+    setError(null);
+    try {
+      const res = await draftRequestWithFirebaseAi(
+        roughIdea,
+        vision,
+        roadmap,
+        framework,
+        aiSettings,
+        isLive && visibility !== 'restricted',
+        lang
+      );
+      setTitle(res.title);
+      setProblem(res.problem);
+      setTeam(res.team);
+      setPriority(res.priority);
+      setImpactedUnits(res.impactedUnits.slice(0, MAX_UNITS));
+      setAiDraftEngine(
+        visibility === 'restricted'
+          ? lang === 'fr'
+            ? 'Vitara IA (Local · Confidentiel)'
+            : 'Vitara AI (Local · Confidential)'
+          : res.engine
+      );
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setAiDrafting(false);
+    }
+  };
+
+  if (!open) return null;
+
   return (
-    <ModalFrame
-      open={open}
+    <RequestDialog
       onClose={onClose}
-      labelledBy="submit-request-title"
-      maxWidthClass="max-w-2xl"
+      title={fr ? 'Soumettre une nouvelle demande' : 'Submit a new request'}
+      description={
+        fr
+          ? 'Vous recevrez un numéro de demande. Les chefs des unités concernées seront notifiés.'
+          : 'You will get a request number, and the leads of affected units will be notified.'
+      }
+      closeLabel={
+        fr ? 'Fermer la fenêtre de soumission' : 'Close submit request dialog'
+      }
+      className="sm:max-w-2xl"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2
-            id="submit-request-title"
-            className="font-serif-editorial text-2xl font-medium text-[var(--text-primary)]"
-          >
-            {lang === 'fr' ? 'Soumettre une nouvelle demande' : 'Submit a new request'}
-          </h2>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            {lang === 'fr'
-              ? 'Reçoit automatiquement un numéro unique, un score d’alignement IA et notifie les chefs d’unité concernés.'
-              : "Automatically assigned a unique request number, scored against Vitara's Vision & Roadmap, and routed to impacted Unit Leads."}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={
-            lang === 'fr'
-              ? 'Fermer la fenêtre de soumission'
-              : 'Close submit request dialog'
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <Field
+          label={
+            fr
+              ? 'Partir d’un message (facultatif)'
+              : 'Start from a message (optional)'
           }
-          className="rounded-xl p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+          hint={
+            aiDraftEngine ??
+            (fr
+              ? 'L’IA remplit le formulaire. Vérifiez-le avant d’envoyer.'
+              : 'AI fills in the form below. Check it before you submit.')
+          }
+          className="border-b pb-5"
         >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
-      <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
-          <label className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-            <span className="inline-flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5" />
-              {lang === 'fr'
-                ? 'Rédiger automatiquement depuis une idée ou un message (IA)'
-                : 'Auto-draft from a rough idea or chat message (AI)'}
-            </span>
-            {aiDraftEngine && (
-              <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
-                {aiDraftEngine}
-              </span>
-            )}
-          </label>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={roughIdea}
-              onChange={(e) => setRoughIdea(e.target.value)}
-              placeholder={
-                lang === 'fr'
-                  ? 'Collez un message ou une idée, ex. Finance & Logistique ont besoin d’alertes d’écart de poids...'
-                  : 'Paste a message or idea, e.g., Finance & Logistics need automated bag weight mismatch alerts...'
-              }
-              className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-            />
-            <button
-              type="button"
-              disabled={aiDrafting || roughIdea.trim().length < 5}
-              onClick={async () => {
-                setAiDrafting(true);
-                setError(null);
-                try {
-                  const res = await draftRequestWithFirebaseAi(
-                    roughIdea,
-                    vision,
-                    roadmap,
-                    framework,
-                    aiSettings,
-                    isLive && visibility !== 'restricted',
-                    lang
-                  );
-                  setTitle(res.title);
-                  setProblem(res.problem);
-                  setTeam(res.team);
-                  setPriority(res.priority);
-                  setImpactedUnits(res.impactedUnits.slice(0, MAX_UNITS));
-                  setAiDraftEngine(
-                    visibility === 'restricted'
-                      ? lang === 'fr'
-                        ? 'Vitara IA (Local · Confidentiel)'
-                        : 'Vitara AI (Local · Confidential)'
-                      : res.engine
-                  );
-                } catch (err) {
-                  setError(extractErrorMessage(err));
-                } finally {
-                  setAiDrafting(false);
+          {(id) => (
+            <div className="flex gap-2">
+              <Input
+                id={id}
+                type="text"
+                value={roughIdea}
+                onChange={(e) => setRoughIdea(e.target.value)}
+                placeholder={
+                  fr
+                    ? 'Collez un message ou une idée...'
+                    : 'Paste a message or idea...'
                 }
-              }}
-              className="rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] hover:opacity-90 disabled:opacity-50 btn-tactile cursor-pointer"
-            >
-              {aiDrafting
-                ? lang === 'fr'
-                  ? 'Rédaction...'
-                  : 'Drafting...'
-                : lang === 'fr'
-                  ? 'Pré-remplir'
-                  : 'Auto-fill'}
-            </button>
-          </div>
-        </div>
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={aiDrafting || roughIdea.trim().length < 5}
+                onClick={() => void fillFromRoughIdea()}
+              >
+                {aiDrafting
+                  ? fr
+                    ? 'Rédaction...'
+                    : 'Drafting...'
+                  : fr
+                    ? 'Pré-remplir'
+                    : 'Auto-fill'}
+              </Button>
+            </div>
+          )}
+        </Field>
 
-        <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            {lang === 'fr' ? 'Titre de la demande *' : 'Request title *'}
-          </label>
-          <input
-            type="text"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder={
-              lang === 'fr'
-                ? 'ex. Améliorer le rapprochement d’inventaire entre TreeSyt et Finance'
-                : 'e.g., Improve inventory reconciliation across TreeSyt and Finance'
-            }
-            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-          />
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {lang === 'fr' ? 'Équipe demandeuse *' : 'Requesting team *'}
-            </label>
-            <select
-              value={team}
-              onChange={(e) => setTeam(e.target.value as TeamName)}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-            >
-              {TEAMS.map((t) => (
-                <option key={t} value={t}>
-                  {translateTeam(t, lang)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {lang === 'fr' ? 'Priorité demandeur' : 'Requester priority'}
-            </label>
-            <select
-              value={priority}
-              onChange={(e) => setPriority(e.target.value)}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-            >
-              {REQUESTER_PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {translatePriority(p, lang)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {lang === 'fr' ? 'Visibilité' : 'Visibility'}
-            </label>
-            <select
-              value={visibility}
-              onChange={(e) =>
-                setVisibility(e.target.value as 'team' | 'restricted')
+        <Field label={fr ? 'Titre de la demande *' : 'Request title *'}>
+          {(id) => (
+            <Input
+              id={id}
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={
+                fr
+                  ? 'ex. Améliorer le rapprochement d’inventaire entre TreeSyt et Finance'
+                  : 'e.g., Improve inventory reconciliation across TreeSyt and Finance'
               }
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-            >
-              <option value="team">
-                {lang === 'fr' ? 'Toute l’équipe (Par défaut)' : 'Team-wide (Default)'}
-              </option>
-              <option value="restricted">
-                {lang === 'fr'
-                  ? 'Restreinte (Demandeur + Produit + Chefs d’unité)'
-                  : 'Restricted (Owner + Product + Unit Leads)'}
-              </option>
-            </select>
-          </div>
-        </div>
+            />
+          )}
+        </Field>
 
-        <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-            {lang === 'fr'
+        <Field
+          label={
+            fr
               ? 'Problème ou besoin opérationnel *'
-              : 'Problem or operational need *'}
-          </label>
-          <textarea
-            required
-            rows={4}
-            value={problem}
-            onChange={(e) => setProblem(e.target.value)}
-            placeholder={
-              lang === 'fr'
-                ? 'Expliquez ce qui pose problème ou manque aujourd’hui, le processus touché et l’impact...'
-                : 'Explain what is broken or missing today, which workflow is affected, and the business impact...'
-            }
-            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-          />
+              : 'Problem or operational need *'
+          }
+        >
+          {(id) => (
+            <Textarea
+              id={id}
+              required
+              rows={4}
+              value={problem}
+              onChange={(e) => setProblem(e.target.value)}
+              placeholder={
+                fr
+                  ? 'Expliquez ce qui pose problème ou manque aujourd’hui, le processus touché et l’impact...'
+                  : 'Explain what is broken or missing today, which workflow is affected, and the business impact...'
+              }
+              className="min-h-28"
+            />
+          )}
+        </Field>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label={fr ? 'Équipe demandeuse *' : 'Requesting team *'}>
+            {(id) => (
+              <NativeSelect
+                id={id}
+                wrapperClassName="w-full"
+                value={team}
+                onChange={(e) => setTeam(e.target.value as TeamName)}
+              >
+                {TEAMS.map((t) => (
+                  <option key={t} value={t}>
+                    {translateTeam(t, lang)}
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
+          </Field>
+
+          <Field label={fr ? 'Priorité demandeur' : 'Your priority'}>
+            {(id) => (
+              <NativeSelect
+                id={id}
+                wrapperClassName="w-full"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value)}
+              >
+                {REQUESTER_PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {translatePriority(p, lang)}
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
+          </Field>
+
+          <Field label={fr ? 'Visibilité' : 'Visibility'}>
+            {(id) => (
+              <NativeSelect
+                id={id}
+                wrapperClassName="w-full"
+                value={visibility}
+                onChange={(e) =>
+                  setVisibility(e.target.value as 'team' | 'restricted')
+                }
+              >
+                <option value="team">
+                  {fr ? 'Toute l’équipe (Par défaut)' : 'Team-wide (Default)'}
+                </option>
+                <option value="restricted">
+                  {fr
+                    ? 'Restreinte (Demandeur + Produit + Chefs d’unité)'
+                    : 'Restricted (Owner + Product + Unit Leads)'}
+                </option>
+              </NativeSelect>
+            )}
+          </Field>
         </div>
 
-        <div>
-          <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-            <span>
-              {lang === 'fr'
-                ? 'Autres unités concernées à notifier (détection IA incluse)'
-                : 'Other impacted units to notify (AI also auto-detects)'}
-            </span>
-            <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-              {impactedUnits.length}/{MAX_UNITS} max
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {TEAMS.map((u) => {
-              const selected = impactedUnits.includes(u);
-              const disabled = !selected && impactedUnits.length >= MAX_UNITS;
-              return (
-                <button
-                  key={u}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => toggleUnit(u)}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                    selected
-                      ? 'badge-accent'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-                  }`}
-                >
-                  {translateTeam(u, lang)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <UnitPicker
+          label={
+            fr ? 'Autres unités concernées à notifier' : 'Other affected units to notify'
+          }
+          options={TEAMS.map((u) => ({
+            value: u,
+            label: translateTeam(u, lang),
+          }))}
+          selected={impactedUnits}
+          max={MAX_UNITS}
+          onToggle={toggleUnit}
+        />
 
         {livePreview && (
-          isLive && !hasLiveVision ? (
-            <div className="rounded-2xl p-4 text-xs badge-accent">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <Sparkles className="h-3.5 w-3.5" />
-                {lang === 'fr'
-                  ? 'Évaluation IA à la soumission'
-                  : 'Automatic AI Alignment on Submit'}
-              </div>
-              <p className="mt-1 text-[var(--text-secondary)]">
-                {lang === 'fr'
-                  ? 'Votre demande sera évaluée automatiquement côté serveur par rapport à la Vision d’entreprise et la Feuille de route en direct dès sa soumission.'
-                  : 'Your request will be scored automatically against Vitara’s live Company Vision and Roadmap as soon as you submit.'}
+          <div className="space-y-1 rounded-lg border bg-muted/50 p-3 text-sm">
+            {isLive && !hasLiveVision ? (
+              <p className="text-muted-foreground">
+                {fr
+                  ? 'Votre demande sera évaluée par rapport à la Vision et à la Feuille de route dès sa soumission.'
+                  : 'Your request will be scored against the Company Vision and Roadmap when you submit it.'}
               </p>
-            </div>
-          ) : (
-            <div className="rounded-2xl p-4 text-xs badge-accent">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {lang === 'fr'
-                    ? 'Aperçu en direct de l’alignement IA'
-                    : 'Live AI Alignment Preview'}
-                </span>
-                <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                  {livePreview.alignmentScore}/100 ·{' '}
-                  {translateTier(livePreview.alignmentTier, lang)}
-                </span>
-              </div>
-              <p className="mt-1.5 text-[var(--text-secondary)]">
-                {livePreview.rationale}
-              </p>
-              {livePreview.impactedUnits.length > 0 && (
-                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                  {lang === 'fr'
-                    ? 'Unités détectées automatiquement :'
-                    : 'Auto-detected unit checks:'}{' '}
-                  {livePreview.impactedUnits
-                    .map((u) => translateTeam(u, lang))
-                    .join(', ')}
+            ) : (
+              <>
+                <p className="flex flex-wrap justify-between gap-2 font-medium">
+                  <span>
+                    {fr ? 'Alignement estimé' : 'Estimated alignment'}
+                  </span>
+                  <span className="tabular-nums">
+                    {livePreview.alignmentScore}/100 ·{' '}
+                    {translateTier(livePreview.alignmentTier, lang)}
+                  </span>
                 </p>
-              )}
-            </div>
-          )
+                <p className="text-muted-foreground">{livePreview.rationale}</p>
+                {livePreview.impactedUnits.length > 0 && (
+                  <p className="text-muted-foreground">
+                    {fr
+                      ? 'Unités détectées automatiquement :'
+                      : 'Units detected automatically:'}{' '}
+                    {livePreview.impactedUnits
+                      .map((u) => translateTeam(u, lang))
+                      .join(', ')}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         )}
 
         {error && (
-          <div className="rounded-xl px-3 py-2 text-xs badge-danger">
-            {error}
-          </div>
+          <Alert variant="danger">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
         )}
 
-        <div className="flex items-center justify-end gap-2.5 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
-          >
-            {lang === 'fr' ? 'Annuler' : 'Cancel'}
-          </button>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="rounded-full bg-[var(--pill-active-bg)] px-5 py-2 text-xs font-semibold text-[var(--pill-active-text)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
-          >
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            {fr ? 'Annuler' : 'Cancel'}
+          </Button>
+          <Button type="submit" disabled={submitting}>
             {submitting
-              ? lang === 'fr'
+              ? fr
                 ? 'Évaluation et envoi...'
-                : 'Scoring & Submitting...'
-              : lang === 'fr'
+                : 'Submitting...'
+              : fr
                 ? 'Soumettre la demande'
                 : 'Submit request'}
-          </button>
-        </div>
+          </Button>
+        </DialogFooter>
       </form>
-    </ModalFrame>
+    </RequestDialog>
   );
 }
