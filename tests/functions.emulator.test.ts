@@ -306,7 +306,8 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
       })
     ).rejects.toMatchObject({ code: 'failed-precondition' });
 
-    // Create a team-visible request, link it to a PRD & Roadmap item, then flip it to restricted
+    // Create a team-visible request, link it to a PRD & Roadmap item, then verify symmetric
+    // unlinking + confidentiality cleanup (including intake_logs & automation_logs)
     const teamReq = (await fnExports.vrpCreateRequest.run({
       auth: EMP_AUTH,
       data: {
@@ -316,7 +317,23 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
         visibility: 'team',
         impactedUnits: ['Ops'],
       },
-    })) as { id: string };
+    })) as { id: string; displayId: string };
+
+    // Confirm team creation wrote an intake_log, and seed an automation_log for this displayId
+    const preIntake = await db
+      .collection('intake_logs')
+      .where('displayId', '==', teamReq.displayId)
+      .get();
+    expect(preIntake.empty).toBe(false);
+    await db.collection('automation_logs').doc('alog-team-req').set({
+      connectorId: 'conn-1',
+      connectorName: 'Google Chat',
+      provider: 'google_chat',
+      event: 'request.created',
+      status: 'sent',
+      detail: 'Sent',
+      requestDisplayId: teamReq.displayId,
+    });
 
     // Add an unauthorized employee watcher + user profile
     await db.collection('user_profiles').doc('unrelated-emp-uid').set({
@@ -329,8 +346,6 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
     await db.collection('requests').doc(teamReq.id).set({
       ...reqDocBefore,
       watchers: ['emp-owner-uid', 'unrelated-emp-uid'],
-      linkedPrdIds: ['prd-shared-1'],
-      linkedRoadmapId: 'rm-shared-1',
     });
 
     const prdCreated = (await fnExports.vrpUpsertPrd.run({
@@ -348,7 +363,105 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
       },
     })) as { id: string };
     expect(prdCreated.id).toBe('prd-shared-1');
+    // vrpUpsertPrd must symmetrically add prd-shared-1 to the request's linkedPrdIds
+    expect(
+      ((await db.collection('requests').doc(teamReq.id).get()).data()!)
+        .linkedPrdIds
+    ).toContain('prd-shared-1');
 
+    // Editing the PRD to remove teamReq.id must symmetrically remove prd-shared-1 from teamReq.linkedPrdIds
+    await fnExports.vrpUpsertPrd.run({
+      auth: ADMIN_AUTH,
+      data: {
+        id: 'prd-shared-1',
+        code: 'SPEC-200',
+        title: 'Shared Warehouse Spec',
+        ownerTeam: 'Ops',
+        status: 'Draft',
+        summary: 'Unlinking teamReq via Product Hub spec editor.',
+        content: '# Shared Warehouse Spec\nUnlinked request.',
+        externalUrl: null,
+        linkedRequestIds: [],
+      },
+    });
+    expect(
+      ((await db.collection('requests').doc(teamReq.id).get()).data()!)
+        .linkedPrdIds
+    ).toEqual([]);
+
+    await db.collection('roadmap_items').doc('rm-shared-1').set({
+      code: 'RM-200',
+      title: 'Shared Roadmap Lane',
+      quarter: 'Q1 2027',
+      linkedRequestIds: [],
+    });
+
+    // Link both PRD & Roadmap via vrpUpdateRequest (team visibility), then unlink them via vrpUpdateRequest
+    await fnExports.vrpUpdateRequest.run({
+      auth: ADMIN_AUTH,
+      data: {
+        requestId: teamReq.id,
+        status: 'Under review',
+        timingType: 'not_estimated',
+        timingLabel: null,
+        timingEndDate: null,
+        nextReview: 'Next weekly triage',
+        priority: 'Priority 1',
+        roadmapLink: 'RM-200 · Shared Roadmap Lane',
+        complianceCheck: false,
+        complianceNote: null,
+        visibility: 'team',
+        impactedUnits: ['Ops'],
+        linkedPrdIds: ['prd-shared-1'],
+        linkedRoadmapId: 'rm-shared-1',
+        reason: 'Linked to shared spec and roadmap lane.',
+      },
+    });
+    expect(
+      ((await db.collection('product_prds').doc('prd-shared-1').get()).data()!)
+        .linkedRequestIds
+    ).toContain(teamReq.id);
+    expect(
+      ((await db.collection('roadmap_items').doc('rm-shared-1').get()).data()!)
+        .linkedRequestIds
+    ).toContain(teamReq.id);
+
+    // Unlink PRD & Roadmap while staying team-visible -> back-references MUST be removed
+    await fnExports.vrpUpdateRequest.run({
+      auth: ADMIN_AUTH,
+      data: {
+        requestId: teamReq.id,
+        status: 'Under review',
+        timingType: 'not_estimated',
+        timingLabel: null,
+        timingEndDate: null,
+        nextReview: 'Next weekly triage',
+        priority: 'Priority 1',
+        roadmapLink: null,
+        complianceCheck: false,
+        complianceNote: null,
+        visibility: 'team',
+        impactedUnits: ['Ops'],
+        linkedPrdIds: [],
+        linkedRoadmapId: null,
+        reason: 'Unlinked from shared spec and roadmap lane.',
+      },
+    });
+    expect(
+      ((await db.collection('product_prds').doc('prd-shared-1').get()).data()!)
+        .linkedRequestIds
+    ).toEqual([]);
+    expect(
+      ((await db.collection('roadmap_items').doc('rm-shared-1').get()).data()!)
+        .linkedRequestIds
+    ).toEqual([]);
+
+    // Re-link and then flip request to restricted (even passing linkedPrdIds & linkedRoadmapId!)
+    await db.collection('product_prds').doc('prd-shared-1').set({
+      code: 'SPEC-200',
+      title: 'Shared Warehouse Spec',
+      linkedRequestIds: [teamReq.id],
+    });
     await db.collection('roadmap_items').doc('rm-shared-1').set({
       code: 'RM-200',
       title: 'Shared Roadmap Lane',
@@ -356,7 +469,6 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
       linkedRequestIds: [teamReq.id],
     });
 
-    // Flip request to restricted (even passing linkedPrdIds: ['prd-shared-1']!)
     await fnExports.vrpUpdateRequest.run({
       auth: ADMIN_AUTH,
       data: {
@@ -381,6 +493,14 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
     const updatedReq = (await db.collection('requests').doc(teamReq.id).get()).data()!;
     const updatedPrd = (await db.collection('product_prds').doc('prd-shared-1').get()).data()!;
     const updatedRm = (await db.collection('roadmap_items').doc('rm-shared-1').get()).data()!;
+    const postIntake = await db
+      .collection('intake_logs')
+      .where('displayId', '==', teamReq.displayId)
+      .get();
+    const postAuto = await db
+      .collection('automation_logs')
+      .where('requestDisplayId', '==', teamReq.displayId)
+      .get();
 
     expect(updatedReq.visibility).toBe('restricted');
     expect(updatedReq.linkedPrdIds).toEqual([]);
@@ -388,6 +508,8 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
     expect(updatedReq.watchers).toEqual(['emp-owner-uid']);
     expect(updatedPrd.linkedRequestIds).toEqual([]);
     expect(updatedRm.linkedRequestIds).toEqual([]);
+    expect(postIntake.empty).toBe(true);
+    expect(postAuto.empty).toBe(true);
   });
 
   it('prevents concurrent duplicate creation in vrpGoogleFormWebhook, enforces Auth binding rules, and supports French teams & empty formResponseId', async () => {

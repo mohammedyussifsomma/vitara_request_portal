@@ -238,6 +238,22 @@ export function PortalShell() {
     [state.requests]
   );
 
+  // Clear stale selectedRequestId (and ?req=) if a restricted request disappears
+  // after role switch or visibility revocation so chatbot Escape & URL stay clean
+  useEffect(() => {
+    if (!selectedRequestId) return;
+    if (state.isLive && !state.liveRequestsLoaded) return;
+    if (!state.requests.some((r) => r.id === selectedRequestId)) {
+      handleSelectRequest(null);
+    }
+  }, [
+    selectedRequestId,
+    state.isLive,
+    state.liveRequestsLoaded,
+    state.requests,
+    handleSelectRequest,
+  ]);
+
   useEffect(() => {
     if (!menuOpen && !langMenuOpen) return;
     const onDown = (e: MouseEvent) => {

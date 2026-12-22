@@ -262,6 +262,12 @@ export function RequestsTab({
   const defaultViewAppliedFor = useRef<string | null>(null);
   const showingDefaultMine = useRef(false);
   const hasOwnRequests = requests.some((r) => r.requesterUid === persona.uid);
+  const hasTopFilter =
+    search.trim().length > 0 ||
+    teamFilter !== 'ALL' ||
+    timingFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    minAiScore > 0;
 
   useEffect(() => {
     if (
@@ -273,7 +279,12 @@ export function RequestsTab({
     }
     const switchedPersona = defaultViewAppliedFor.current !== null;
     defaultViewAppliedFor.current = persona.uid;
-    if (persona.role === 'employee' && hasOwnRequests && !requestedSignal) {
+    if (
+      persona.role === 'employee' &&
+      hasOwnRequests &&
+      !requestedSignal &&
+      !hasTopFilter
+    ) {
       showingDefaultMine.current = true;
       setSelectedSignals(['mine']);
     } else if (switchedPersona && showingDefaultMine.current) {
@@ -287,14 +298,8 @@ export function RequestsTab({
     persona.role,
     hasOwnRequests,
     requestedSignal,
+    hasTopFilter,
   ]);
-
-  const hasTopFilter =
-    search.trim().length > 0 ||
-    teamFilter !== 'ALL' ||
-    timingFilter !== 'ALL' ||
-    statusFilter !== 'ALL' ||
-    minAiScore > 0;
 
   useEffect(() => {
     if (!hasTopFilter || !showingDefaultMine.current) return;
@@ -572,7 +577,7 @@ export function RequestsTab({
 
       if (q) {
         const hay =
-          `${r.displayId} ${r.displayId.replace(/-/g, '')} ${r.title} ${r.requesterName} ${r.team} ${translateTeam(r.team, 'fr')} ${r.status} ${translateStatus(r.status, 'fr')} ${r.impactedUnitNames.join(' ')} ${r.impactedUnitNames.map((u) => translateTeam(u, 'fr')).join(' ')} ${r.problem}`.toLowerCase();
+          `${r.displayId} ${r.displayId.replace(/-/g, '')} ${r.displayId.replace(/-/g, ' ')} ${r.title} ${r.requesterName} ${r.team} ${translateTeam(r.team, 'fr')} ${r.status} ${translateStatus(r.status, 'fr')} ${r.impactedUnitNames.join(' ')} ${r.impactedUnitNames.map((u) => translateTeam(u, 'fr')).join(' ')} ${r.problem}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1174,10 +1179,30 @@ export function RequestsTab({
                   onChange={(e) => setSortBy(e.target.value as SortMode)}
                   className="bg-transparent font-semibold text-[var(--text-primary)] outline-none cursor-pointer"
                 >
-                  <option value="updated">{t('sortUpdated')}</option>
-                  <option value="ai_score">{t('sortAiScore')}</option>
-                  <option value="newest">{t('sortNewest')}</option>
-                  <option value="needs_update">{t('sortNeedsUpdate')}</option>
+                  <option
+                    value="updated"
+                    className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  >
+                    {t('sortUpdated')}
+                  </option>
+                  <option
+                    value="ai_score"
+                    className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  >
+                    {t('sortAiScore')}
+                  </option>
+                  <option
+                    value="newest"
+                    className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  >
+                    {t('sortNewest')}
+                  </option>
+                  <option
+                    value="needs_update"
+                    className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  >
+                    {t('sortNeedsUpdate')}
+                  </option>
                 </select>
               </div>
 

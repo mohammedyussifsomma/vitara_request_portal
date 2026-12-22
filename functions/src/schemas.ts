@@ -591,8 +591,12 @@ export const AUTOMATION_EVENTS = [
 ] as const;
 export type AutomationEvent = (typeof AUTOMATION_EVENTS)[number];
 
-function isPrivateOrLocalHostname(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+export function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   if (!host) return true;
   if (
     host === 'localhost' ||
@@ -609,14 +613,23 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   }
   const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4) {
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    const [a, b, c] = [Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3])];
     if (a === 10 || a === 127 || a === 0) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+    if (a >= 224) return true;
   }
-  if (/^(::|fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|::ffff:)/i.test(host)) return true;
+  if (
+    /^(::|0:|100::|fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|ff[0-9a-f]{2}:|::ffff:)/i.test(
+      host
+    )
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -635,6 +648,16 @@ export function validateConnectorWebhookUrl(
   }
   if (parsed.username || parsed.password) {
     return { ok: false, message: 'Webhook URL cannot contain credentials.' };
+  }
+  if (
+    provider !== 'generic_webhook' &&
+    parsed.port &&
+    parsed.port !== '443'
+  ) {
+    return {
+      ok: false,
+      message: 'Provider webhook URL must use standard HTTPS port 443.',
+    };
   }
   if (isPrivateOrLocalHostname(parsed.hostname)) {
     return {

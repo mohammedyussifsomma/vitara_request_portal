@@ -1373,7 +1373,7 @@ export function usePortalState() {
     const nextLinkedPrds =
       input.visibility === 'restricted'
         ? []
-        : input.linkedPrdIds ?? existing.linkedPrdIds;
+        : Array.from(new Set(input.linkedPrdIds ?? existing.linkedPrdIds));
     if (
       [...existing.linkedPrdIds].sort().join(',') !==
       [...nextLinkedPrds].sort().join(',')
@@ -1531,30 +1531,62 @@ export function usePortalState() {
     setSandboxRequests((prev) =>
       prev.map((r) => (r.id === input.requestId ? nextRecord : r))
     );
-    if (input.visibility === 'restricted') {
+    if (input.visibility === 'restricted' || input.linkedPrdIds !== undefined) {
       setSandboxPrds((prev) =>
-        prev.map((p) =>
-          p.linkedRequestIds.includes(input.requestId)
-            ? {
-                ...p,
-                linkedRequestIds: p.linkedRequestIds.filter(
-                  (id) => id !== input.requestId
-                ),
-              }
-            : p
-        )
+        prev.map((p) => {
+          const shouldLink = nextLinkedPrds.includes(p.id);
+          const hasLink = p.linkedRequestIds.includes(input.requestId);
+          if (shouldLink && !hasLink) {
+            return {
+              ...p,
+              linkedRequestIds: [...p.linkedRequestIds, input.requestId],
+            };
+          }
+          if (!shouldLink && hasLink) {
+            return {
+              ...p,
+              linkedRequestIds: p.linkedRequestIds.filter(
+                (id) => id !== input.requestId
+              ),
+            };
+          }
+          return p;
+        })
       );
+    }
+    if (
+      input.visibility === 'restricted' ||
+      input.linkedRoadmapId !== undefined
+    ) {
       setSandboxRoadmap((prev) =>
-        prev.map((rm) =>
-          rm.linkedRequestIds.includes(input.requestId)
-            ? {
-                ...rm,
-                linkedRequestIds: rm.linkedRequestIds.filter(
-                  (id) => id !== input.requestId
-                ),
-              }
-            : rm
-        )
+        prev.map((rm) => {
+          const shouldLink =
+            nextLinkedRoadmap !== null && rm.id === nextLinkedRoadmap;
+          const hasLink = rm.linkedRequestIds.includes(input.requestId);
+          if (shouldLink && !hasLink) {
+            return {
+              ...rm,
+              linkedRequestIds: [...rm.linkedRequestIds, input.requestId],
+            };
+          }
+          if (!shouldLink && hasLink) {
+            return {
+              ...rm,
+              linkedRequestIds: rm.linkedRequestIds.filter(
+                (id) => id !== input.requestId
+              ),
+            };
+          }
+          return rm;
+        })
+      );
+    }
+    if (input.visibility === 'restricted') {
+      setSandboxIntakeLogs((prev) =>
+        prev.filter((log) => log.displayId !== existing.displayId)
+      );
+      setSandboxAutomationLogs((prev) =>
+        prev.filter((log) => log.requestDisplayId !== existing.displayId)
       );
     }
     setSandboxHistory((h) => ({
@@ -1892,6 +1924,15 @@ export function usePortalState() {
       return;
     }
 
+    const allowed =
+      isAdmin ||
+      (persona.role === 'unit_lead' && persona.unit === cleanInput.unit);
+    if (!allowed) {
+      throw new Error(
+        `Only the ${cleanInput.unit} Unit Lead or a Product Admin can confirm or flag this unit impact.`
+      );
+    }
+
     const existing = sandboxRequests.find((r) => r.id === cleanInput.requestId);
     if (!existing) throw new Error('Request not found.');
     if (!isOpenStatus(existing.status)) {
@@ -2113,6 +2154,23 @@ export function usePortalState() {
       }
       return [docItem, ...prev];
     });
+    setSandboxRequests((prev) =>
+      prev.map((r) => {
+        const shouldLink =
+          r.visibility !== 'restricted' && uniqueLinkedIds.includes(r.id);
+        const hasLink = r.linkedPrdIds.includes(id);
+        if (shouldLink && !hasLink) {
+          return { ...r, linkedPrdIds: [...r.linkedPrdIds, id] };
+        }
+        if (!shouldLink && hasLink) {
+          return {
+            ...r,
+            linkedPrdIds: r.linkedPrdIds.filter((pid) => pid !== id),
+          };
+        }
+        return r;
+      })
+    );
     showToast(`${prd.code} saved (Preview).`);
   };
 

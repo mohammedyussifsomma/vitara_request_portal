@@ -32,7 +32,13 @@ const names = collect(
 const requestTitles = collect(
   /displayId: '[^']+',\s*title:\s*'((?:[^'\\]|\\.)+)'/g
 );
-const forbidden = new Set([...names, ...requestTitles]);
+const forbiddenEnvLabels = [
+  'Production Workspace',
+  'Espace Production',
+  'Live Production',
+  'vitara2026',
+];
+const forbidden = new Set([...names, ...requestTitles, ...forbiddenEnvLabels]);
 
 if (names.length < 5 || requestTitles.length < 5) {
   console.error('Bundle check could not read the seed data; update its patterns.');
@@ -49,7 +55,9 @@ for (const file of files) {
   for (const value of forbidden) {
     if (text.includes(value)) leaks.push(`${file}: ${value}`);
   }
-  for (const [email] of text.matchAll(/[\w.+-]+@vitara\.ag/gi)) {
+  for (const [email] of text.matchAll(
+    /[\w.+-]+@(?:vitara\.ag|sommalife\.com|vitaragroup\.com)/gi
+  )) {
     if (!PLACEHOLDER_EMAILS.has(email.toLowerCase())) {
       leaks.push(`${file}: ${email}`);
     }

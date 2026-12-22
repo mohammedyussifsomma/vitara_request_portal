@@ -195,6 +195,14 @@ export function ProductHubTab({
     const restrictedIds = new Set(
       requests.filter((r) => r.visibility === 'restricted').map((r) => r.id)
     );
+    const mergedLinkedIds = Array.from(
+      new Set([
+        ...(prd.linkedRequestIds ?? []).filter((id) => !restrictedIds.has(id)),
+        ...linkableRequests
+          .filter((r) => r.linkedPrdIds.includes(prd.id))
+          .map((r) => r.id),
+      ])
+    ).slice(0, MAX_LINKED_REQUESTS);
     setEditingPrdId(prd.id);
     setPrdCode(prd.code);
     setPrdTitle(prd.title);
@@ -203,9 +211,7 @@ export function ProductHubTab({
     setPrdSummary(prd.summary);
     setPrdContent(prd.content);
     setPrdExternalUrl(prd.externalUrl ?? '');
-    setPrdLinkedRequestIds(
-      (prd.linkedRequestIds ?? []).filter((id) => !restrictedIds.has(id))
-    );
+    setPrdLinkedRequestIds(mergedLinkedIds);
     setPrdRequestFilter('');
     setPrdError(null);
     setShowPrdForm(true);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -89,9 +89,13 @@ export function UpdateRequestModal({
   const [legacyTimingAdjusted, setLegacyTimingAdjusted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const latestLinksRef = useRef({ prds, roadmap });
+  latestLinksRef.current = { prds, roadmap };
 
   useEffect(() => {
     if (!request) return;
+    const { prds: currentPrds, roadmap: currentRoadmap } =
+      latestLinksRef.current;
     const initialStatus =
       request.status === 'Withdrawn' ? 'Under review' : request.status;
     const hasLegacyCommittedOnPrePlanned =
@@ -118,11 +122,24 @@ export function UpdateRequestModal({
     );
     setPriority(request.priority);
     setRoadmapLink(request.roadmapLink ?? '');
+    const inferredRoadmapId =
+      request.linkedRoadmapId ??
+      currentRoadmap.find((rm) => rm.linkedRequestIds.includes(request.id))
+        ?.id ??
+      '';
     setLinkedRoadmapId(
-      request.visibility === 'restricted' ? '' : request.linkedRoadmapId ?? ''
+      request.visibility === 'restricted' ? '' : inferredRoadmapId
     );
+    const inferredPrdIds = Array.from(
+      new Set([
+        ...(request.linkedPrdIds ?? []),
+        ...currentPrds
+          .filter((p) => p.linkedRequestIds.includes(request.id))
+          .map((p) => p.id),
+      ])
+    ).slice(0, MAX_PRDS);
     setLinkedPrdIds(
-      request.visibility === 'restricted' ? [] : request.linkedPrdIds ?? []
+      request.visibility === 'restricted' ? [] : inferredPrdIds
     );
     setImpactedUnits((request.impactedUnitNames ?? []).slice(0, MAX_UNITS));
     setComplianceCheck(request.complianceCheck);

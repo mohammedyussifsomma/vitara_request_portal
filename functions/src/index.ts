@@ -1086,7 +1086,7 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
     const nextLinkedPrds =
       input.visibility === 'restricted'
         ? []
-        : input.linkedPrdIds ?? prevLinkedPrds;
+        : Array.from(new Set(input.linkedPrdIds ?? prevLinkedPrds));
     if (
       [...prevLinkedPrds].sort().join(',') !==
       [...nextLinkedPrds].sort().join(',')
@@ -1158,24 +1158,99 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       );
     }
 
-    // If request is restricted, detach it from any shared product_prds and roadmap_items atomically
+    // Keep bidirectional product_prds & roadmap_items links synchronized atomically,
+    // and scrub residual shared intake/automation logs if visibility is restricted.
+    const shouldSyncPrds =
+      input.visibility === 'restricted' || input.linkedPrdIds !== undefined;
+    const shouldSyncRoadmap =
+      input.visibility === 'restricted' || input.linkedRoadmapId !== undefined;
+    const existingDisplayId =
+      typeof existing.displayId === 'string' && existing.displayId.trim()
+        ? existing.displayId.trim()
+        : null;
+
     let prdRefsToUnlink: FirebaseFirestore.DocumentReference[] = [];
+    let prdRefsToLink: FirebaseFirestore.DocumentReference[] = [];
     let roadmapRefsToUnlink: FirebaseFirestore.DocumentReference[] = [];
-    if (input.visibility === 'restricted') {
-      const [prdSnap, roadmapSnap] = await Promise.all([
-        tx.get(
-          db
-            .collection('product_prds')
-            .where('linkedRequestIds', 'array-contains', input.requestId)
-        ),
-        tx.get(
-          db
-            .collection('roadmap_items')
-            .where('linkedRequestIds', 'array-contains', input.requestId)
-        ),
-      ]);
-      prdRefsToUnlink = prdSnap.docs.map((d) => d.ref);
-      roadmapRefsToUnlink = roadmapSnap.docs.map((d) => d.ref);
+    let roadmapRefsToLink: FirebaseFirestore.DocumentReference[] = [];
+    let logRefsToDelete: FirebaseFirestore.DocumentReference[] = [];
+
+    const [prdSnap, roadmapSnap, intakeLogSnap, autoLogSnap] = await Promise.all([
+      shouldSyncPrds
+        ? tx.get(
+            db
+              .collection('product_prds')
+              .where('linkedRequestIds', 'array-contains', input.requestId)
+          )
+        : Promise.resolve(null),
+      shouldSyncRoadmap
+        ? tx.get(
+            db
+              .collection('roadmap_items')
+              .where('linkedRequestIds', 'array-contains', input.requestId)
+          )
+        : Promise.resolve(null),
+      input.visibility === 'restricted' && existingDisplayId
+        ? tx.get(
+            db
+              .collection('intake_logs')
+              .where('displayId', '==', existingDisplayId)
+              .limit(50)
+          )
+        : Promise.resolve(null),
+      input.visibility === 'restricted' && existingDisplayId
+        ? tx.get(
+            db
+              .collection('automation_logs')
+              .where('requestDisplayId', '==', existingDisplayId)
+              .limit(50)
+          )
+        : Promise.resolve(null),
+    ]);
+
+    if (prdSnap) {
+      const currentlyLinkedPrdIds = new Set(prdSnap.docs.map((d) => d.id));
+      prdRefsToUnlink = prdSnap.docs
+        .filter((d) => !nextLinkedPrds.includes(d.id))
+        .map((d) => d.ref);
+      const missingPrdIds = nextLinkedPrds.filter(
+        (id) => !currentlyLinkedPrdIds.has(id)
+      );
+      if (missingPrdIds.length > 0) {
+        const targetPrdSnaps = await Promise.all(
+          missingPrdIds.map((id) => tx.get(db.collection('product_prds').doc(id)))
+        );
+        prdRefsToLink = targetPrdSnaps
+          .filter((s) => s.exists)
+          .map((s) => s.ref);
+      }
+    }
+
+    if (roadmapSnap) {
+      const currentlyLinkedRoadmapIds = new Set(
+        roadmapSnap.docs.map((d) => d.id)
+      );
+      roadmapRefsToUnlink = roadmapSnap.docs
+        .filter((d) => d.id !== nextLinkedRoadmap)
+        .map((d) => d.ref);
+      if (
+        nextLinkedRoadmap &&
+        !currentlyLinkedRoadmapIds.has(nextLinkedRoadmap)
+      ) {
+        const targetRmSnap = await tx.get(
+          db.collection('roadmap_items').doc(nextLinkedRoadmap)
+        );
+        if (targetRmSnap.exists) {
+          roadmapRefsToLink = [targetRmSnap.ref];
+        }
+      }
+    }
+
+    if (intakeLogSnap) {
+      logRefsToDelete.push(...intakeLogSnap.docs.map((d) => d.ref));
+    }
+    if (autoLogSnap) {
+      logRefsToDelete.push(...autoLogSnap.docs.map((d) => d.ref));
     }
 
     const nowTs = FieldValue.serverTimestamp();
@@ -1209,10 +1284,23 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
         linkedRequestIds: FieldValue.arrayRemove(input.requestId),
       });
     }
+    for (const prdRef of prdRefsToLink) {
+      tx.update(prdRef, {
+        linkedRequestIds: FieldValue.arrayUnion(input.requestId),
+      });
+    }
     for (const rmRef of roadmapRefsToUnlink) {
       tx.update(rmRef, {
         linkedRequestIds: FieldValue.arrayRemove(input.requestId),
       });
+    }
+    for (const rmRef of roadmapRefsToLink) {
+      tx.update(rmRef, {
+        linkedRequestIds: FieldValue.arrayUnion(input.requestId),
+      });
+    }
+    for (const logRef of logRefsToDelete) {
+      tx.delete(logRef);
     }
 
     tx.set(historyRef, {
@@ -1927,19 +2015,41 @@ export const vrpUpsertPrd = onVrpCall(async (request) => {
     : db.collection('product_prds').doc();
 
   await db.runTransaction(async (tx) => {
-    if (uniqueLinkedIds.length > 0) {
-      const reqSnaps = await Promise.all(
-        uniqueLinkedIds.map((id) => tx.get(db.collection('requests').doc(id)))
-      );
-      for (const reqSnap of reqSnaps) {
-        if (reqSnap.exists && reqSnap.data()?.visibility === 'restricted') {
+    const [reqSnaps, backRefSnap] = await Promise.all([
+      uniqueLinkedIds.length > 0
+        ? Promise.all(
+            uniqueLinkedIds.map((id) =>
+              tx.get(db.collection('requests').doc(id))
+            )
+          )
+        : Promise.resolve([]),
+      input.id
+        ? tx.get(
+            db
+              .collection('requests')
+              .where('linkedPrdIds', 'array-contains', docRef.id)
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const reqRefsToLink: FirebaseFirestore.DocumentReference[] = [];
+    for (const reqSnap of reqSnaps) {
+      if (reqSnap.exists) {
+        if (reqSnap.data()?.visibility === 'restricted') {
           throw new HttpsError(
             'failed-precondition',
             'Restricted requests cannot be linked to shared Product Specs.'
           );
         }
+        reqRefsToLink.push(reqSnap.ref);
       }
     }
+
+    const reqRefsToUnlink = backRefSnap
+      ? backRefSnap.docs
+          .filter((d) => !uniqueLinkedIds.includes(d.id))
+          .map((d) => d.ref)
+      : [];
 
     tx.set(docRef, {
       code: input.code,
@@ -1953,6 +2063,17 @@ export const vrpUpsertPrd = onVrpCall(async (request) => {
       updatedAt: new Date().toISOString(),
       updatedBy: caller.displayName,
     });
+
+    for (const reqRef of reqRefsToLink) {
+      tx.update(reqRef, {
+        linkedPrdIds: FieldValue.arrayUnion(docRef.id),
+      });
+    }
+    for (const reqRef of reqRefsToUnlink) {
+      tx.update(reqRef, {
+        linkedPrdIds: FieldValue.arrayRemove(docRef.id),
+      });
+    }
   });
 
   return { id: docRef.id };

@@ -981,4 +981,152 @@ describe('UI Component Audit Regressions', () => {
     expect(screen.getByRole('button', { name: 'REQ-910' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'REQ-909' })).toBeNull();
   });
+
+  it('RequestsTab does not hijack into My requests when employee searches before requestsReady resolves, and matches space-separated IDs like REQ 104', async () => {
+    const req104 = SEED_REQUESTS.find((r) => r.displayId === 'REQ-104')!;
+    const ownReq: RequestRecord = {
+      ...SEED_REQUESTS[0],
+      id: 'emp-own-search-race',
+      displayId: 'REQ-889',
+      title: 'My own unrelated request',
+      requesterUid: 'emp-search-1',
+      visibility: 'team',
+    };
+
+    const props = {
+      prds: SEED_PRDS,
+      roadmap: SEED_ROADMAP,
+      vision: SEED_VISION,
+      aiSettings: SEED_AI_SETTINGS,
+      persona: {
+        uid: 'emp-search-1',
+        displayName: 'Searching Employee',
+        email: 'emp@vitara.ag',
+        role: 'employee' as const,
+        unit: 'Ops' as const,
+        permissions: [],
+        isLive: true,
+      },
+      isAdmin: false,
+      isLive: true,
+      openCount: 2,
+      needsUpdateCount: 0,
+      avgAlignment: 75,
+      sandboxHistory: SEED_HISTORY,
+      selectedRequestId: null as string | null,
+      onSelectRequest: vi.fn(),
+      search: 'REQ 104',
+      teamFilter: 'ALL',
+      timingFilter: 'ALL' as const,
+      statusFilter: 'ALL' as const,
+      minAiScore: 0,
+      onStatusFilterChange: vi.fn(),
+      onTeamFilterChange: vi.fn(),
+      onResetTopFilters: vi.fn(),
+      onOpenSubmitModal: vi.fn(),
+      onEdit: vi.fn(),
+      onDecline: vi.fn(),
+      onWithdraw: vi.fn(),
+      onToggleWatch: vi.fn(async () => {}),
+      onRespondUnit: vi.fn(async () => {}),
+      onRescore: vi.fn(async () => {}),
+      onDraftPrd: vi.fn(async () => {}),
+      onError: vi.fn(),
+    };
+
+    const { rerender } = wrap(
+      React.createElement(RequestsTab, {
+        ...props,
+        requests: [req104],
+        requestsReady: false,
+      })
+    );
+
+    // requestsReady flips true while search="REQ 104" is already active -> must NOT lock into My requests
+    rerender(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(RequestsTab, {
+          ...props,
+          requests: [req104, ownReq],
+          requestsReady: true,
+        })
+      )
+    );
+
+    expect(
+      screen
+        .getByRole('button', { name: /^My requests\s+\d+$/i })
+        .getAttribute('aria-pressed')
+    ).toBe('false');
+    const matchedCards = document.querySelectorAll('article[data-request-id]');
+    expect(matchedCards.length).toBe(1);
+    expect(matchedCards[0].getAttribute('data-request-id')).toBe('REQ-104');
+  });
+
+  it('UpdateRequestModal pre-selects one-sided PRD/Roadmap back-references without resetting draft edits on background list updates', async () => {
+    const reqWithBackRefOnly: RequestRecord = {
+      ...SEED_REQUESTS[0],
+      id: 'backref-req-1',
+      displayId: 'REQ-501',
+      status: 'Under review',
+      timingType: 'not_estimated',
+      nextReview: 'Next weekly triage',
+      visibility: 'team',
+      linkedPrdIds: [],
+      linkedRoadmapId: null,
+    };
+    const prdWithBackRef = {
+      ...SEED_PRDS[0],
+      id: 'prd-backref',
+      code: 'SPEC-501',
+      linkedRequestIds: ['backref-req-1'],
+    };
+    const rmWithBackRef = {
+      ...SEED_ROADMAP[0],
+      id: 'rm-backref',
+      code: 'RM-501',
+      linkedRequestIds: ['backref-req-1'],
+    };
+
+    const { rerender } = wrap(
+      React.createElement(UpdateRequestModal, {
+        request: reqWithBackRefOnly,
+        prds: [prdWithBackRef],
+        roadmap: [rmWithBackRef],
+        onClose: vi.fn(),
+        onSave: vi.fn(async () => {}),
+      })
+    );
+
+    // One-sided PRD back-reference is pre-selected so admin can see & unlink it
+    expect(
+      screen.getByRole('button', { name: 'SPEC-501' }).getAttribute('aria-pressed')
+    ).toBe('true');
+
+    // Type a reason, then simulate live Firestore updating prds/roadmap prop references -> reason must NOT be wiped
+    const reasonInput = screen.getByPlaceholderText(
+      /Explain what changed and why/i
+    ) as HTMLTextAreaElement;
+    fireEvent.change(reasonInput, {
+      target: { value: 'Preserved explanation text during background snapshot.' },
+    });
+    rerender(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(UpdateRequestModal, {
+          request: reqWithBackRefOnly,
+          prds: [{ ...prdWithBackRef }],
+          roadmap: [{ ...rmWithBackRef }],
+          onClose: vi.fn(),
+          onSave: vi.fn(async () => {}),
+        })
+      )
+    );
+    expect(reasonInput.value).toBe(
+      'Preserved explanation text during background snapshot.'
+    );
+  });
 });

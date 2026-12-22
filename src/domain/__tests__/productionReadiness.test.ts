@@ -3,6 +3,7 @@ import {
   buildProviderRequestBody,
   dispatchAutomationEvent,
   dispatchToSingleConnector,
+  validateConnectorResolvedIps,
   validateGoogleSheetsRedirectLocation,
 } from '../../../functions/src/automations';
 import {
@@ -992,16 +993,45 @@ describe('F7, F8, N4, N5, PRD §8, F13: French Chatbot, French AI Scoring, Spec 
 
     for (const badUrl of [
       'https://metadata/computeMetadata/v1/',
+      'https://metadata./computeMetadata/v1/',
+      'https://metadata.google.internal./computeMetadata/v1/',
+      'https://localhost./hook',
+      'https://printer.local./hook',
       'https://redis/webhook',
       'https://intranet/hooks/test',
+      'https://255.255.255.255/hook',
+      'https://224.0.0.1/hook',
+      'https://198.18.0.1/hook',
+      'https://[ff02::1]/hook',
     ]) {
       expect(
-        frontendValidateConnectorWebhookUrl(badUrl, 'generic_webhook').ok
+        frontendValidateConnectorWebhookUrl(badUrl, 'generic_webhook').ok,
+        badUrl
       ).toBe(false);
       expect(
-        backendValidateConnectorWebhookUrl(badUrl, 'generic_webhook').ok
+        backendValidateConnectorWebhookUrl(badUrl, 'generic_webhook').ok,
+        badUrl
       ).toBe(false);
     }
+
+    // Non-443 ports blocked on allowlisted providers & Google Sheets redirect
+    expect(
+      frontendValidateConnectorWebhookUrl(
+        'https://chat.googleapis.com:8443/v1/spaces/x/messages',
+        'google_chat'
+      ).ok
+    ).toBe(false);
+    expect(
+      backendValidateConnectorWebhookUrl(
+        'https://hooks.slack.com:8443/services/x',
+        'slack'
+      ).ok
+    ).toBe(false);
+    expect(
+      validateGoogleSheetsRedirectLocation(
+        'https://script.googleusercontent.com:8443/macros/echo'
+      ).ok
+    ).toBe(false);
 
     const connPayload = {
       name: 'Ops Webhook',
@@ -1018,5 +1048,65 @@ describe('F7, F8, N4, N5, PRD §8, F13: French Chatbot, French AI Scoring, Spec 
     expect(beConn.success).toBe(true);
     if (feConn.success) expect(feConn.data.signingSecret).toBeNull();
     if (beConn.success) expect(beConn.data.signingSecret).toBeNull();
+  });
+
+  it('DNS SSRF hardening: blocks public domains that resolve to private/metadata IPs before outbound fetch', async () => {
+    const blockedDns = await validateConnectorResolvedIps(
+      'https://rebind.example.com/hook',
+      async () => [{ address: '169.254.169.254' }]
+    );
+    expect(blockedDns.ok).toBe(false);
+
+    const mixedDns = await validateConnectorResolvedIps(
+      'https://dual-stack.example.com/hook',
+      async () => [{ address: '93.184.216.34' }, { address: '::1' }]
+    );
+    expect(mixedDns.ok).toBe(false);
+
+    const okDns = await validateConnectorResolvedIps(
+      'https://hooks.zapier.com/hooks/catch/1/2',
+      async () => [{ address: '54.230.10.20' }]
+    );
+    expect(okDns.ok).toBe(true);
+
+    const fetchSpy = vi.fn();
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+    const fakeDb = {
+      collection: vi.fn(),
+      runTransaction: vi.fn(),
+    } as unknown as Parameters<typeof dispatchToSingleConnector>[0];
+
+    try {
+      const res = await dispatchToSingleConnector(
+        fakeDb,
+        {
+          id: 'conn-rebind',
+          name: 'Rebind Attempt',
+          provider: 'generic_webhook',
+          enabled: true,
+          webhookUrl: 'https://rebind.example.com/hook',
+          signingSecret: null,
+          events: ['request.created'],
+          teamFilter: 'ALL',
+        },
+        'request.created',
+        {
+          displayId: 'REQ-104',
+          title: 'Test',
+          team: 'Ops',
+          status: 'Submitted',
+          timing: 'Not estimated',
+          summary: 'Test',
+          visibility: 'team',
+        },
+        { lookupHost: async () => [{ address: '127.0.0.1' }] }
+      );
+      expect(res.ok).toBe(false);
+      expect(res.statusCode).toBe(0);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

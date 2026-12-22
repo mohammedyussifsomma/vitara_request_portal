@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import {
+  isPrivateOrLocalHostname,
   validateConnectorWebhookUrl,
   type AutomationEvent,
   type ConnectorProvider,
@@ -37,13 +39,66 @@ export interface AutomationPayload {
 
 const DEFAULT_PORTAL_URL = 'https://vitararequestportal.web.app';
 
+export type HostLookupFn = (
+  hostname: string
+) => Promise<Array<{ address: string }>>;
+
+const defaultHostLookup: HostLookupFn = (hostname) =>
+  dns.lookup(hostname, { all: true, verbatim: true });
+
+export async function validateConnectorResolvedIps(
+  url: string,
+  lookupHost: HostLookupFn = defaultHostLookup
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  let hostname: string;
+  try {
+    hostname = new URL(url.trim()).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return { ok: false, message: 'Enter a valid HTTPS webhook URL.' };
+  }
+  if (isPrivateOrLocalHostname(hostname)) {
+    return {
+      ok: false,
+      message: 'Private, loopback, or local webhook hosts are blocked.',
+    };
+  }
+  let records: Array<{ address: string }>;
+  try {
+    records = await lookupHost(hostname);
+  } catch {
+    return { ok: false, message: 'Could not resolve webhook hostname.' };
+  }
+  if (!Array.isArray(records) || records.length === 0) {
+    return { ok: false, message: 'Could not resolve webhook hostname.' };
+  }
+  for (const record of records) {
+    if (!record?.address || isPrivateOrLocalHostname(record.address)) {
+      return {
+        ok: false,
+        message:
+          'Webhook host resolved to a private, loopback, or reserved IP address.',
+      };
+    }
+  }
+  return { ok: true };
+}
+
 export function validateGoogleSheetsRedirectLocation(
-  location: string
+  location: string,
+  baseUrl?: string
 ): { ok: true; url: string } | { ok: false; message: string } {
   try {
-    const parsed = new URL(location.trim());
+    const parsed = baseUrl
+      ? new URL(location.trim(), baseUrl)
+      : new URL(location.trim());
     if (parsed.protocol !== 'https:') {
       return { ok: false, message: 'Google Sheets redirect must use HTTPS.' };
+    }
+    if (parsed.port && parsed.port !== '443') {
+      return {
+        ok: false,
+        message: 'Google Sheets redirect must use standard HTTPS port 443.',
+      };
     }
     if (parsed.username || parsed.password) {
       return { ok: false, message: 'Google Sheets redirect cannot include credentials.' };
@@ -224,7 +279,8 @@ export async function dispatchToSingleConnector(
   db: Firestore,
   connector: StoredConnectorSecret,
   event: AutomationEvent,
-  payload: AutomationPayload
+  payload: AutomationPayload,
+  options?: { lookupHost?: HostLookupFn }
 ): Promise<{ ok: boolean; statusCode: number; detail: string }> {
   const urlCheck = validateConnectorWebhookUrl(
     connector.webhookUrl,
@@ -232,6 +288,13 @@ export async function dispatchToSingleConnector(
   );
   if (!urlCheck.ok) {
     return { ok: false, statusCode: 0, detail: urlCheck.message };
+  }
+  const dnsCheck = await validateConnectorResolvedIps(
+    connector.webhookUrl,
+    options?.lookupHost
+  );
+  if (!dnsCheck.ok) {
+    return { ok: false, statusCode: 0, detail: dnsCheck.message };
   }
 
   const bodyObj = buildProviderRequestBody(connector.provider, event, payload);
@@ -271,26 +334,38 @@ export async function dispatchToSingleConnector(
 
     if (isGoogleSheets && res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location') ?? '';
-      const redirectCheck = validateGoogleSheetsRedirectLocation(location);
+      const redirectCheck = validateGoogleSheetsRedirectLocation(
+        location,
+        connector.webhookUrl
+      );
       if (!redirectCheck.ok) {
         ok = false;
         detail = redirectCheck.message;
       } else {
-        try {
-          const echoRes = await fetch(redirectCheck.url, {
-            method: 'GET',
-            redirect: 'error',
-            signal: AbortSignal.timeout(8000),
-          });
-          statusCode = echoRes.status;
-          ok = echoRes.ok;
-          detail = ok
-            ? `Delivered ${event} to Google Sheets (HTTP ${echoRes.status}).`
-            : `Google Sheets redirect echo returned HTTP ${echoRes.status}.`;
-        } catch {
-          // Apps Script already executed doPost before issuing the 302 to script.googleusercontent.com
-          ok = true;
-          detail = `Delivered ${event} to Google Sheets (validated 302 redirect).`;
+        const redirectDnsCheck = await validateConnectorResolvedIps(
+          redirectCheck.url,
+          options?.lookupHost
+        );
+        if (!redirectDnsCheck.ok) {
+          ok = false;
+          detail = redirectDnsCheck.message;
+        } else {
+          try {
+            const echoRes = await fetch(redirectCheck.url, {
+              method: 'GET',
+              redirect: 'error',
+              signal: AbortSignal.timeout(8000),
+            });
+            statusCode = echoRes.status;
+            ok = echoRes.ok;
+            detail = ok
+              ? `Delivered ${event} to Google Sheets (HTTP ${echoRes.status}).`
+              : `Google Sheets redirect echo returned HTTP ${echoRes.status}.`;
+          } catch {
+            // Apps Script already executed doPost before issuing the 302 to script.googleusercontent.com
+            ok = true;
+            detail = `Delivered ${event} to Google Sheets (validated 302 redirect).`;
+          }
         }
       }
     } else {
