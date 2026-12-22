@@ -37,14 +37,14 @@
 :root,
 [data-theme='vitara-light'] {
   color-scheme: light;
-  /* Neutral shadcn/ui surfaces: colour is reserved for actions and status */
-  --ui-bg: #ffffff;
-  --ui-surface: #ffffff;
-  --ui-fg: #18201c;
-  --ui-muted: #f4f6f5;
-  --ui-muted-fg: #5b6761;
-  --ui-border: #e3e7e4;
-  --ui-input: #cdd4d0;
+  /* shadcn/ui semantic surfaces aligned with Vitara's botanical Light palette */
+  --ui-bg: var(--bg-page);
+  --ui-surface: var(--bg-surface);
+  --ui-fg: var(--text-primary);
+  --ui-muted: var(--bg-elevated);
+  --ui-muted-fg: var(--text-muted);
+  --ui-border: var(--border-subtle);
+  --ui-input: var(--border-strong);
   --ui-destructive: #b4232c;
 
   --bg-page: #f5f8f5;
@@ -283,40 +283,12 @@ body {
   border: 1px solid var(--border-subtle);
 }
 
-/* shadcn/ui expects a default border colour. Scoped, so tabs still on the older
-   styling keep Tailwind's own default. */
+/* shadcn/ui expects a default border colour on [data-slot] primitives. */
 @layer base {
-  .ui-plain *,
   [data-slot],
   [data-slot] * {
     border-color: var(--ui-border);
   }
-}
-
-/* Pages already moved to shadcn/ui. Shared pieces inside them that still use the
-   older styling (charts, glossary, checklist) are brought in line here. */
-.ui-plain {
-  --bg-surface: var(--ui-surface);
-  --bg-elevated: var(--ui-muted);
-  --border-subtle: var(--ui-border);
-}
-
-.ui-plain .font-serif-editorial,
-.ui-plain .font-mono-tabular {
-  font-family: var(--font-sans);
-}
-
-.ui-plain .font-serif-editorial {
-  font-weight: 600;
-}
-
-.ui-plain :is(.rounded-xl, .rounded-2xl, .rounded-3xl) {
-  border-radius: 0.5rem;
-}
-
-.ui-plain .uppercase {
-  letter-spacing: normal;
-  text-transform: none;
 }
 
 /* Status semantic utility classes (WCAG AA across all 3 green themes) */

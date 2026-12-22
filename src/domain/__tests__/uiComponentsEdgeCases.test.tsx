@@ -220,6 +220,7 @@ describe('UI Component Audit Regressions', () => {
       isLive: false,
       openCount: 10,
       needsUpdateCount: 2,
+      avgAlignment: 74,
       sandboxHistory: SEED_HISTORY,
       selectedRequestId: restricted.id,
       onSelectRequest: vi.fn(),
@@ -228,11 +229,8 @@ describe('UI Component Audit Regressions', () => {
       timingFilter: 'ALL' as const,
       statusFilter: 'ALL' as const,
       minAiScore: 0,
-      onSearchChange: vi.fn(),
       onStatusFilterChange: vi.fn(),
       onTeamFilterChange: vi.fn(),
-      onTimingFilterChange: vi.fn(),
-      onMinAiScoreChange: vi.fn(),
       onResetTopFilters: vi.fn(),
       onOpenSubmitModal: vi.fn(),
       onEdit: vi.fn(),
@@ -247,16 +245,15 @@ describe('UI Component Audit Regressions', () => {
 
     wrap(React.createElement(RequestsTab, commonProps));
 
-    // Restricted request details must NOT offer "Draft Product Spec with AI"
+    // Restricted request details open in shadcn Dialog and must NOT offer "Draft Product Spec with AI"
     expect(screen.getByRole('dialog', { name: restricted.title })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Draft Product Spec with AI/i })).toBeNull();
 
-    // French team search "Logistique" finds Logistics requests
-    const rows = document.querySelectorAll('[data-request-id]');
-    expect(rows.length).toBeGreaterThan(0);
+    // French team search "Logistique" finds Logistics requests (cards rendered by default)
+    const articles = document.querySelectorAll('article[data-request-id]');
+    expect(articles.length).toBeGreaterThan(0);
 
-    // The table is the default view: opening a row selects it exactly once, and
-    // watching from the row does not also open the request.
+    // Cards are the default view; switching to Table renders the shadcn Table
     cleanup();
     commonProps.onSelectRequest.mockClear();
     const target = SEED_REQUESTS.find((r) => r.visibility === 'team')!;
@@ -267,7 +264,7 @@ describe('UI Component Audit Regressions', () => {
         selectedRequestId: null,
       })
     );
-    expect(screen.getByRole('table')).toBeTruthy();
+    expect(document.querySelectorAll('article[data-request-id]').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: target.title }));
     expect(commonProps.onSelectRequest).toHaveBeenCalledTimes(1);
     expect(commonProps.onSelectRequest).toHaveBeenCalledWith(target.id);
@@ -278,6 +275,10 @@ describe('UI Component Audit Regressions', () => {
     );
     expect(commonProps.onToggleWatch).toHaveBeenCalledWith(target.id);
     expect(commonProps.onSelectRequest).toHaveBeenCalledTimes(1);
+
+    // Switch to Table view and verify shadcn Table renders cleanly
+    fireEvent.click(screen.getByRole('button', { name: /^Table$/i }));
+    expect(screen.getByRole('table')).toBeTruthy();
   });
 
   it('ProductHubTab hides restricted requests from Linked Requests picker and clamps uploaded PRD filename to 160 chars', async () => {

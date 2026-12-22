@@ -78,7 +78,7 @@ export function RequestDialog({
         showCloseButton={false}
         onCloseAutoFocus={returnFocus}
         className={cn(
-          'max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto p-5 sm:p-6',
+          'max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-3xl border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 text-[var(--text-primary)] sm:p-6',
           className
         )}
         {...(description ? {} : { 'aria-describedby': undefined })}
