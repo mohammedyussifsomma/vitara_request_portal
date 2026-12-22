@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
@@ -13,6 +14,7 @@ import { httpsCallable } from 'firebase/functions';
 import type {
   AiAssessment,
   AiSettings,
+  AttachmentMimeType,
   AutomationLogEntry,
   ConnectorPublicConfig,
   DecisionFramework,
@@ -24,6 +26,8 @@ import type {
   PortalNotification,
   PortalPermission,
   PrdDocument,
+  RequestAttachmentImage,
+  RequestAttachmentMeta,
   RequestRecord,
   RoadmapItem,
   RoleInvite,
@@ -57,6 +61,19 @@ export function extractErrorMessage(err: unknown): string {
     }
   }
   return 'An unexpected error occurred.';
+}
+
+function mapAttachmentMeta(raw: unknown): RequestAttachmentMeta | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const mime = obj.mimeType;
+  if (mime !== 'image/jpeg' && mime !== 'image/png' && mime !== 'image/webp') {
+    return null;
+  }
+  const fileName = typeof obj.fileName === 'string' ? obj.fileName : '';
+  const sizeBytes = typeof obj.sizeBytes === 'number' ? obj.sizeBytes : 0;
+  if (!fileName || sizeBytes <= 0) return null;
+  return { fileName, mimeType: mime, sizeBytes };
 }
 
 function mapRequestDoc(id: string, data: Record<string, unknown>): RequestRecord {
@@ -97,6 +114,7 @@ function mapRequestDoc(id: string, data: Record<string, unknown>): RequestRecord
       ? (data.linkedPrdIds as string[])
       : [],
     linkedRoadmapId: (data.linkedRoadmapId as string | null) ?? null,
+    attachment: mapAttachmentMeta(data.attachment),
   };
 }
 
@@ -247,6 +265,29 @@ export function subscribeToHistory(
     },
     (err) => onError(extractErrorMessage(err))
   );
+}
+
+export async function fetchRequestAttachment(
+  requestId: string
+): Promise<RequestAttachmentImage | null> {
+  if (!firestoreDb) return null;
+  const snap = await getDoc(
+    doc(firestoreDb, 'requests', requestId, 'attachments', 'primary')
+  );
+  if (!snap.exists()) return null;
+  const data = snap.data();
+  const mime = data.mimeType as AttachmentMimeType;
+  if (mime !== 'image/jpeg' && mime !== 'image/png' && mime !== 'image/webp') {
+    return null;
+  }
+  const dataUrl = typeof data.dataUrl === 'string' ? data.dataUrl : '';
+  if (!dataUrl.startsWith(`data:${mime};base64,`)) return null;
+  return {
+    fileName: String(data.fileName ?? 'image'),
+    mimeType: mime,
+    sizeBytes: Number(data.sizeBytes ?? 0),
+    dataUrl,
+  };
 }
 
 export function subscribeToVision(

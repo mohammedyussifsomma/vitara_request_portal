@@ -105,6 +105,18 @@ export interface UnitImpactConfirmation {
   updatedAt: string | null;
 }
 
+export type AttachmentMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
+
+export interface RequestAttachmentMeta {
+  fileName: string;
+  mimeType: AttachmentMimeType;
+  sizeBytes: number;
+}
+
+export interface RequestAttachmentImage extends RequestAttachmentMeta {
+  dataUrl: string;
+}
+
 export interface RequestRecord {
   id: string;
   displayId: string;
@@ -136,6 +148,7 @@ export interface RequestRecord {
   watchers: string[];
   linkedPrdIds: string[];
   linkedRoadmapId: string | null;
+  attachment?: RequestAttachmentMeta | null;
 }
 
 export interface FieldChange {
@@ -472,6 +485,7 @@ export interface AiSettings {
 }
 
 export const CONNECTOR_PROVIDERS = [
+  'google_email',
   'google_chat',
   'google_sheets',
   'slack',
@@ -481,6 +495,7 @@ export const CONNECTOR_PROVIDERS = [
 export type ConnectorProvider = (typeof CONNECTOR_PROVIDERS)[number];
 
 export const CONNECTOR_PROVIDER_LABELS: Record<ConnectorProvider, string> = {
+  google_email: 'Email Notifications (Google Apps Script)',
   google_chat: 'Google Chat',
   google_sheets: 'Google Sheets',
   slack: 'Slack',
@@ -489,6 +504,7 @@ export const CONNECTOR_PROVIDER_LABELS: Record<ConnectorProvider, string> = {
 };
 
 export const CONNECTOR_PROVIDER_LABELS_FR: Record<ConnectorProvider, string> = {
+  google_email: 'Notifications e-mail (Google Apps Script)',
   google_chat: 'Google Chat',
   google_sheets: 'Google Sheets',
   slack: 'Slack',

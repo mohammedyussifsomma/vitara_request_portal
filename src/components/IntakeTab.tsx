@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FileText,
   KeyRound,
+  Mail,
   MessageSquare,
   Play,
   Plus,
@@ -26,6 +27,7 @@ import {
   type ParsedExcelRequestRow,
 } from '@/domain/excelUtils';
 import { getConceptExplanation } from '@/domain/explanations';
+import { buildVitaraEmailRelayAppsScript } from '@/domain/googleEmailRelay';
 import {
   buildTreesytFormAppsScript,
   composeTreesytFormRequest,
@@ -212,6 +214,7 @@ export function IntakeTab({
   const [connError, setConnError] = useState<string | null>(null);
   const [savingConn, setSavingConn] = useState(false);
   const [copiedSheetsScript, setCopiedSheetsScript] = useState(false);
+  const [copiedEmailScript, setCopiedEmailScript] = useState(false);
 
   // ── 3. Excel & Google Docs State ────────────────────────────────────
   const [excelFileLabel, setExcelFileLabel] = useState('');
@@ -266,6 +269,8 @@ export function IntakeTab({
     FORM_WEBHOOK_URL,
     revealedSecret
   );
+
+  const emailRelayAppsScript = buildVitaraEmailRelayAppsScript();
 
   const sheetsAppsScript = `// Google Sheet -> Extensions -> Apps Script -> Deploy as Web App
 // Optional: set SHARED_SECRET to match the Signing Secret configured in Connected Tools.
@@ -990,6 +995,43 @@ function doPost(e) {
 
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <Mail className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    {lang === 'fr'
+                      ? 'Notifications e-mail auto (Google Apps Script)'
+                      : 'Automated Email Notifications (Google Apps Script)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopyText(
+                        emailRelayAppsScript,
+                        setCopiedEmailScript
+                      )
+                    }
+                    className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] cursor-pointer"
+                  >
+                    {copiedEmailScript
+                      ? lang === 'fr'
+                        ? 'Copié'
+                        : 'Copied'
+                      : lang === 'fr'
+                        ? 'Copier le script e-mail'
+                        : 'Copy email script'}
+                  </button>
+                </div>
+                <p className="mb-1.5 text-[11px] text-[var(--text-secondary)]">
+                  {lang === 'fr'
+                    ? 'Envoie automatiquement un e-mail aux Admins Produit, Super Admins et Chefs d’unité concernés, ainsi qu’un accusé de réception au demandeur dès la création d’une demande. Déployez sur script.google.com avec un compte @vitara.ag puis collez l’URL /exec ci-contre.'
+                    : 'Automatically emails Product Admins, Super Admins, and impacted Unit Leads—plus sends a confirmation receipt to the requester—whenever a request is created. Deploy on script.google.com under a @vitara.ag account and paste the /exec URL in Add Tool Connection.'}
+                </p>
+                <pre className="max-h-40 overflow-auto rounded-2xl bg-[var(--bg-elevated)] p-3 font-mono-tabular text-[11px] text-[var(--text-secondary)]">
+                  {emailRelayAppsScript}
+                </pre>
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px]">
                   <span className="font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     {lang === 'fr'
                       ? 'Configuration synchro auto Google Sheets'
@@ -1071,9 +1113,20 @@ function doPost(e) {
                     </label>
                     <select
                       value={connProvider}
-                      onChange={(e) =>
-                        setConnProvider(e.target.value as ConnectorProvider)
-                      }
+                      onChange={(e) => {
+                        const nextProvider = e.target.value as ConnectorProvider;
+                        setConnProvider(nextProvider);
+                        if (nextProvider === 'google_email') {
+                          setConnEvents(['request.created']);
+                          if (!connName.trim()) {
+                            setConnName(
+                              lang === 'fr'
+                                ? 'Notifications e-mail Vitara'
+                                : 'Vitara Email Notifications'
+                            );
+                          }
+                        }
+                      }}
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                     >
                       {CONNECTOR_PROVIDERS.map((p) => (
@@ -1097,7 +1150,8 @@ function doPost(e) {
                     placeholder={
                       connProvider === 'google_chat'
                         ? 'https://chat.googleapis.com/v1/spaces/.../messages?key=...&token=...'
-                        : connProvider === 'google_sheets'
+                        : connProvider === 'google_sheets' ||
+                            connProvider === 'google_email'
                           ? 'https://script.google.com/macros/s/.../exec'
                           : connProvider === 'slack'
                             ? 'https://hooks.slack.com/services/...'

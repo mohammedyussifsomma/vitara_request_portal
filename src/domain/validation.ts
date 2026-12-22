@@ -86,6 +86,134 @@ const optionalCalendarDate = z
     message: 'Must be a valid YYYY-MM-DD date.',
   });
 
+export const ALLOWED_ATTACHMENT_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+
+export const MAX_ATTACHMENT_BYTES = 500 * 1024; // 500 KB decoded binary
+
+function decodeBase64Prefix(b64: string, maxBytes: number): Uint8Array | null {
+  try {
+    // 16 base64 chars -> 12 decoded bytes, enough for JPEG/PNG/WebP magic headers
+    const prefixChars = Math.min(b64.length, Math.ceil((maxBytes * 4) / 3) + 4);
+    const aligned = prefixChars - (prefixChars % 4);
+    const slice = b64.slice(0, aligned || b64.length);
+    if (typeof Buffer !== 'undefined') {
+      return new Uint8Array(Buffer.from(slice, 'base64'));
+    }
+    const bin = atob(slice);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function validateImageDataUrl(
+  dataUrl: string,
+  mimeType: (typeof ALLOWED_ATTACHMENT_MIME_TYPES)[number]
+): { ok: true; sizeBytes: number } | { ok: false; message: string } {
+  const prefix = `data:${mimeType};base64,`;
+  if (!dataUrl.startsWith(prefix)) {
+    return {
+      ok: false,
+      message: 'Image upload must be a valid PNG, JPG, or WebP file.',
+    };
+  }
+  const b64 = dataUrl.slice(prefix.length);
+  if (!b64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length % 4 !== 0) {
+    return {
+      ok: false,
+      message: 'Image upload data is malformed.',
+    };
+  }
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  const sizeBytes = Math.floor((b64.length * 3) / 4) - padding;
+  if (sizeBytes <= 0) {
+    return { ok: false, message: 'Image file cannot be empty.' };
+  }
+  if (sizeBytes > MAX_ATTACHMENT_BYTES) {
+    return {
+      ok: false,
+      message: 'Uploaded image must be 500 KB or smaller.',
+    };
+  }
+  const header = decodeBase64Prefix(b64, 12);
+  if (!header || header.length < 12) {
+    return {
+      ok: false,
+      message: 'Image upload must be a valid PNG, JPG, or WebP file.',
+    };
+  }
+  const isJpeg =
+    mimeType === 'image/jpeg' &&
+    header[0] === 0xff &&
+    header[1] === 0xd8 &&
+    header[2] === 0xff;
+  const isPng =
+    mimeType === 'image/png' &&
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47 &&
+    header[4] === 0x0d &&
+    header[5] === 0x0a &&
+    header[6] === 0x1a &&
+    header[7] === 0x0a;
+  const isWebp =
+    mimeType === 'image/webp' &&
+    header[0] === 0x52 &&
+    header[1] === 0x49 &&
+    header[2] === 0x46 &&
+    header[3] === 0x46 &&
+    header[8] === 0x57 &&
+    header[9] === 0x45 &&
+    header[10] === 0x42 &&
+    header[11] === 0x50;
+
+  if (!isJpeg && !isPng && !isWebp) {
+    return {
+      ok: false,
+      message: 'Image content does not match its declared PNG, JPG, or WebP format.',
+    };
+  }
+  return { ok: true, sizeBytes };
+}
+
+export const requestAttachmentImageSchema = z
+  .object({
+    fileName: z
+      .string()
+      .trim()
+      .min(1, 'Image file name is required.')
+      .max(120, 'Image file name must be 120 characters or fewer.')
+      .transform((s) => s.replace(/[\u0000-\u001f\u007f]/g, '').trim() || 'image'),
+    mimeType: z.enum(ALLOWED_ATTACHMENT_MIME_TYPES),
+    sizeBytes: z.number().int().positive().max(MAX_ATTACHMENT_BYTES),
+    dataUrl: z.string().min(32).max(700_000),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    const check = validateImageDataUrl(val.dataUrl, val.mimeType);
+    if (!check.ok) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dataUrl'],
+        message: check.message,
+      });
+    }
+  })
+  .transform((val) => {
+    const check = validateImageDataUrl(val.dataUrl, val.mimeType);
+    return {
+      ...val,
+      sizeBytes: check.ok ? check.sizeBytes : val.sizeBytes,
+    };
+  });
+
 export const createRequestSchema = z
   .object({
     title: z
@@ -108,6 +236,7 @@ export const createRequestSchema = z
       .max(80)
       .default('VitaraRequestPortal'),
     impactedUnits: z.array(z.enum(TEAMS)).max(6).optional().default([]),
+    attachmentImage: requestAttachmentImageSchema.nullable().optional().default(null),
   })
   .strict();
 
@@ -683,14 +812,16 @@ export function validateConnectorWebhookUrl(
     };
   }
   if (
-    provider === 'google_sheets' &&
+    (provider === 'google_sheets' || provider === 'google_email') &&
     host !== 'script.google.com' &&
     host !== 'script.googleusercontent.com'
   ) {
     return {
       ok: false,
       message:
-        'Google Sheets Web App URL must target https://script.google.com/... or https://script.googleusercontent.com/...',
+        provider === 'google_email'
+          ? 'Google Apps Script Email Relay URL must target https://script.google.com/... or https://script.googleusercontent.com/...'
+          : 'Google Sheets Web App URL must target https://script.google.com/... or https://script.googleusercontent.com/...',
     };
   }
   if (provider === 'slack' && host !== 'hooks.slack.com') {
@@ -862,6 +993,12 @@ export function formatValidationError(
     'Webhook URL cannot contain embedded credentials.': 'L’URL de connexion ne doit pas contenir d’identifiants.',
     'Provider webhook URL must use standard HTTPS port 443.': 'L’URL du fournisseur doit utiliser le port HTTPS standard 443.',
     'Private, loopback, or local network webhook hosts are blocked.': 'Les adresses réseau privées ou locales sont bloquées par sécurité.',
+    'Google Apps Script Email Relay URL must target https://script.google.com/... or https://script.googleusercontent.com/...': 'L’URL du relais e-mail Google Apps Script doit cibler https://script.google.com/... ou https://script.googleusercontent.com/...',
+    'Image upload must be a valid PNG, JPG, or WebP file.': 'L’image jointe doit être un fichier PNG, JPG ou WebP valide.',
+    'Image upload data is malformed.': 'Les données de l’image sont invalides.',
+    'Image file cannot be empty.': 'Le fichier image ne peut pas être vide.',
+    'Uploaded image must be 500 KB or smaller.': 'L’image jointe doit faire 500 Ko ou moins.',
+    'Image content does not match its declared PNG, JPG, or WebP format.': 'Le contenu du fichier ne correspond pas à une image PNG, JPG ou WebP valide.',
   };
 
   if (exactMap[msg]) return exactMap[msg];

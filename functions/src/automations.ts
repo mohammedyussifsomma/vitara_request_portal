@@ -27,6 +27,10 @@ export interface AutomationPayload {
   status: string;
   timing: string;
   aiScore?: number | null;
+  aiTier?: string | null;
+  priority?: string | null;
+  problem?: string | null;
+  hasAttachment?: boolean;
   summary: string;
   actorName?: string;
   requesterName?: string;
@@ -35,6 +39,182 @@ export interface AutomationPayload {
   nextReview?: string | null;
   portalUrl?: string;
   visibility?: 'team' | 'restricted';
+  emailRecipients?: string[];
+  requesterEmail?: string | null;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export interface EmailRelayMessage {
+  kind: 'stakeholders' | 'requester_receipt';
+  to: string[];
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+}
+
+export function buildGoogleEmailPayload(
+  event: AutomationEvent,
+  payload: AutomationPayload,
+  portalUrl: string
+): Record<string, unknown> {
+  const isRestricted = payload.visibility === 'restricted';
+  const displayId = payload.displayId ?? 'REQ';
+  const deepLink = payload.displayId
+    ? `${portalUrl.replace(/\/+$/, '')}/?req=${encodeURIComponent(payload.displayId)}`
+    : portalUrl;
+  const requesterName = payload.requesterName ?? payload.actorName ?? 'Vitara User';
+  const impactedLabel =
+    payload.impactedUnits && payload.impactedUnits.length > 0
+      ? payload.impactedUnits.join(', ')
+      : payload.team;
+  const aiLine =
+    payload.aiScore !== undefined && payload.aiScore !== null
+      ? `${payload.aiScore}/100${payload.aiTier ? ` (${payload.aiTier})` : ''}`
+      : '—';
+
+  const stakeholders = Array.from(
+    new Set(
+      (payload.emailRecipients ?? [])
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.includes('@'))
+    )
+  );
+  const requesterEmail = payload.requesterEmail?.trim().toLowerCase() || null;
+
+  const messages: EmailRelayMessage[] = [];
+
+  if (stakeholders.length > 0) {
+    const subjectPrefix = isRestricted ? '[Restricted] ' : '';
+    const subject =
+      event === 'request.created'
+        ? `${subjectPrefix}[Vitara Requests] New Request ${displayId}: ${payload.title}`
+        : `${subjectPrefix}[Vitara Requests] ${displayId}: ${payload.title}`;
+
+    const safeProblem = isRestricted
+      ? 'This is a restricted request. Sign in to Vitara Request Portal to review the full problem details.'
+      : (payload.problem?.trim() || payload.summary).slice(0, 1200);
+
+    const textLines = [
+      event === 'request.created'
+        ? 'A new request has been submitted in Vitara Request Portal.'
+        : `Update from Vitara Request Portal (${event}).`,
+      '',
+      `Request ID: ${displayId}`,
+      `Title: ${payload.title}`,
+      `Requesting Team: ${payload.team}`,
+      `Submitted By: ${requesterName}`,
+      `Priority: ${payload.priority ?? 'Not yet assigned'}`,
+      `Status: ${payload.status}`,
+      `Timing: ${payload.timing}`,
+      ...(payload.nextReview ? [`Next Review: ${payload.nextReview}`] : []),
+      `Impacted Units (Unit Lead check): ${impactedLabel}`,
+      `AI Alignment Score: ${aiLine}`,
+      ...(payload.hasAttachment
+        ? ['Attachment: Screenshot/photo attached (view in portal)']
+        : []),
+      '',
+      'Details:',
+      safeProblem,
+      '',
+      `Open in portal: ${deepLink}`,
+    ];
+
+    const htmlBody = `
+<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f241a; max-width: 600px; margin: 0 auto; border: 1px solid #d4e3d7; border-radius: 16px; overflow: hidden;">
+  <div style="background: #0c2419; color: #f3faf5; padding: 20px 24px;">
+    <div style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #52e58f; font-weight: 700;">Vitara Request Portal</div>
+    <h2 style="margin: 6px 0 0; font-size: 18px; font-weight: 600;">${escapeHtml(displayId)} · ${escapeHtml(payload.title)}</h2>
+  </div>
+  <div style="padding: 20px 24px; background: #ffffff; font-size: 13px; line-height: 1.55;">
+    ${
+      isRestricted
+        ? '<p style="margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: #fef3dc; color: #7c4308; font-weight: 600;">Restricted Request — shared only with authorized Product Admins and impacted Unit Leads.</p>'
+        : ''
+    }
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 13px;">
+      <tr><td style="padding: 4px 0; color: #4b6859; width: 150px;">Submitted by</td><td style="padding: 4px 0; font-weight: 600;">${escapeHtml(requesterName)} (${escapeHtml(payload.team)})</td></tr>
+      <tr><td style="padding: 4px 0; color: #4b6859;">Status &amp; Priority</td><td style="padding: 4px 0;">${escapeHtml(payload.status)} · ${escapeHtml(payload.priority ?? 'Not yet assigned')}</td></tr>
+      <tr><td style="padding: 4px 0; color: #4b6859;">Impacted units</td><td style="padding: 4px 0;">${escapeHtml(impactedLabel)}</td></tr>
+      <tr><td style="padding: 4px 0; color: #4b6859;">AI Alignment</td><td style="padding: 4px 0;">${escapeHtml(aiLine)}</td></tr>
+      <tr><td style="padding: 4px 0; color: #4b6859;">Timing / Next review</td><td style="padding: 4px 0;">${escapeHtml(payload.timing)}${payload.nextReview ? ` · ${escapeHtml(payload.nextReview)}` : ''}</td></tr>
+      ${
+        payload.hasAttachment
+          ? '<tr><td style="padding: 4px 0; color: #4b6859;">Attachment</td><td style="padding: 4px 0;">Screenshot/photo attached (open portal to view)</td></tr>'
+          : ''
+      }
+    </table>
+    <div style="background: #f5f8f5; border: 1px solid #d4e3d7; border-radius: 12px; padding: 12px 14px; margin-bottom: 18px; white-space: pre-line;">${escapeHtml(safeProblem)}</div>
+    <a href="${escapeHtml(deepLink)}" style="display: inline-block; background: #157347; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 13px;">Open ${escapeHtml(displayId)} in Portal</a>
+  </div>
+</div>`.trim();
+
+    messages.push({
+      kind: 'stakeholders',
+      to: stakeholders,
+      subject: subject.slice(0, 180),
+      textBody: textLines.join('\n'),
+      htmlBody,
+    });
+  }
+
+  if (event === 'request.created' && requesterEmail) {
+    const receiptSubject = `Request Received (${displayId}): ${payload.title}`;
+    const receiptText = [
+      `Hi ${requesterName},`,
+      '',
+      'We have received your request in Vitara Request Portal.',
+      '',
+      `Request ID: ${displayId}`,
+      `Title: ${payload.title}`,
+      `Team: ${payload.team}`,
+      `Status: ${payload.status}`,
+      `Next Review: ${payload.nextReview ?? 'Next weekly triage'}`,
+      `Notified: Product team and impacted Unit Leads (${impactedLabel})`,
+      '',
+      'You can track progress or withdraw this request anytime here:',
+      deepLink,
+    ].join('\n');
+
+    const receiptHtml = `
+<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f241a; max-width: 600px; margin: 0 auto; border: 1px solid #d4e3d7; border-radius: 16px; overflow: hidden;">
+  <div style="background: #0c2419; color: #f3faf5; padding: 20px 24px;">
+    <div style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #52e58f; font-weight: 700;">Vitara Request Portal · Confirmation</div>
+    <h2 style="margin: 6px 0 0; font-size: 18px; font-weight: 600;">Request Received: ${escapeHtml(displayId)}</h2>
+  </div>
+  <div style="padding: 20px 24px; background: #ffffff; font-size: 13px; line-height: 1.55;">
+    <p style="margin-top: 0;">Hi ${escapeHtml(requesterName)},</p>
+    <p>Your request <strong>${escapeHtml(payload.title)}</strong> has been logged as <strong>${escapeHtml(displayId)}</strong>.</p>
+    <p style="color: #345243;">The Product team and impacted Unit Leads (<strong>${escapeHtml(impactedLabel)}</strong>) have been notified. Next review: <strong>${escapeHtml(payload.nextReview ?? 'Next weekly triage')}</strong>.</p>
+    <a href="${escapeHtml(deepLink)}" style="display: inline-block; margin-top: 8px; background: #157347; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 13px;">Track ${escapeHtml(displayId)}</a>
+  </div>
+</div>`.trim();
+
+    messages.push({
+      kind: 'requester_receipt',
+      to: [requesterEmail],
+      subject: receiptSubject.slice(0, 180),
+      textBody: receiptText,
+      htmlBody: receiptHtml,
+    });
+  }
+
+  return {
+    action: 'send_request_emails',
+    event,
+    displayId,
+    visibility: payload.visibility ?? 'team',
+    messages,
+    portalUrl: deepLink,
+    sentAt: new Date().toISOString(),
+  };
 }
 
 const DEFAULT_PORTAL_URL = 'https://vitararequestportal.web.app';
@@ -246,6 +426,10 @@ export function buildProviderRequestBody(
     };
   }
 
+  if (provider === 'google_email') {
+    return buildGoogleEmailPayload(event, payload, portalUrl);
+  }
+
   if (provider === 'google_sheets') {
     return {
       action: 'upsert_request',
@@ -299,9 +483,23 @@ export async function dispatchToSingleConnector(
 
   const bodyObj = buildProviderRequestBody(connector.provider, event, payload);
   // Google Apps Script Web Apps cannot read custom HTTP headers in doPost(e),
-  // so pass the configured shared secret in the JSON body for google_sheets connectors.
-  if (connector.provider === 'google_sheets' && connector.signingSecret) {
+  // so pass the configured shared secret in the JSON body for Apps Script connectors.
+  const isAppsScriptConnector =
+    connector.provider === 'google_sheets' ||
+    connector.provider === 'google_email';
+  if (isAppsScriptConnector && connector.signingSecret) {
     bodyObj.sharedSecret = connector.signingSecret;
+  }
+  if (
+    connector.provider === 'google_email' &&
+    Array.isArray(bodyObj.messages) &&
+    bodyObj.messages.length === 0
+  ) {
+    return {
+      ok: true,
+      statusCode: 204,
+      detail: 'No eligible email recipients resolved for this event.',
+    };
   }
   const bodyJson = JSON.stringify(bodyObj);
 
@@ -322,17 +520,16 @@ export async function dispatchToSingleConnector(
   let detail = '';
 
   try {
-    const isGoogleSheets = connector.provider === 'google_sheets';
     const res = await fetch(connector.webhookUrl, {
       method: 'POST',
       headers,
       body: bodyJson,
-      redirect: isGoogleSheets ? 'manual' : 'error',
+      redirect: isAppsScriptConnector ? 'manual' : 'error',
       signal: AbortSignal.timeout(8000),
     });
     statusCode = res.status;
 
-    if (isGoogleSheets && res.status >= 300 && res.status < 400) {
+    if (isAppsScriptConnector && res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location') ?? '';
       const redirectCheck = validateGoogleSheetsRedirectLocation(
         location,
@@ -350,6 +547,10 @@ export async function dispatchToSingleConnector(
           ok = false;
           detail = redirectDnsCheck.message;
         } else {
+          const targetLabel =
+            connector.provider === 'google_email'
+              ? 'Email Relay'
+              : 'Google Sheets';
           try {
             const echoRes = await fetch(redirectCheck.url, {
               method: 'GET',
@@ -359,12 +560,12 @@ export async function dispatchToSingleConnector(
             statusCode = echoRes.status;
             ok = echoRes.ok;
             detail = ok
-              ? `Delivered ${event} to Google Sheets (HTTP ${echoRes.status}).`
-              : `Google Sheets redirect echo returned HTTP ${echoRes.status}.`;
+              ? `Delivered ${event} to ${targetLabel} (HTTP ${echoRes.status}).`
+              : `${targetLabel} redirect echo returned HTTP ${echoRes.status}.`;
           } catch {
             // Apps Script already executed doPost before issuing the 302 to script.googleusercontent.com
             ok = true;
-            detail = `Delivered ${event} to Google Sheets (validated 302 redirect).`;
+            detail = `Delivered ${event} to ${targetLabel} (validated 302 redirect).`;
           }
         }
       }
@@ -379,6 +580,7 @@ export async function dispatchToSingleConnector(
   }
 
   const nowIso = new Date().toISOString();
+  const isRestricted = payload.visibility === 'restricted';
   try {
     await db.collection('automation_logs').doc().set({
       connectorId: connector.id,
@@ -386,8 +588,13 @@ export async function dispatchToSingleConnector(
       provider: connector.provider,
       event,
       status: ok ? 'sent' : 'failed',
-      detail: detail.slice(0, 400),
-      requestDisplayId: payload.displayId,
+      // Never leak confidential request IDs or details into shared automation_logs
+      detail: isRestricted
+        ? ok
+          ? `Delivered restricted ${event} notification.`
+          : `Failed restricted ${event} notification.`
+        : detail.slice(0, 400),
+      requestDisplayId: isRestricted ? null : payload.displayId,
       createdAt: FieldValue.serverTimestamp(),
     });
 
@@ -419,7 +626,13 @@ export async function dispatchAutomationEvent(
   event: AutomationEvent,
   payload: AutomationPayload
 ): Promise<void> {
-  if (payload.visibility === 'restricted') {
+  const isRestricted = payload.visibility === 'restricted';
+  const hasEmailTargets =
+    Boolean(payload.emailRecipients && payload.emailRecipients.length > 0) ||
+    Boolean(payload.requesterEmail);
+  // Restricted requests never dispatch to shared tools and skip Firestore completely
+  // unless explicit authorized individual email targets are provided.
+  if (isRestricted && !hasEmailTargets) {
     return;
   }
   try {
@@ -429,6 +642,8 @@ export async function dispatchAutomationEvent(
     const matching = connectors.filter(
       (c) =>
         c.enabled &&
+        // Restricted requests may ONLY dispatch via direct authorized-recipient Email Relay, never shared channels/sheets
+        (!isRestricted || c.provider === 'google_email') &&
         c.events.includes(event) &&
         (c.teamFilter === 'ALL' ||
           c.teamFilter === payload.team ||

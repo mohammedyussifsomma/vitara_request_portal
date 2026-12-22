@@ -1565,6 +1565,7 @@ export function PortalShell() {
             needsUpdateCount={needsUpdateCount}
             avgAlignment={avgAlignment}
             sandboxHistory={state.sandboxHistory}
+            sandboxAttachments={state.sandboxAttachments}
             selectedRequestId={selectedRequestId}
             onSelectRequest={handleSelectRequest}
             search={search}

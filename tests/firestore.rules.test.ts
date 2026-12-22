@@ -120,6 +120,35 @@ async function seedFixtureData() {
       }
     );
 
+    // Optional image attachments on team, restricted, and orphan requests
+    await setDoc(doc(db, 'requests', 'req-team', 'attachments', 'primary'), {
+      fileName: 'team-shot.png',
+      mimeType: 'image/png',
+      sizeBytes: 68,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      createdAt: now,
+    });
+    await setDoc(
+      doc(db, 'requests', 'req-restricted', 'attachments', 'primary'),
+      {
+        fileName: 'confidential.png',
+        mimeType: 'image/png',
+        sizeBytes: 68,
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        createdAt: now,
+      }
+    );
+    await setDoc(
+      doc(db, 'requests', 'req-missing-parent', 'attachments', 'primary'),
+      {
+        fileName: 'orphan.png',
+        mimeType: 'image/png',
+        sizeBytes: 68,
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        createdAt: now,
+      }
+    );
+
     await setDoc(doc(db, 'notifications', 'notif-owner'), {
       recipientUid: 'owner-emp',
       type: 'status_evolution',
@@ -685,6 +714,11 @@ describe('Firestore Security Rules (Dynamic Emulator Verification)', () => {
       setDoc(doc(sa, 'requests', 'req-team', 'history', 'h-new'), { type: 'x' })
     );
     await assertFails(
+      setDoc(doc(sa, 'requests', 'req-team', 'attachments', 'primary'), {
+        fileName: 'hacked.png',
+      })
+    );
+    await assertFails(
       setDoc(doc(owner, 'notifications', 'n-new'), { recipientUid: 'owner-emp' })
     );
     await assertFails(
@@ -724,9 +758,72 @@ describe('Firestore Security Rules (Dynamic Emulator Verification)', () => {
     await assertFails(
       deleteDoc(doc(sa, 'requests', 'req-team', 'history', 'h-team-1'))
     );
+    await assertFails(
+      deleteDoc(doc(sa, 'requests', 'req-team', 'attachments', 'primary'))
+    );
     await assertFails(deleteDoc(doc(owner, 'notifications', 'notif-owner')));
     await assertFails(deleteDoc(doc(sa, 'user_profiles', 'owner-emp')));
     await assertFails(deleteDoc(doc(sa, 'role_invites', 'inv_123')));
     await assertFails(deleteDoc(doc(sa, 'meta', 'counters')));
+  });
+
+  it('enforces parent-request RBAC on requests/{requestId}/attachments subcollection', async () => {
+    await assertFails(
+      getDoc(doc(unauthDb(), 'requests', 'req-team', 'attachments', 'primary'))
+    );
+    await assertSucceeds(
+      getDoc(doc(otherEmpDb(), 'requests', 'req-team', 'attachments', 'primary'))
+    );
+    await assertSucceeds(
+      getDoc(doc(sommalifeDb(), 'requests', 'req-team', 'attachments', 'primary'))
+    );
+    await assertSucceeds(
+      getDoc(
+        doc(ownerEmpDb(), 'requests', 'req-restricted', 'attachments', 'primary')
+      )
+    );
+    await assertSucceeds(
+      getDoc(
+        doc(
+          financeLeadDb(),
+          'requests',
+          'req-restricted',
+          'attachments',
+          'primary'
+        )
+      )
+    );
+    await assertSucceeds(
+      getDoc(
+        doc(adminDb(), 'requests', 'req-restricted', 'attachments', 'primary')
+      )
+    );
+    await assertFails(
+      getDoc(
+        doc(otherEmpDb(), 'requests', 'req-restricted', 'attachments', 'primary')
+      )
+    );
+    await assertFails(
+      getDoc(
+        doc(
+          logisticsLeadDb(),
+          'requests',
+          'req-restricted',
+          'attachments',
+          'primary'
+        )
+      )
+    );
+    await assertFails(
+      getDoc(
+        doc(
+          superAdminDb(),
+          'requests',
+          'req-missing-parent',
+          'attachments',
+          'primary'
+        )
+      )
+    );
   });
 });

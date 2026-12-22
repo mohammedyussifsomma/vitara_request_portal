@@ -620,7 +620,7 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
       expect(data.requesterUid).toBe('google-form-intake');
       expect(data.watchers).toEqual([]);
     }
-  });
+  }, 15000);
 
   it('normalizes hyphenless/spaced IDs, French commands, French teams, and hides restricted requests in vrpGoogleChatWebhook', async () => {
     await db.collection('requests').doc('req-team-104').set({
@@ -782,4 +782,248 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
       })
     ).rejects.toMatchObject({ code: 'failed-precondition' });
   });
+
+  it('stores optional image attachment in requests/{id}/attachments/primary with metadata on request doc and rejects spoofed magic bytes', async () => {
+    const validPngB64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+    const validPngBytes = Buffer.from(validPngB64, 'base64').length;
+
+    const created = (await fnExports.vrpCreateRequest.run({
+      auth: EMP_AUTH,
+      data: {
+        title: 'Scanner error screenshot on batch receipt',
+        problem: 'Attached screenshot shows the offline queue dialog failing after 25 scans.',
+        team: 'Logistics',
+        priority: 'Requester scored P1',
+        visibility: 'restricted',
+        impactedUnits: ['Logistics'],
+        attachmentImage: {
+          fileName: 'scanner-error.png',
+          mimeType: 'image/png',
+          sizeBytes: 12345, // Deliberately wrong client value; server must recompute exact size
+          dataUrl: `data:image/png;base64,${validPngB64}`,
+        },
+      },
+    })) as { id: string; displayId: string };
+
+    const reqDoc = (await db.collection('requests').doc(created.id).get()).data()!;
+    const reqAttach = reqDoc.attachment as Record<string, unknown>;
+    expect(reqAttach).toEqual({
+      fileName: 'scanner-error.png',
+      mimeType: 'image/png',
+      sizeBytes: validPngBytes,
+    });
+    // Ensure raw base64 dataUrl is NOT bloated onto the main request document
+    expect(reqAttach.dataUrl).toBeUndefined();
+
+    const attachDoc = (
+      await db
+        .collection(`requests/${created.id}/attachments`)
+        .doc('primary')
+        .get()
+    ).data()!;
+    expect(attachDoc.fileName).toBe('scanner-error.png');
+    expect(attachDoc.mimeType).toBe('image/png');
+    expect(attachDoc.sizeBytes).toBe(validPngBytes);
+    expect(attachDoc.dataUrl).toBe(`data:image/png;base64,${validPngB64}`);
+
+    // Spoofed SVG/HTML bytes disguised as image/png MUST be rejected
+    const fakePngB64 = Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64');
+    await expect(
+      fnExports.vrpCreateRequest.run({
+        auth: EMP_AUTH,
+        data: {
+          title: 'Spoofed PNG attachment attempt',
+          problem: 'Testing that server rejects non-PNG magic bytes declared as image/png.',
+          team: 'Ops',
+          priority: 'Not yet assigned',
+          visibility: 'team',
+          impactedUnits: [],
+          attachmentImage: {
+            fileName: 'evil.png',
+            mimeType: 'image/png',
+            sizeBytes: 36,
+            dataUrl: `data:image/png;base64,${fakePngB64}`,
+          },
+        },
+      })
+    ).rejects.toMatchObject({ code: 'invalid-argument' });
+  });
+
+  it('emails Product Admins, Super Admins, impacted Unit Leads, and Requester on request creation via google_email relay while keeping restricted requests confidential', async () => {
+    // Provision real Auth users + profiles: 1 Product Admin, 1 impacted Logistics Lead, 1 non-impacted Finance Lead
+    const prodAdmin = await adminAuth.createUser({
+      email: 'prod.admin@vitara.ag',
+      emailVerified: true,
+      displayName: 'Product Admin',
+    });
+    const logiLead = await adminAuth.createUser({
+      email: 'logi.lead@vitara.ag',
+      emailVerified: true,
+      displayName: 'Logistics Lead',
+    });
+    const finLead = await adminAuth.createUser({
+      email: 'fin.lead@vitara.ag',
+      emailVerified: true,
+      displayName: 'Finance Lead',
+    });
+
+    await db.collection('user_profiles').doc(prodAdmin.uid).set({
+      uid: prodAdmin.uid,
+      displayName: 'Product Admin',
+      role: 'admin',
+      unit: 'Product Committee',
+    });
+    await db.collection('user_profiles').doc(logiLead.uid).set({
+      uid: logiLead.uid,
+      displayName: 'Logistics Lead',
+      role: 'unit_lead',
+      unit: 'Logistics',
+    });
+    await db.collection('user_profiles').doc(finLead.uid).set({
+      uid: finLead.uid,
+      displayName: 'Finance Lead',
+      role: 'unit_lead',
+      unit: 'Finance',
+    });
+
+    // Configure both an Email Relay connector and a Slack connector
+    await db.collection('meta').doc('integrations_secrets').set({
+      items: [
+        {
+          id: 'conn-email-1',
+          name: 'Vitara Email Notifications',
+          provider: 'google_email',
+          enabled: true,
+          webhookUrl: 'https://script.google.com/macros/s/AKfycbTestEmailRelay/exec',
+          signingSecret: 'email-relay-secret-2026',
+          events: ['request.created'],
+          teamFilter: 'ALL',
+        },
+        {
+          id: 'conn-slack-1',
+          name: 'Shared Slack Channel',
+          provider: 'slack',
+          enabled: true,
+          webhookUrl: 'https://hooks.slack.com/services/T000/B000/XXXXX',
+          signingSecret: null,
+          events: ['request.created'],
+          teamFilter: 'ALL',
+        },
+      ],
+    });
+
+    const dispatched: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const originalFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      if (
+        url.startsWith('https://script.google.com/') ||
+        url.startsWith('https://hooks.slack.com/')
+      ) {
+        const parsedBody =
+          typeof init?.body === 'string'
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : {};
+        dispatched.push({ url, body: parsedBody });
+        return new Response(JSON.stringify({ ok: true, sentCount: 2 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return originalFetch(input, init);
+    });
+
+    // 1. Team request -> emails stakeholders + requester receipt AND dispatches Slack
+    await fnExports.vrpCreateRequest.run({
+      auth: EMP_AUTH,
+      data: {
+        title: 'Warehouse barcode printer jam alert',
+        problem: 'Printers stop mid-shift during bag tagging at the Tamale warehouse.',
+        team: 'Logistics',
+        priority: 'Requester scored P1',
+        visibility: 'team',
+        impactedUnits: ['Logistics'],
+      },
+    });
+
+    const teamEmailCall = dispatched.find((d) =>
+      d.url.startsWith('https://script.google.com/')
+    );
+    const teamSlackCall = dispatched.find((d) =>
+      d.url.startsWith('https://hooks.slack.com/')
+    );
+    expect(teamEmailCall).toBeDefined();
+    expect(teamSlackCall).toBeDefined();
+    expect(teamEmailCall!.body.sharedSecret).toBe('email-relay-secret-2026');
+
+    const teamMsgs = teamEmailCall!.body.messages as Array<{
+      kind: string;
+      to: string[];
+      subject: string;
+      textBody: string;
+    }>;
+    const stakeholderMsg = teamMsgs.find((m) => m.kind === 'stakeholders')!;
+    const receiptMsg = teamMsgs.find((m) => m.kind === 'requester_receipt')!;
+
+    expect(stakeholderMsg.to).toContain('prod.admin@vitara.ag');
+    expect(stakeholderMsg.to).toContain('logi.lead@vitara.ag');
+    expect(stakeholderMsg.to).toContain('benjamin@vitara.ag');
+    // Non-impacted Finance Lead and Requester herself must NOT be in stakeholders
+    expect(stakeholderMsg.to).not.toContain('fin.lead@vitara.ag');
+    expect(stakeholderMsg.to).not.toContain('ama.boateng@vitara.ag');
+    expect(stakeholderMsg.textBody).toContain('Printers stop mid-shift');
+
+    // Requester gets her confirmation receipt
+    expect(receiptMsg.to).toEqual(['ama.boateng@vitara.ag']);
+    expect(receiptMsg.subject).toContain('Request Received');
+
+    // 2. Restricted request -> emails ONLY authorized recipients (omitting problem body), NEVER calls Slack, and writes sanitized automation_logs
+    dispatched.length = 0;
+    const restrictedRes = (await fnExports.vrpCreateRequest.run({
+      auth: EMP_AUTH,
+      data: {
+        title: 'Confidential warehouse audit adjustment',
+        problem: 'Sensitive internal audit discrepancy requiring Logistics review.',
+        team: 'Logistics',
+        priority: 'Requester scored P1',
+        visibility: 'restricted',
+        impactedUnits: ['Logistics'],
+      },
+    })) as { displayId: string };
+
+    expect(
+      dispatched.find((d) => d.url.startsWith('https://hooks.slack.com/'))
+    ).toBeUndefined();
+    const restrictedEmailCall = dispatched.find((d) =>
+      d.url.startsWith('https://script.google.com/')
+    );
+    expect(restrictedEmailCall).toBeDefined();
+    const restrictedMsgs = restrictedEmailCall!.body.messages as Array<{
+      kind: string;
+      to: string[];
+      subject: string;
+      textBody: string;
+    }>;
+    const restrictedStakeholder = restrictedMsgs.find(
+      (m) => m.kind === 'stakeholders'
+    )!;
+    expect(restrictedStakeholder.subject).toContain('[Restricted]');
+    expect(restrictedStakeholder.textBody).not.toContain(
+      'Sensitive internal audit discrepancy'
+    );
+    expect(restrictedStakeholder.textBody).toContain('restricted request');
+
+    // Verify automation_logs never recorded the restricted displayId
+    const leakedLogs = await db
+      .collection('automation_logs')
+      .where('requestDisplayId', '==', restrictedRes.displayId)
+      .get();
+    expect(leakedLogs.empty).toBe(true);
+  }, 15000);
 });

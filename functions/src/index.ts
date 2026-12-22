@@ -452,6 +452,101 @@ function applyAiPolicy<
   return { aiAssessment, detectedUnits };
 }
 
+async function resolveRequestCreatedEmailRecipients(
+  impactedUnits: readonly TeamName[],
+  requesterEmail?: string | null
+): Promise<{ stakeholders: string[]; requesterEmail: string | null }> {
+  const cleanRequester =
+    requesterEmail && isAllowedOrgEmail(requesterEmail)
+      ? requesterEmail.trim().toLowerCase()
+      : null;
+
+  const stakeholderEmails = new Set<string>();
+  for (const email of getBootstrapEmails()) {
+    stakeholderEmails.add(email.trim().toLowerCase());
+  }
+
+  try {
+    const [adminsSnap, leadsSnap, invitesSnap] = await Promise.all([
+      db
+        .collection('user_profiles')
+        .where('role', 'in', ['admin', 'super_admin'])
+        .get(),
+      impactedUnits.length > 0
+        ? db
+            .collection('user_profiles')
+            .where('role', '==', 'unit_lead')
+            .get()
+        : Promise.resolve(null),
+      db.collection('role_invites').limit(200).get(),
+    ]);
+
+    const targetUids = new Set<string>();
+    for (const d of adminsSnap.docs) {
+      const uid = String(d.data()?.uid ?? d.id);
+      if (uid && !isSyntheticUid(uid)) targetUids.add(uid);
+    }
+    if (leadsSnap) {
+      for (const d of leadsSnap.docs) {
+        const data = d.data() as { uid?: string; unit?: TeamName | null };
+        const uid = String(data.uid ?? d.id);
+        if (
+          uid &&
+          !isSyntheticUid(uid) &&
+          data.unit &&
+          impactedUnits.includes(data.unit)
+        ) {
+          targetUids.add(uid);
+        }
+      }
+    }
+
+    const uidList = Array.from(targetUids);
+    for (let i = 0; i < uidList.length; i += 100) {
+      const batch = uidList.slice(i, i + 100).map((uid) => ({ uid }));
+      try {
+        const res = await auth.getUsers(batch);
+        for (const u of res.users) {
+          if (u.email && u.emailVerified && !u.disabled) {
+            stakeholderEmails.add(u.email.trim().toLowerCase());
+          }
+        }
+      } catch {
+        // Non-fatal: continue with already-resolved emails
+      }
+    }
+
+    for (const d of invitesSnap.docs) {
+      const inv = d.data() as {
+        email?: string;
+        role?: UserRole;
+        unit?: TeamName | null;
+      };
+      if (!inv.email) continue;
+      const isAdminInvite = inv.role === 'admin' || inv.role === 'super_admin';
+      const isImpactedLeadInvite =
+        inv.role === 'unit_lead' &&
+        Boolean(inv.unit) &&
+        impactedUnits.includes(inv.unit!);
+      if (isAdminInvite || isImpactedLeadInvite) {
+        stakeholderEmails.add(inv.email.trim().toLowerCase());
+      }
+    }
+  } catch {
+    // Fallback to bootstrap Super Admins if profile lookup fails
+  }
+
+  // Avoid double-emailing the requester (they receive the tailored confirmation receipt)
+  if (cleanRequester) {
+    stakeholderEmails.delete(cleanRequester);
+  }
+
+  return {
+    stakeholders: Array.from(stakeholderEmails).sort(),
+    requesterEmail: cleanRequester,
+  };
+}
+
 async function notifyUnitLeads(
   impactedUnits: TeamName[],
   requestId: string,
@@ -777,7 +872,15 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
   const reqRef = db.collection('requests').doc();
   const counterRef = db.collection('meta').doc('counters');
   const historyRef = reqRef.collection('history').doc();
+  const attachmentRef = reqRef.collection('attachments').doc('primary');
   const intakeRef = db.collection('intake_logs').doc();
+  const attachmentMeta = input.attachmentImage
+    ? {
+        fileName: input.attachmentImage.fileName,
+        mimeType: input.attachmentImage.mimeType,
+        sizeBytes: input.attachmentImage.sizeBytes,
+      }
+    : null;
 
   const created = await db.runTransaction(async (tx) => {
     const counterSnap = await tx.get(counterRef);
@@ -835,7 +938,18 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       watchers: [caller.uid],
       linkedPrdIds: [],
       linkedRoadmapId: null,
+      attachment: attachmentMeta,
     });
+
+    if (input.attachmentImage) {
+      tx.set(attachmentRef, {
+        fileName: input.attachmentImage.fileName,
+        mimeType: input.attachmentImage.mimeType,
+        sizeBytes: input.attachmentImage.sizeBytes,
+        dataUrl: input.attachmentImage.dataUrl,
+        createdAt: nowTs,
+      });
+    }
 
     tx.set(historyRef, {
       type: 'created',
@@ -864,6 +978,11 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
     return { id: reqRef.id, displayId };
   });
 
+  const emailTargets = await resolveRequestCreatedEmailRecipients(
+    impactedUnitNames,
+    caller.email
+  );
+
   await Promise.all([
     notifyUnitLeads(
       impactedUnitNames,
@@ -885,12 +1004,18 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       timing: 'Not estimated',
       nextReview: DEFAULT_NEXT_REVIEW_LABEL,
       aiScore: aiAssessment.alignmentScore,
+      aiTier: aiAssessment.alignmentTier,
+      priority: input.priority,
+      problem: input.problem,
+      hasAttachment: Boolean(input.attachmentImage),
       summary: `Submitted by ${caller.displayName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
       requesterName: caller.displayName,
       impactedUnits: impactedUnitNames,
       complianceCheck: aiAssessment.complianceRisk,
       visibility: input.visibility,
       portalUrl: getActivePortalUrl(),
+      emailRecipients: emailTargets.stakeholders,
+      requesterEmail: emailTargets.requesterEmail,
     }),
   ]);
 
@@ -2934,6 +3059,11 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
 
   const created = txOutcome;
 
+  const formEmailTargets = await resolveRequestCreatedEmailRecipients(
+    impactedUnitNames,
+    input.requesterEmail ?? null
+  );
+
   await Promise.all([
     notifyUnitLeads(
       impactedUnitNames,
@@ -2955,11 +3085,16 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       timing: 'Not estimated',
       nextReview: DEFAULT_NEXT_REVIEW_LABEL,
       aiScore: aiAssessment.alignmentScore,
+      aiTier: aiAssessment.alignmentTier,
+      priority: input.priority,
+      problem: resolvedProblem,
       summary: `Google Form submission by ${requesterName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
       requesterName,
       impactedUnits: impactedUnitNames,
       complianceCheck: aiAssessment.complianceRisk,
       portalUrl: getActivePortalUrl(),
+      emailRecipients: formEmailTargets.stakeholders,
+      requesterEmail: formEmailTargets.requesterEmail,
     }),
   ]);
 
@@ -3125,19 +3260,30 @@ export const vrpTestConnector = onVrpCall(async (request) => {
     throw new HttpsError('not-found', 'Connector not found.');
   }
 
-  return dispatchToSingleConnector(db, connector, 'request.updated', {
-    displayId: 'REQ-TEST',
-    title: 'VitaraRequestPortal Automated Connector Test',
-    team: 'Product Committee',
-    status: 'Planned',
-    timing: 'Committed: Live Test',
-    aiScore: 92,
-    summary: `Automation test triggered by ${caller.displayName}. Your ${connector.provider} integration is live and receiving events.`,
-    actorName: caller.displayName,
-    requesterName: caller.displayName,
-    impactedUnits: ['Ops', 'Finance'],
-    portalUrl: getActivePortalUrl(),
-  });
+  return dispatchToSingleConnector(
+    db,
+    connector,
+    connector.provider === 'google_email' ? 'request.created' : 'request.updated',
+    {
+      displayId: 'REQ-TEST',
+      title: 'VitaraRequestPortal Automated Connector Test',
+      team: 'Product Committee',
+      status: 'Submitted',
+      timing: 'Not estimated',
+      nextReview: DEFAULT_NEXT_REVIEW_LABEL,
+      priority: 'Priority 1',
+      aiScore: 92,
+      aiTier: 'Strong',
+      problem: `Automation test triggered by ${caller.displayName}. Your ${connector.provider} integration is live and receiving events.`,
+      summary: `Automation test triggered by ${caller.displayName}. Your ${connector.provider} integration is live and receiving events.`,
+      actorName: caller.displayName,
+      requesterName: caller.displayName,
+      impactedUnits: ['Ops', 'Finance'],
+      portalUrl: getActivePortalUrl(),
+      emailRecipients: caller.email ? [caller.email] : [],
+      requesterEmail: null,
+    }
+  );
 });
 
 export const vrpBulkImportRequests = onVrpCall(async (request) => {
@@ -3851,6 +3997,20 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
       return { id: reqRef.id, displayId };
     });
 
+    const rawChatBody = req.body as
+      | { user?: { email?: unknown }; message?: { sender?: { email?: unknown } } }
+      | undefined;
+    const chatSenderEmail =
+      typeof rawChatBody?.message?.sender?.email === 'string'
+        ? rawChatBody.message.sender.email
+        : typeof rawChatBody?.user?.email === 'string'
+          ? rawChatBody.user.email
+          : null;
+    const chatEmailTargets = await resolveRequestCreatedEmailRecipients(
+      impactedUnitNames,
+      chatSenderEmail
+    );
+
     await Promise.all([
       notifyUnitLeads(impactedUnitNames, created.id, created.displayId, title),
       dispatchAutomationEvent(db, 'request.created', {
@@ -3861,11 +4021,16 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
         timing: 'Not estimated',
         nextReview: DEFAULT_NEXT_REVIEW_LABEL,
         aiScore: aiAssessment.alignmentScore,
+        aiTier: aiAssessment.alignmentTier,
+        priority: 'Not yet assigned',
+        problem,
         summary: `Submitted from Google Chat by ${senderName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
         requesterName: senderName,
         impactedUnits: impactedUnitNames,
         complianceCheck: aiAssessment.complianceRisk,
         portalUrl,
+        emailRecipients: chatEmailTargets.stakeholders,
+        requesterEmail: chatEmailTargets.requesterEmail,
       }),
     ]);
 

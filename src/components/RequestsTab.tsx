@@ -16,6 +16,7 @@ import {
   Flag,
   HelpCircle,
   History,
+  Image as ImageIcon,
   LayoutGrid,
   Link2,
   Plus,
@@ -70,6 +71,7 @@ import {
   type AiSettings,
   type HistoryEntry,
   type PrdDocument,
+  type RequestAttachmentImage,
   type RequestRecord,
   type RequestStatus,
   type RoadmapItem,
@@ -79,9 +81,10 @@ import {
 } from '@/domain/types';
 import { sanitizeCsvCell } from '@/domain/validation';
 import type { ActivePersona } from '@/hooks/usePortalState';
-import { subscribeToHistory } from '@/lib/api';
+import { fetchRequestAttachment, subscribeToHistory } from '@/lib/api';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { draftPrdWithFirebaseAi } from '@/lib/firebaseAi';
+import { formatFileSize } from '@/lib/imageUpload';
 import { GlossaryFooter } from './GlossaryFooter';
 import { HelpTooltip, InfoHint } from './HelpTooltip';
 import { useLanguage } from './LanguageProvider';
@@ -109,6 +112,7 @@ interface RequestsTabProps {
   needsUpdateCount: number;
   avgAlignment: number;
   sandboxHistory: Record<string, HistoryEntry[]>;
+  sandboxAttachments?: Record<string, RequestAttachmentImage>;
   selectedRequestId: string | null;
   onSelectRequest: (id: string | null) => void;
   search: string;
@@ -220,6 +224,7 @@ export function RequestsTab({
   needsUpdateCount,
   avgAlignment,
   sandboxHistory,
+  sandboxAttachments = {},
   selectedRequestId,
   onSelectRequest,
   search,
@@ -309,6 +314,10 @@ export function RequestsTab({
 
   const [liveHistory, setLiveHistory] = useState<HistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [liveAttachment, setLiveAttachment] =
+    useState<RequestAttachmentImage | null>(null);
+  const [attachmentLoading, setAttachmentLoading] = useState(false);
+  const [imageExpanded, setImageExpanded] = useState(false);
   const [unitNoteDraft, setUnitNoteDraft] = useState<Record<string, string>>(
     {}
   );
@@ -317,6 +326,7 @@ export function RequestsTab({
 
   useEffect(() => {
     setCopiedRequestId(null);
+    setImageExpanded(false);
   }, [selectedRequestId]);
 
   const handleCopyRequestLink = async (req: RequestRecord) => {
@@ -337,6 +347,40 @@ export function RequestsTab({
     () => requests.find((r) => r.id === selectedRequestId) ?? null,
     [requests, selectedRequestId]
   );
+
+  // Load optional image attachment on demand when opening a request's Details dialog
+  const selectedHasAttachment = Boolean(selectedRequest?.attachment);
+  useEffect(() => {
+    if (!selectedRequestId || !selectedHasAttachment) {
+      setLiveAttachment(null);
+      setAttachmentLoading(false);
+      return;
+    }
+    if (!isLive) {
+      setLiveAttachment(sandboxAttachments[selectedRequestId] ?? null);
+      setAttachmentLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setAttachmentLoading(true);
+    setLiveAttachment(null);
+    void fetchRequestAttachment(selectedRequestId)
+      .then((img) => {
+        if (!cancelled) {
+          setLiveAttachment(img);
+          setAttachmentLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLiveAttachment(null);
+          setAttachmentLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRequestId, selectedHasAttachment, isLive, sandboxAttachments]);
 
   // Sync Tier-2 status dropdown if user picks one
   const effectiveStatusSet = useMemo(() => {
@@ -1550,6 +1594,16 @@ export function RequestsTab({
                             </span>
                           </HelpTooltip>
                         )}
+
+                        {req.attachment && (
+                          <span
+                            title={req.attachment.fileName}
+                            className="inline-flex items-center gap-1 rounded-full border border-[var(--card-tag-border)] bg-[var(--card-tag-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]"
+                          >
+                            <ImageIcon className="h-3 w-3 text-[var(--accent)]" />
+                            {lang === 'fr' ? 'Image' : 'Image'}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1666,6 +1720,15 @@ export function RequestsTab({
                               <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
                                 · <Bell className="h-3 w-3" />{' '}
                                 {lang === 'fr' ? 'Suivie' : 'Watching'}
+                              </span>
+                            )}
+                            {req.attachment && (
+                              <span
+                                title={req.attachment.fileName}
+                                className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]"
+                              >
+                                · <ImageIcon className="h-3 w-3 text-[var(--accent)]" />{' '}
+                                {lang === 'fr' ? 'Image' : 'Image'}
                               </span>
                             )}
                           </div>
@@ -1966,6 +2029,70 @@ export function RequestsTab({
                     <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)]">
                       {req.problem}
                     </p>
+                    {req.attachment && (
+                      <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                            <ImageIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            {lang === 'fr' ? 'Image jointe' : 'Attached Image'}
+                          </span>
+                          <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                            <span className="max-w-[200px] truncate font-medium text-[var(--text-secondary)]">
+                              {req.attachment.fileName}
+                            </span>
+                            <span className="font-mono-tabular">
+                              ({formatFileSize(req.attachment.sizeBytes)})
+                            </span>
+                            {liveAttachment && (
+                              <a
+                                href={liveAttachment.dataUrl}
+                                download={liveAttachment.fileName}
+                                className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline"
+                              >
+                                <Download className="h-3 w-3" />
+                                {lang === 'fr' ? 'Télécharger' : 'Download'}
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                        {attachmentLoading ? (
+                          <div className="mt-2 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                            <Clock className="h-3.5 w-3.5 animate-spin" />
+                            {lang === 'fr'
+                              ? 'Chargement de l’image...'
+                              : 'Loading image...'}
+                          </div>
+                        ) : liveAttachment ? (
+                          <div className="mt-2">
+                            <button
+                              type="button"
+                              onClick={() => setImageExpanded((v) => !v)}
+                              aria-expanded={imageExpanded}
+                              className="group relative block overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-left cursor-pointer"
+                            >
+                              <img
+                                src={liveAttachment.dataUrl}
+                                alt={liveAttachment.fileName}
+                                className={
+                                  imageExpanded
+                                    ? 'max-h-[70vh] w-full object-contain'
+                                    : 'max-h-56 w-auto max-w-full object-contain'
+                                }
+                              />
+                            </button>
+                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                              {imageExpanded
+                                ? lang === 'fr'
+                                  ? 'Cliquez sur l’image pour réduire.'
+                                  : 'Click image to collapse.'
+                                : lang === 'fr'
+                                  ? 'Cliquez sur l’image pour agrandir.'
+                                  : 'Click image to expand.'}
+                            </p>
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
 
                   <div className="rounded-2xl surface-elevated p-4 space-y-2.5 text-xs">

@@ -1129,4 +1129,141 @@ describe('UI Component Audit Regressions', () => {
       'Preserved explanation text during background snapshot.'
     );
   });
+
+  it('SubmitRequestModal supports optional PNG image upload, rejects SVG, and RequestsTab renders attached image in Details', async () => {
+    // Valid 1x1 transparent PNG bytes
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const pngFile = new File([pngBytes], 'warehouse-error.png', {
+      type: 'image/png',
+    });
+    const svgFile = new File(['<svg><script>alert(1)</script></svg>'], 'xss.svg', {
+      type: 'image/svg+xml',
+    });
+
+    const onSubmit = vi.fn(async (_input: Record<string, unknown>) => {});
+    wrap(
+      React.createElement(SubmitRequestModal, {
+        open: true,
+        onClose: vi.fn(),
+        vision: SEED_VISION,
+        roadmap: SEED_ROADMAP,
+        framework: SEED_FRAMEWORK,
+        aiSettings: SEED_AI_SETTINGS,
+        isLive: false,
+        onSubmit,
+      })
+    );
+
+    const fileInput = document.querySelector(
+      '#request-image-upload'
+    ) as HTMLInputElement;
+    expect(fileInput).toBeTruthy();
+
+    // 1. SVG file is rejected cleanly
+    fireEvent.change(fileInput, { target: { files: [svgFile] } });
+    await waitFor(() => {
+      expect(screen.getByText(/Unsupported image format/i)).toBeTruthy();
+    });
+
+    // 2. Valid PNG file is accepted, previewed, and submitted
+    fireEvent.change(fileInput, { target: { files: [pngFile] } });
+    await waitFor(() => {
+      expect(screen.getByText('warehouse-error.png')).toBeTruthy();
+    });
+
+    fireEvent.change(
+      screen.getByPlaceholderText(/Improve inventory reconciliation/i),
+      { target: { value: 'Warehouse scanner freezes on batch sync' } }
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(/Explain what is broken or missing today/i),
+      {
+        target: {
+          value:
+            'Attached screenshot shows the error banner when scanning 30+ bags offline.',
+        },
+      }
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^Submit request$/i }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    const submitted = onSubmit.mock.calls[0]?.[0] as {
+      attachmentImage?: { fileName: string; mimeType: string; dataUrl: string };
+    };
+    expect(submitted.attachmentImage?.fileName).toBe('warehouse-error.png');
+    expect(submitted.attachmentImage?.mimeType).toBe('image/png');
+    expect(submitted.attachmentImage?.dataUrl).toMatch(/^data:image\/png;base64,/);
+
+    // 3. RequestsTab shows Image indicator and renders attached image in Details modal
+    cleanup();
+    const reqWithImage: RequestRecord = {
+      ...SEED_REQUESTS[0],
+      id: 'req-with-img',
+      displayId: 'REQ-888',
+      attachment: {
+        fileName: 'warehouse-error.png',
+        mimeType: 'image/png',
+        sizeBytes: pngBytes.length,
+      },
+    };
+    wrap(
+      React.createElement(RequestsTab, {
+        requests: [reqWithImage],
+        prds: SEED_PRDS,
+        roadmap: SEED_ROADMAP,
+        vision: SEED_VISION,
+        aiSettings: SEED_AI_SETTINGS,
+        persona: {
+          uid: 'admin-1',
+          displayName: 'Product Lead',
+          email: 'product@vitara.ag',
+          role: 'admin',
+          unit: null,
+          permissions: [],
+          isLive: false,
+        },
+        isAdmin: true,
+        isLive: false,
+        openCount: 1,
+        needsUpdateCount: 0,
+        avgAlignment: 80,
+        sandboxHistory: {},
+        sandboxAttachments: {
+          'req-with-img': {
+            fileName: 'warehouse-error.png',
+            mimeType: 'image/png',
+            sizeBytes: pngBytes.length,
+            dataUrl: `data:image/png;base64,${pngBytes.toString('base64')}`,
+          },
+        },
+        selectedRequestId: 'req-with-img',
+        onSelectRequest: vi.fn(),
+        search: '',
+        teamFilter: 'ALL',
+        timingFilter: 'ALL',
+        statusFilter: 'ALL',
+        minAiScore: 0,
+        onStatusFilterChange: vi.fn(),
+        onResetTopFilters: vi.fn(),
+        onOpenSubmitModal: vi.fn(),
+        onEdit: vi.fn(),
+        onDecline: vi.fn(),
+        onWithdraw: vi.fn(),
+        onToggleWatch: vi.fn(async () => {}),
+        onRespondUnit: vi.fn(async () => {}),
+        onRescore: vi.fn(async () => {}),
+        onDraftPrd: vi.fn(async () => {}),
+        onError: vi.fn(),
+      })
+    );
+
+    expect(screen.getByText(/Attached Image/i)).toBeTruthy();
+    expect(screen.getByAltText('warehouse-error.png')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Download/i })).toBeTruthy();
+  });
 });

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ImagePlus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { DialogFooter } from '@/components/ui/dialog';
@@ -13,6 +14,7 @@ import {
   TEAMS,
   type AiSettings,
   type DecisionFramework,
+  type RequestAttachmentImage,
   type RoadmapItem,
   type TeamName,
   type VisionConfig,
@@ -25,6 +27,10 @@ import {
 } from '@/domain/i18n';
 import { extractErrorMessage } from '@/lib/api';
 import { draftRequestWithFirebaseAi } from '@/lib/firebaseAi';
+import {
+  formatFileSize,
+  prepareRequestImageUpload,
+} from '@/lib/imageUpload';
 import { useLanguage } from './LanguageProvider';
 import { Field, RequestDialog, UnitPicker } from './requests/RequestDialog';
 
@@ -53,6 +59,7 @@ interface SubmitRequestModalProps {
     visibility: 'team' | 'restricted';
     impactedUnits: TeamName[];
     source?: string;
+    attachmentImage?: RequestAttachmentImage | null;
   }) => Promise<unknown>;
 }
 
@@ -81,6 +88,12 @@ export function SubmitRequestModal({
   const [priority, setPriority] = useState<string>('Not yet assigned');
   const [visibility, setVisibility] = useState<'team' | 'restricted'>('team');
   const [impactedUnits, setImpactedUnits] = useState<TeamName[]>([]);
+  const [attachmentImage, setAttachmentImage] =
+    useState<RequestAttachmentImage | null>(null);
+  const [imageProcessing, setImageProcessing] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -112,6 +125,11 @@ export function SubmitRequestModal({
       setPriority('Not yet assigned');
       setVisibility('team');
       setImpactedUnits([]);
+      setAttachmentImage(null);
+      setImageProcessing(false);
+      setImageError(null);
+      setDragActive(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       setError(null);
       setSubmitting(false);
     }
@@ -141,6 +159,36 @@ export function SubmitRequestModal({
     });
   };
 
+  const handleImageFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setImageError(null);
+    setImageProcessing(true);
+    try {
+      const prepared = await prepareRequestImageUpload(file, lang);
+      setAttachmentImage(prepared);
+    } catch (err) {
+      setImageError(extractErrorMessage(err));
+    } finally {
+      setImageProcessing(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLFormElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const pasted = item.getAsFile();
+        if (pasted) {
+          e.preventDefault();
+          void handleImageFile(pasted);
+          return;
+        }
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -152,6 +200,7 @@ export function SubmitRequestModal({
       visibility,
       impactedUnits,
       source: prefill?.source || 'VitaraRequestPortal',
+      attachmentImage,
     });
     if (!parsed.success) {
       setError(formatValidationError(parsed.error.issues[0]?.message, lang));
@@ -217,7 +266,7 @@ export function SubmitRequestModal({
       }
       className="sm:max-w-2xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} onPaste={handlePaste} className="space-y-5">
         <Field
           label={
             fr
@@ -375,6 +424,129 @@ export function SubmitRequestModal({
           onToggle={toggleUnit}
         />
 
+        {/* Optional Image / Screenshot Upload */}
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between gap-2 text-sm">
+            <label
+              htmlFor="request-image-upload"
+              className="font-medium text-[var(--text-primary)]"
+            >
+              {fr
+                ? 'Capture d’écran ou photo (facultatif)'
+                : 'Screenshot or photo (optional)'}
+            </label>
+            <span className="text-xs text-muted-foreground">
+              {fr ? 'PNG, JPG ou WebP · max. 10 Mo' : 'PNG, JPG, or WebP · up to 10 MB'}
+            </span>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            id="request-image-upload"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="sr-only"
+            onChange={(e) => void handleImageFile(e.target.files?.[0])}
+          />
+
+          {attachmentImage ? (
+            <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 sm:flex-row sm:items-center">
+              <img
+                src={attachmentImage.dataUrl}
+                alt={attachmentImage.fileName}
+                className="h-24 w-full shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] object-contain sm:w-32"
+              />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                  {attachmentImage.fileName}
+                </p>
+                <p className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                  {formatFileSize(attachmentImage.sizeBytes)} ·{' '}
+                  {attachmentImage.mimeType.replace('image/', '').toUpperCase()}
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={imageProcessing}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    {fr ? 'Remplacer' : 'Replace'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={imageProcessing}
+                    onClick={() => {
+                      setAttachmentImage(null);
+                      setImageError(null);
+                      if (fileInputRef.current) fileInputRef.current.value = '';
+                    }}
+                    className="text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="size-3" />
+                    {fr ? 'Retirer' : 'Remove'}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                void handleImageFile(e.dataTransfer.files?.[0]);
+              }}
+              className={`flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed px-4 py-5 text-center transition-colors ${
+                dragActive
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                  : 'border-[var(--border-strong)] bg-[var(--bg-elevated)]/60'
+              }`}
+            >
+              <ImagePlus className="h-5 w-5 text-[var(--accent)]" />
+              <div className="space-y-0.5 text-xs">
+                <p className="font-medium text-[var(--text-primary)]">
+                  {imageProcessing
+                    ? fr
+                      ? 'Préparation de l’image...'
+                      : 'Preparing image...'
+                    : fr
+                      ? 'Glissez une image ici, collez une capture, ou choisissez un fichier'
+                      : 'Drag an image here, paste a screenshot, or choose a file'}
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {fr
+                    ? 'Optimisée automatiquement pour un chargement rapide. Jamais envoyée à une IA externe.'
+                    : 'Automatically optimized for fast loading. Never sent to external AI.'}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={imageProcessing}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <ImagePlus className="size-3.5" />
+                {fr ? 'Choisir une image' : 'Choose image'}
+              </Button>
+            </div>
+          )}
+
+          {imageError && (
+            <Alert variant="danger">
+              <AlertDescription>{imageError}</AlertDescription>
+            </Alert>
+          )}
+        </div>
+
         {livePreview && (
           <div className="space-y-1 rounded-lg border bg-muted/50 p-3 text-sm">
             {isLive && !hasLiveVision ? (
@@ -420,7 +592,7 @@ export function SubmitRequestModal({
           <Button type="button" variant="outline" onClick={onClose}>
             {fr ? 'Annuler' : 'Cancel'}
           </Button>
-          <Button type="submit" disabled={submitting}>
+          <Button type="submit" disabled={submitting || imageProcessing}>
             {submitting
               ? fr
                 ? 'Évaluation et envoi...'

@@ -52,6 +52,7 @@ rules_version = '2';
 //   - watchers: list of strings (required, UIDs)
 //   - linkedPrdIds: list of strings (required)
 //   - linkedRoadmapId: string | null (optional)
+//   - attachment: map | null (optional, { fileName, mimeType, sizeBytes })
 //
 // Subcollection: requests/{requestId}/history
 // Document ID: Auto-generated or 'h-*'
@@ -62,6 +63,15 @@ rules_version = '2';
 //   - actorRole: string (required, UserRole enum)
 //   - reason: string (required)
 //   - changes: list of maps (required)
+//   - createdAt: timestamp (required, immutable)
+//
+// Subcollection: requests/{requestId}/attachments
+// Document ID: 'primary' (or future attachment IDs)
+// Fields (NO emails or PII; server-validated image uploads <= 500 KB):
+//   - dataUrl: string (required, base64 data URL, <= 700000 chars)
+//   - fileName: string (required, 1..120 chars)
+//   - mimeType: string (required, 'image/jpeg' | 'image/png' | 'image/webp')
+//   - sizeBytes: int (required, 1..512000)
 //   - createdAt: timestamp (required, immutable)
 //
 // Collection: notifications
@@ -257,6 +267,14 @@ service cloud.firestore {
       //   and caller is authorized to read the parent request.
       // - Supports query: orderBy('createdAt', 'desc'), limit(50)
       match /history/{eventId} {
+        allow read: if isAuthorizedPortalUser() && canReadParentRequest(requestId);
+        allow create, update, delete: if false;
+      }
+
+      // Request Attachments Subcollection:
+      // - Readable only if caller is an authorized portal user, parent request exists,
+      //   and caller is authorized to read the parent request.
+      match /attachments/{attachmentId} {
         allow read: if isAuthorizedPortalUser() && canReadParentRequest(requestId);
         allow create, update, delete: if false;
       }

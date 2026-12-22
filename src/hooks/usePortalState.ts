@@ -60,6 +60,7 @@ import {
   type PortalNotification,
   type PortalPermission,
   type PrdDocument,
+  type RequestAttachmentImage,
   RequestRecord,
   RoadmapItem,
   type RoleInvite,
@@ -117,6 +118,7 @@ const STAGING_DUMMY_SESSION_KEY = 'vrp_staging_dummy_account_v1';
 const PREVIEW_DEFAULTS = {
   requests: SEED_REQUESTS,
   history: SEED_HISTORY,
+  attachments: {} as Record<string, RequestAttachmentImage>,
   vision: SEED_VISION,
   prds: SEED_PRDS,
   roadmap: SEED_ROADMAP,
@@ -400,6 +402,9 @@ export function usePortalState() {
     useState<RequestRecord[]>(SEED_REQUESTS);
   const [sandboxHistory, setSandboxHistory] =
     useState<Record<string, HistoryEntry[]>>(SEED_HISTORY);
+  const [sandboxAttachments, setSandboxAttachments] = useState<
+    Record<string, RequestAttachmentImage>
+  >(PREVIEW_DEFAULTS.attachments);
   const [sandboxVision, setSandboxVision] = useState<VisionConfig>(SEED_VISION);
   const [sandboxPrds, setSandboxPrds] = useState<PrdDocument[]>(SEED_PRDS);
   const [sandboxRoadmap, setSandboxRoadmap] =
@@ -500,6 +505,7 @@ export function usePortalState() {
     if (saved) {
       setSandboxRequests(saved.requests);
       setSandboxHistory(saved.history);
+      setSandboxAttachments(saved.attachments);
       setSandboxVision(saved.vision);
       setSandboxPrds(saved.prds);
       setSandboxRoadmap(saved.roadmap);
@@ -546,6 +552,7 @@ export function usePortalState() {
       {
         requests: sandboxRequests,
         history: sandboxHistory,
+        attachments: sandboxAttachments,
         vision: sandboxVision,
         prds: sandboxPrds,
         roadmap: sandboxRoadmap,
@@ -566,6 +573,7 @@ export function usePortalState() {
     stagingDummyHydrated,
     sandboxRequests,
     sandboxHistory,
+    sandboxAttachments,
     sandboxVision,
     sandboxPrds,
     sandboxRoadmap,
@@ -1054,6 +1062,7 @@ export function usePortalState() {
     impactedUnits: TeamName[];
     source?: string;
     requesterNameOverride?: string;
+    attachmentImage?: RequestAttachmentImage | null;
   }) => {
     if (isLive) {
       const res = await api.createRequest({
@@ -1064,6 +1073,9 @@ export function usePortalState() {
         visibility: input.visibility,
         impactedUnits: input.impactedUnits.slice(0, MAX_IMPACTED_UNITS),
         source: input.source ?? 'VitaraRequestPortal',
+        ...(input.attachmentImage
+          ? { attachmentImage: input.attachmentImage }
+          : {}),
       });
       showToast(
         `${res.displayId} submitted · AI Alignment ${res.aiAssessment.alignmentScore}/100 (${res.aiAssessment.alignmentTier})`
@@ -1168,10 +1180,24 @@ export function usePortalState() {
       watchers: input.source === 'Google Form' ? [] : [persona.uid],
       linkedPrdIds: [],
       linkedRoadmapId: null,
+      attachment: input.attachmentImage
+        ? {
+            fileName: input.attachmentImage.fileName,
+            mimeType: input.attachmentImage.mimeType,
+            sizeBytes: input.attachmentImage.sizeBytes,
+          }
+        : null,
     };
 
     setSandboxNextSeq((s) => s + 1);
     setSandboxRequests((prev) => [newRecord, ...prev]);
+    if (input.attachmentImage) {
+      const uploadedImage = input.attachmentImage;
+      setSandboxAttachments((prev) => ({
+        ...prev,
+        [id]: uploadedImage,
+      }));
+    }
     setSandboxHistory((prev) => ({
       ...prev,
       [id]: [
@@ -2402,6 +2428,7 @@ export function usePortalState() {
     }
     setSandboxRequests(SEED_REQUESTS);
     setSandboxHistory(SEED_HISTORY);
+    setSandboxAttachments(PREVIEW_DEFAULTS.attachments);
     setSandboxVision(SEED_VISION);
     setSandboxPrds(SEED_PRDS);
     setSandboxRoadmap(SEED_ROADMAP);
@@ -2866,6 +2893,7 @@ export function usePortalState() {
     signInStagingDummyByEmail,
     signOutStagingDummy,
     sandboxHistory,
+    sandboxAttachments,
     requests,
     liveRequestsLoaded,
     hasLiveVision,
