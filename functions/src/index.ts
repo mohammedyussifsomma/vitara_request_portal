@@ -1099,10 +1099,13 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
     }
 
     const prevLinkedRoadmap = (existing.linkedRoadmapId as string | null) ?? null;
+    // Confidentiality: restricted requests cannot link to shared Roadmap items
     const nextLinkedRoadmap =
-      input.linkedRoadmapId !== undefined
-        ? input.linkedRoadmapId
-        : prevLinkedRoadmap;
+      input.visibility === 'restricted'
+        ? null
+        : input.linkedRoadmapId !== undefined
+          ? input.linkedRoadmapId
+          : prevLinkedRoadmap;
     if (prevLinkedRoadmap !== nextLinkedRoadmap) {
       changes.push({
         field: 'linkedRoadmapId',
@@ -1360,6 +1363,13 @@ export const vrpDeclineRequest = onVrpCall(async (request) => {
         to: '—',
       });
     }
+    if (existing.nextReviewDate) {
+      declineChanges.push({
+        field: 'nextReviewDate',
+        from: String(existing.nextReviewDate),
+        to: '—',
+      });
+    }
     if (Boolean(existing.complianceCheck) !== complianceCheck) {
       declineChanges.push({
         field: 'complianceCheck',
@@ -1534,6 +1544,13 @@ export const vrpWithdrawRequest = onVrpCall(async (request) => {
       withdrawChanges.push({
         field: 'nextReview',
         from: String(existing.nextReview),
+        to: '—',
+      });
+    }
+    if (existing.nextReviewDate) {
+      withdrawChanges.push({
+        field: 'nextReviewDate',
+        from: String(existing.nextReviewDate),
         to: '—',
       });
     }

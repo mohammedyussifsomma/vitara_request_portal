@@ -1010,8 +1010,8 @@ export function buildSeedRequestsWithScores() {
       createdAt: '2026-12-17T10:20:00Z',
       updatedAt: '2026-12-19T15:00:00Z',
       impactedUnitNames: ['Finance', 'Ops', 'Logistics'],
-      linkedPrdIds: ['prd-001', 'prd-003'],
-      linkedRoadmapId: 'rm-l1',
+      linkedPrdIds: [],
+      linkedRoadmapId: null,
     },
     {
       id: 'seed-req-107',

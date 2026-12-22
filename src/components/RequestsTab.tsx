@@ -66,7 +66,6 @@ import {
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import {
   REQUEST_STATUSES,
-  ROLE_LABELS,
   TEAMS,
   type AiSettings,
   type HistoryEntry,
@@ -104,6 +103,7 @@ interface RequestsTabProps {
   persona: ActivePersona;
   isAdmin: boolean;
   isLive: boolean;
+  requestsReady?: boolean;
   canExportData?: boolean;
   openCount: number;
   needsUpdateCount: number;
@@ -214,6 +214,7 @@ export function RequestsTab({
   persona,
   isAdmin,
   isLive,
+  requestsReady = true,
   canExportData = true,
   openCount,
   needsUpdateCount,
@@ -263,7 +264,11 @@ export function RequestsTab({
   const hasOwnRequests = requests.some((r) => r.requesterUid === persona.uid);
 
   useEffect(() => {
-    if (requests.length === 0 || defaultViewAppliedFor.current === persona.uid) {
+    if (
+      !requestsReady ||
+      requests.length === 0 ||
+      defaultViewAppliedFor.current === persona.uid
+    ) {
       return;
     }
     const switchedPersona = defaultViewAppliedFor.current !== null;
@@ -275,7 +280,14 @@ export function RequestsTab({
       showingDefaultMine.current = false;
       setSelectedSignals((prev) => prev.filter((s) => s !== 'mine'));
     }
-  }, [requests.length, persona.uid, persona.role, hasOwnRequests, requestedSignal]);
+  }, [
+    requestsReady,
+    requests.length,
+    persona.uid,
+    persona.role,
+    hasOwnRequests,
+    requestedSignal,
+  ]);
 
   const hasTopFilter =
     search.trim().length > 0 ||

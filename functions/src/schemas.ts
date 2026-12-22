@@ -207,7 +207,8 @@ export const updateRequestSchema = z
       });
     }
     if (
-      (data.status === 'Under review' ||
+      (data.status === 'Submitted' ||
+        data.status === 'Under review' ||
         data.status === 'Backlog' ||
         data.status === 'Planned' ||
         data.status === 'In progress') &&
@@ -218,7 +219,7 @@ export const updateRequestSchema = z
         code: z.ZodIssueCode.custom,
         path: ['nextReview'],
         message:
-          'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.',
+          'Provide either a timing estimate or a next review date for open requests.',
       });
     }
     if (
@@ -595,9 +596,11 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   if (!host) return true;
   if (
     host === 'localhost' ||
+    host === 'metadata' ||
     host === '0.0.0.0' ||
     host === '::' ||
     host === '::1' ||
+    (!host.includes('.') && !host.includes(':')) ||
     host.endsWith('.local') ||
     host.endsWith('.internal') ||
     host.endsWith('.localhost')
@@ -696,7 +699,13 @@ export const upsertConnectorSchema = z
     provider: z.enum(CONNECTOR_PROVIDERS),
     enabled: z.boolean().default(true),
     webhookUrl: z.string().trim().min(12).max(600).optional(),
-    signingSecret: z.string().trim().max(200).nullable().optional(),
+    signingSecret: z
+      .string()
+      .trim()
+      .max(200)
+      .nullable()
+      .optional()
+      .transform((v) => (v === undefined ? undefined : v && v.length > 0 ? v : null)),
     events: z.array(z.enum(AUTOMATION_EVENTS)).min(1).max(7),
     teamFilter: z.union([z.literal('ALL'), z.enum(TEAMS)]).default('ALL'),
   })

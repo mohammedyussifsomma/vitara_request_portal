@@ -93,6 +93,19 @@ async function seedFixtureData() {
       }
     );
 
+    await setDoc(doc(db, 'requests', 'req-restricted-legacy'), {
+      displayId: 'REQ-109',
+      title: 'Legacy restricted doc missing impactedUnitNames',
+      problem: 'Tests defensive list check in rules.',
+      team: 'Finance',
+      requesterUid: 'owner-emp',
+      requesterName: 'Ama Boateng',
+      visibility: 'restricted',
+      status: 'Under review',
+      updatedAt: now,
+      createdAt: now,
+    });
+
     // Orphan history event (parent request doc does NOT exist)
     await setDoc(
       doc(db, 'requests', 'req-missing-parent', 'history', 'h-orphan-1'),
@@ -455,6 +468,7 @@ describe('Firestore Security Rules (Dynamic Emulator Verification)', () => {
     // Admin and Super Admin CAN get restricted request AND run unfiltered list
     for (const db of [adminDb(), superAdminDb()]) {
       await assertSucceeds(getDoc(doc(db, 'requests', 'req-restricted')));
+      await assertSucceeds(getDoc(doc(db, 'requests', 'req-restricted-legacy')));
       await assertSucceeds(
         getDocs(
           query(
@@ -465,6 +479,14 @@ describe('Firestore Security Rules (Dynamic Emulator Verification)', () => {
         )
       );
     }
+
+    // Legacy restricted request missing impactedUnitNames cleanly denies unit_lead and allows owner
+    await assertFails(
+      getDoc(doc(financeLeadDb(), 'requests', 'req-restricted-legacy'))
+    );
+    await assertSucceeds(
+      getDoc(doc(ownerEmpDb(), 'requests', 'req-restricted-legacy'))
+    );
   });
 
   it('enforces history subcollection parent isolation including non-existent parent denial', async () => {

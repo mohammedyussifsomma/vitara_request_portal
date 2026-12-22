@@ -974,7 +974,7 @@ export function ProductHubTab({
                       </p>
                     ) : (
                       items.map((item) => {
-                        const linkedReqs = requests.filter(
+                        const linkedReqs = linkableRequests.filter(
                           (req) =>
                             item.linkedRequestIds.includes(req.id) ||
                             req.linkedRoadmapId === item.id

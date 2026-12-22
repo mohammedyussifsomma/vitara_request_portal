@@ -25,7 +25,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { CONCEPT_EXPLANATIONS, getConceptExplanation } from '@/domain/explanations';
+import { getConceptExplanation } from '@/domain/explanations';
 import {
   PORTAL_LOCALES,
   translateRole,
@@ -1234,14 +1234,14 @@ export function PortalShell() {
                     className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
                     style={{ color: 'var(--header-text)' }}
                   >
-                    <option value="ALL" className="text-black">
+                    <option value="ALL" className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
                       {t('allTeams')}
                     </option>
                     {TEAMS.map((teamName) => (
                       <option
                         key={teamName}
                         value={teamName}
-                        className="text-black"
+                        className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                       >
                         {translateTeam(teamName, lang)}
                       </option>
@@ -1264,11 +1264,11 @@ export function PortalShell() {
                     className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
                     style={{ color: 'var(--header-text)' }}
                   >
-                    <option value="ALL" className="text-black">
+                    <option value="ALL" className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
                       {t('allStatuses')} ({state.requests.length})
                     </option>
                     {REQUEST_STATUSES.map((s) => (
-                      <option key={s} value={s} className="text-black">
+                      <option key={s} value={s} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
                         {translateStatus(s, lang)}
                       </option>
                     ))}
@@ -1328,16 +1328,16 @@ export function PortalShell() {
                       className="min-w-0 flex-1 bg-transparent text-xs font-medium outline-none cursor-pointer"
                       style={{ color: 'var(--header-text)' }}
                     >
-                      <option value="ALL" className="text-black">
+                      <option value="ALL" className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
                         {t('allTiming')}
                       </option>
-                      <option value="committed" className="text-black">
+                      <option value="committed" className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
                         {t('committedDate')}
                       </option>
-                      <option value="provisional" className="text-black">
+                      <option value="provisional" className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
                         {t('estimateProvisional')}
                       </option>
-                      <option value="not_estimated" className="text-black">
+                      <option value="not_estimated" className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
                         {t('notEstimated')}
                       </option>
                     </select>
@@ -1543,6 +1543,7 @@ export function PortalShell() {
             persona={state.persona}
             isAdmin={state.isAdmin}
             isLive={state.isLive}
+            requestsReady={!state.isLive || state.liveRequestsLoaded}
             canExportData={state.canExportData}
             openCount={openCount}
             needsUpdateCount={needsUpdateCount}

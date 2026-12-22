@@ -66,17 +66,49 @@ export function nextWeeklyTriageDate(now: Date = new Date()): string {
   return toIsoDate(today + ahead * DAY_MS);
 }
 
-/** Uses the stated year, or else the first occurrence on or after the anchor. */
+function isValidCalendarDate(iso: string): boolean {
+  if (!ISO_DATE.test(iso)) return false;
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function validUtcDayMs(
+  year: number,
+  month: number,
+  day: number
+): number | null {
+  if (day < 1 || day > 31) return null;
+  const ms = Date.UTC(year, month, day);
+  const dt = new Date(ms);
+  return dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month &&
+    dt.getUTCDate() === day
+    ? ms
+    : null;
+}
+
+/** Uses the stated year, or else the first valid occurrence on or after the anchor. */
 function resolveYear(
-  buildMs: (year: number) => number,
+  buildMs: (year: number) => number | null,
   statedYear: string | undefined,
   anchorDay: number | null
 ): string | null {
-  if (statedYear) return toIsoDate(buildMs(Number(statedYear)));
+  if (statedYear) {
+    const ms = buildMs(Number(statedYear));
+    return ms === null ? null : toIsoDate(ms);
+  }
   if (anchorDay === null) return null;
-  const year = new Date(anchorDay).getUTCFullYear();
-  const thisYear = buildMs(year);
-  return toIsoDate(thisYear >= anchorDay ? thisYear : buildMs(year + 1));
+  const startYear = new Date(anchorDay).getUTCFullYear();
+  for (let offset = 0; offset <= 4; offset++) {
+    const ms = buildMs(startYear + offset);
+    if (ms !== null && ms >= anchorDay) return toIsoDate(ms);
+  }
+  return null;
 }
 
 /**
@@ -96,7 +128,7 @@ export function deriveReviewDate(
   if (!text) return null;
 
   const iso = text.match(/\b\d{4}-\d{2}-\d{2}\b/);
-  if (iso) return iso[0];
+  if (iso) return isValidCalendarDate(iso[0]) ? iso[0] : null;
 
   const anchorDay =
     anchor && !Number.isNaN(anchor.getTime()) ? startOfUtcDay(anchor) : null;
@@ -105,14 +137,22 @@ export function deriveReviewDate(
   if (dayMonth) {
     const day = Number(dayMonth[1]);
     const month = MONTH_INDEX.get(dayMonth[2])!;
-    return resolveYear((y) => Date.UTC(y, month, day), dayMonth[3], anchorDay);
+    return resolveYear(
+      (y) => validUtcDayMs(y, month, day),
+      dayMonth[3],
+      anchorDay
+    );
   }
 
   const monthDay = text.match(MONTH_DAY);
   if (monthDay) {
     const month = MONTH_INDEX.get(monthDay[1])!;
     const day = Number(monthDay[2]);
-    return resolveYear((y) => Date.UTC(y, month, day), monthDay[3], anchorDay);
+    return resolveYear(
+      (y) => validUtcDayMs(y, month, day),
+      monthDay[3],
+      anchorDay
+    );
   }
 
   const monthOnly = text.match(MONTH_ONLY);
@@ -138,7 +178,9 @@ export function resolveReviewDate(
   nextReviewDate: string | null | undefined,
   labelWrittenAt: Date | null
 ): string | null {
-  if (nextReviewDate && ISO_DATE.test(nextReviewDate)) return nextReviewDate;
+  if (nextReviewDate && isValidCalendarDate(nextReviewDate)) {
+    return nextReviewDate;
+  }
   return deriveReviewDate(nextReview, labelWrittenAt);
 }
 

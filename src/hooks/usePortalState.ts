@@ -1385,9 +1385,11 @@ export function usePortalState() {
       });
     }
     const nextLinkedRoadmap =
-      input.linkedRoadmapId !== undefined
-        ? input.linkedRoadmapId
-        : existing.linkedRoadmapId;
+      input.visibility === 'restricted'
+        ? null
+        : input.linkedRoadmapId !== undefined
+          ? input.linkedRoadmapId
+          : existing.linkedRoadmapId;
     if ((existing.linkedRoadmapId ?? null) !== (nextLinkedRoadmap ?? null)) {
       changes.push({
         field: 'linkedRoadmapId',
@@ -1456,10 +1458,7 @@ export function usePortalState() {
       impactedUnitNames: nextUnitNames,
       watchers: nextWatchers,
       linkedPrdIds: nextLinkedPrds,
-      linkedRoadmapId:
-        input.linkedRoadmapId !== undefined
-          ? input.linkedRoadmapId
-          : existing.linkedRoadmapId,
+      linkedRoadmapId: nextLinkedRoadmap,
       latestUpdate: input.reason,
       latestUpdateAt: nowIso,
       latestUpdateBy: persona.displayName,
@@ -1635,6 +1634,13 @@ export function usePortalState() {
         to: '—',
       });
     }
+    if (existing.nextReviewDate) {
+      declineChanges.push({
+        field: 'nextReviewDate',
+        from: existing.nextReviewDate,
+        to: '—',
+      });
+    }
     if (existing.complianceCheck !== complianceCheck) {
       declineChanges.push({
         field: 'complianceCheck',
@@ -1764,6 +1770,13 @@ export function usePortalState() {
       withdrawChanges.push({
         field: 'nextReview',
         from: existing.nextReview,
+        to: '—',
+      });
+    }
+    if (existing.nextReviewDate) {
+      withdrawChanges.push({
+        field: 'nextReviewDate',
+        from: existing.nextReviewDate,
         to: '—',
       });
     }

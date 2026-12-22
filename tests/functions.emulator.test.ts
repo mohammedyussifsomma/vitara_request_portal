@@ -330,6 +330,7 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
       ...reqDocBefore,
       watchers: ['emp-owner-uid', 'unrelated-emp-uid'],
       linkedPrdIds: ['prd-shared-1'],
+      linkedRoadmapId: 'rm-shared-1',
     });
 
     const prdCreated = (await fnExports.vrpUpsertPrd.run({
@@ -372,7 +373,7 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
         visibility: 'restricted',
         impactedUnits: ['Ops'],
         linkedPrdIds: ['prd-shared-1'],
-        linkedRoadmapId: null,
+        linkedRoadmapId: 'rm-shared-1',
         reason: 'Escalated to confidential restricted review.',
       },
     });
@@ -383,6 +384,7 @@ describe('Cloud Functions End-to-End Integration (Live Firestore + Auth Emulator
 
     expect(updatedReq.visibility).toBe('restricted');
     expect(updatedReq.linkedPrdIds).toEqual([]);
+    expect(updatedReq.linkedRoadmapId).toBeNull();
     expect(updatedReq.watchers).toEqual(['emp-owner-uid']);
     expect(updatedPrd.linkedRequestIds).toEqual([]);
     expect(updatedRm.linkedRequestIds).toEqual([]);

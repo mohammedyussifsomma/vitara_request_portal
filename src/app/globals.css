@@ -342,6 +342,40 @@ body {
   color: var(--status-danger-text);
 }
 
+/* Custom sleek green range slider for AI Alignment Score in Tier-2 header */
+input[type='range'].vitara-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(164, 199, 181, 0.35);
+  outline: none;
+}
+
+input[type='range'].vitara-range:focus-visible {
+  box-shadow: 0 0 0 3px rgba(82, 229, 143, 0.35);
+}
+
+input[type='range'].vitara-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--header-accent);
+  border: 2px solid var(--header-bg);
+  cursor: pointer;
+}
+
+input[type='range'].vitara-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--header-accent);
+  border: 2px solid var(--header-bg);
+  cursor: pointer;
+}
+
 /* ==========================================================================
    Motion & Micro-Animations (Hardware-accelerated, Reduced-motion safe)
    ========================================================================== */

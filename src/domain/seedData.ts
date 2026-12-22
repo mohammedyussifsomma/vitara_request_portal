@@ -1146,8 +1146,8 @@ const BASE_SEED_REQUESTS: Omit<RequestRecord, 'aiAssessment'>[] = [
     ],
     impactedUnitNames: ['Finance', 'Ops', 'Logistics'],
     watchers: [SANDBOX_UNIT_LEAD_UID, SANDBOX_ADMIN_UID, SANDBOX_SUPER_ADMIN_UID],
-    linkedPrdIds: ['prd-001', 'prd-003'],
-    linkedRoadmapId: 'rm-l1',
+    linkedPrdIds: [],
+    linkedRoadmapId: null,
   },
   {
     id: 'seed-req-107',

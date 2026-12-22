@@ -42,6 +42,14 @@ describe('review dates', () => {
     expect(deriveReviewDate(label, TUE_22_DEC)).toBe(expected);
   });
 
+  it('rejects impossible calendar dates instead of emitting invalid ISO strings or rolling into the next month', () => {
+    expect(deriveReviewDate('Review on 2027-02-31', TUE_22_DEC)).toBeNull();
+    expect(deriveReviewDate('31 Feb 2027', TUE_22_DEC)).toBeNull();
+    expect(deriveReviewDate('Feb 30, 2027', TUE_22_DEC)).toBeNull();
+    expect(deriveReviewDate('29 Feb 2028', TUE_22_DEC)).toBe('2028-02-29');
+    expect(deriveReviewDate('29 Feb', TUE_22_DEC)).toBe('2028-02-29');
+  });
+
   it('cannot date a label without a year when it does not know when it was written', () => {
     expect(deriveReviewDate('October planning cycle', null)).toBeNull();
     expect(deriveReviewDate('October 2026 planning cycle', null)).toBe(

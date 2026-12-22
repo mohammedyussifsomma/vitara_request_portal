@@ -37,6 +37,7 @@ rules_version = '2';
 //   - timingLabel: string | null (optional, <= 120 chars)
 //   - timingEndDate: string | null (optional, YYYY-MM-DD)
 //   - nextReview: string | null (optional, <= 120 chars)
+//   - nextReviewDate: string | null (optional, YYYY-MM-DD)
 //   - complianceCheck: bool (required)
 //   - complianceNote: string | null (optional, <= 500 chars)
 //   - visibility: string (required, 'team' | 'restricted')

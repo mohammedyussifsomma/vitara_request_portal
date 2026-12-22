@@ -17,6 +17,8 @@ import {
 import {
   googleFormWebhookSchema as backendGoogleFormSchema,
   updateRequestSchema as backendUpdateRequestSchema,
+  upsertConnectorSchema as backendUpsertConnectorSchema,
+  validateConnectorWebhookUrl as backendValidateConnectorWebhookUrl,
 } from '../../../functions/src/schemas';
 import { generateExecutiveDigestWithFirebaseAi } from '@/lib/firebaseAi';
 import { formatValidationError } from '../validation';
@@ -59,6 +61,8 @@ import {
   googleFormWebhookSchema as frontendGoogleFormSchema,
   normalizeWebhookPriority,
   updateRequestSchema as frontendUpdateRequestSchema,
+  upsertConnectorSchema as frontendUpsertConnectorSchema,
+  validateConnectorWebhookUrl as frontendValidateConnectorWebhookUrl,
 } from '../validation';
 import { normalizeDonutSweeps } from '@/components/PortalCharts';
 import { runAssistantTurn, type PortalToolContext } from '@/lib/portalMcp';
@@ -959,5 +963,60 @@ describe('F7, F8, N4, N5, PRD §8, F13: French Chatbot, French AI Scoring, Spec 
     const res = await runAssistantTurn('SPEC-001', [], ctx);
     expect(res.reply).toContain('SPEC-001');
     expect(res.reply).not.toMatch(/Statut\s*:\s*\*\*(Draft|In Review|Approved|Archived)\*\*/);
+  });
+
+  it('PRD §8 & SSRF hardening: requires timing or nextReview for Submitted updates, blocks bare internal hosts, and normalizes empty signingSecret', () => {
+    const submittedWithoutReview = {
+      requestId: 'req-sub-1',
+      status: 'Submitted',
+      timingType: 'not_estimated',
+      timingLabel: null,
+      timingEndDate: null,
+      nextReview: null,
+      priority: 'Not yet assigned',
+      roadmapLink: null,
+      complianceCheck: false,
+      complianceNote: null,
+      visibility: 'team',
+      reason: 'Keeping in Submitted without setting a review cycle.',
+    };
+    const feSub = frontendUpdateRequestSchema.safeParse(submittedWithoutReview);
+    const beSub = backendUpdateRequestSchema.safeParse(submittedWithoutReview);
+    expect(feSub.success).toBe(false);
+    expect(beSub.success).toBe(false);
+    if (!feSub.success) {
+      expect(formatValidationError(feSub.error.issues[0]?.message, 'fr')).toContain(
+        'demandes ouvertes'
+      );
+    }
+
+    for (const badUrl of [
+      'https://metadata/computeMetadata/v1/',
+      'https://redis/webhook',
+      'https://intranet/hooks/test',
+    ]) {
+      expect(
+        frontendValidateConnectorWebhookUrl(badUrl, 'generic_webhook').ok
+      ).toBe(false);
+      expect(
+        backendValidateConnectorWebhookUrl(badUrl, 'generic_webhook').ok
+      ).toBe(false);
+    }
+
+    const connPayload = {
+      name: 'Ops Webhook',
+      provider: 'generic_webhook',
+      enabled: true,
+      webhookUrl: 'https://hooks.zapier.com/hooks/catch/1234/abcd/',
+      signingSecret: '   ',
+      events: ['request.created'],
+      teamFilter: 'ALL',
+    };
+    const feConn = frontendUpsertConnectorSchema.safeParse(connPayload);
+    const beConn = backendUpsertConnectorSchema.safeParse(connPayload);
+    expect(feConn.success).toBe(true);
+    expect(beConn.success).toBe(true);
+    if (feConn.success) expect(feConn.data.signingSecret).toBeNull();
+    if (beConn.success) expect(beConn.data.signingSecret).toBeNull();
   });
 });

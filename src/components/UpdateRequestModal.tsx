@@ -118,7 +118,9 @@ export function UpdateRequestModal({
     );
     setPriority(request.priority);
     setRoadmapLink(request.roadmapLink ?? '');
-    setLinkedRoadmapId(request.linkedRoadmapId ?? '');
+    setLinkedRoadmapId(
+      request.visibility === 'restricted' ? '' : request.linkedRoadmapId ?? ''
+    );
     setLinkedPrdIds(
       request.visibility === 'restricted' ? [] : request.linkedPrdIds ?? []
     );
@@ -227,6 +229,8 @@ export function UpdateRequestModal({
 
     const effectiveLinkedPrdIds =
       visibility === 'restricted' ? [] : linkedPrdIds;
+    const effectiveLinkedRoadmapId =
+      visibility === 'restricted' ? null : linkedRoadmapId || null;
 
     const parsed = updateRequestSchema.safeParse({
       requestId: request.id,
@@ -248,7 +252,7 @@ export function UpdateRequestModal({
       visibility,
       impactedUnits,
       linkedPrdIds: effectiveLinkedPrdIds,
-      linkedRoadmapId: linkedRoadmapId || null,
+      linkedRoadmapId: effectiveLinkedRoadmapId,
       reason,
     });
 
@@ -263,7 +267,7 @@ export function UpdateRequestModal({
         ...parsed.data,
         impactedUnits,
         linkedPrdIds: effectiveLinkedPrdIds,
-        linkedRoadmapId: linkedRoadmapId || null,
+        linkedRoadmapId: effectiveLinkedRoadmapId,
       });
       onClose();
     } catch (err) {
@@ -491,7 +495,8 @@ export function UpdateRequestModal({
               <NativeSelect
                 id={id}
                 wrapperClassName="w-full"
-                value={linkedRoadmapId}
+                disabled={visibility === 'restricted'}
+                value={visibility === 'restricted' ? '' : linkedRoadmapId}
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setLinkedRoadmapId(nextId);
@@ -500,9 +505,13 @@ export function UpdateRequestModal({
                 }}
               >
                 <option value="">
-                  {fr
-                    ? 'Aucun / Texte personnalisé'
-                    : 'None / Custom text'}
+                  {visibility === 'restricted'
+                    ? fr
+                      ? 'Indisponible (demande restreinte)'
+                      : 'Unavailable (restricted request)'
+                    : fr
+                      ? 'Aucun / Texte personnalisé'
+                      : 'None / Custom text'}
                 </option>
                 {roadmap.map((rm) => (
                   <option key={rm.id} value={rm.id}>
@@ -590,6 +599,7 @@ export function UpdateRequestModal({
                 setVisibility(nextVis);
                 if (nextVis === 'restricted') {
                   setLinkedPrdIds([]);
+                  setLinkedRoadmapId('');
                 }
               }}
             >

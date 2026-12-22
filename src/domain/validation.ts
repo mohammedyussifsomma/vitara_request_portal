@@ -179,7 +179,8 @@ export const updateRequestSchema = z
       });
     }
     if (
-      (data.status === 'Under review' ||
+      (data.status === 'Submitted' ||
+        data.status === 'Under review' ||
         data.status === 'Backlog' ||
         data.status === 'Planned' ||
         data.status === 'In progress') &&
@@ -190,7 +191,7 @@ export const updateRequestSchema = z
         code: z.ZodIssueCode.custom,
         path: ['nextReview'],
         message:
-          'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.',
+          'Provide either a timing estimate or a next review date for open requests.',
       });
     }
     if (
@@ -601,9 +602,11 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   if (!host) return true;
   if (
     host === 'localhost' ||
+    host === 'metadata' ||
     host === '0.0.0.0' ||
     host === '::' ||
     host === '::1' ||
+    (!host.includes('.') && !host.includes(':')) ||
     host.endsWith('.local') ||
     host.endsWith('.internal') ||
     host.endsWith('.localhost')
@@ -707,7 +710,13 @@ export const upsertConnectorSchema = z
     provider: z.enum(CONNECTOR_PROVIDERS),
     enabled: z.boolean().default(true),
     webhookUrl: z.string().trim().min(12).max(600).optional(),
-    signingSecret: z.string().trim().max(200).nullable().optional(),
+    signingSecret: z
+      .string()
+      .trim()
+      .max(200)
+      .nullable()
+      .optional()
+      .transform((v) => (v === undefined ? undefined : v && v.length > 0 ? v : null)),
     events: z.array(z.enum(AUTOMATION_EVENTS)).min(1).max(7),
     teamFilter: z.union([z.literal('ALL'), z.enum(TEAMS)]).default('ALL'),
   })
@@ -811,6 +820,7 @@ export function formatValidationError(
     'Provide a timing window or date label for provisional or committed timing.': 'Indiquez un libellé de période ou de date pour une estimation provisoire ou une date confirmée.',
     'Committed delivery dates are only allowed for Planned, In progress, or Done requests — Backlog and unscheduled items cannot imply a delivery commitment.':
       'Les dates confirmées ne sont autorisées que pour les demandes Planifiées, En cours ou Terminées — une demande En réserve ou non planifiée ne peut pas impliquer d’engagement de livraison.',
+    'Provide either a timing estimate or a next review date for open requests.': 'Indiquez soit une estimation de délai, soit une prochaine date de revue pour les demandes ouvertes.',
     'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.': 'Indiquez soit une estimation de délai, soit une prochaine date de revue pour les demandes En examen, En réserve, Planifiées ou En cours.',
     'The next review date has already passed. Choose an upcoming date.': 'La date de prochaine revue est déjà dépassée. Choisissez une date à venir.',
     'Declining a request requires a clear explanation (at least 10 characters).': 'Le refus d’une demande nécessite une explication claire (au moins 10 caractères).',

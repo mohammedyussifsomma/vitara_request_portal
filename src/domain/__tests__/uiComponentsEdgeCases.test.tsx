@@ -622,7 +622,7 @@ describe('UI Component Audit Regressions', () => {
     }
   });
 
-  it('UpdateRequestModal hides & clears linkedPrdIds when visibility is set to restricted', async () => {
+  it('UpdateRequestModal hides & clears linkedPrdIds and linkedRoadmapId when visibility is set to restricted', async () => {
     const teamRecord: RequestRecord = {
       ...SEED_REQUESTS[0],
       id: 'team-with-prd',
@@ -632,6 +632,7 @@ describe('UI Component Audit Regressions', () => {
       nextReview: 'Next weekly triage',
       visibility: 'team',
       linkedPrdIds: [SEED_PRDS[0].id],
+      linkedRoadmapId: SEED_ROADMAP[0].id,
     };
 
     const onSave = vi.fn(async (_input: Record<string, unknown>) => {});
@@ -650,7 +651,7 @@ describe('UI Component Audit Regressions', () => {
       screen.getByRole('button', { name: SEED_PRDS[0].code })
     ).toBeTruthy();
 
-    // Flip visibility to restricted -> PRD picker disappears, confidentiality notice appears
+    // Flip visibility to restricted -> PRD picker disappears, roadmap link clears & disables, confidentiality notice appears
     const selects = document.querySelectorAll('select');
     const visSelect = selects[selects.length - 1] as HTMLSelectElement;
     fireEvent.change(visSelect, { target: { value: 'restricted' } });
@@ -681,6 +682,7 @@ describe('UI Component Audit Regressions', () => {
       requestId: 'team-with-prd',
       visibility: 'restricted',
       linkedPrdIds: [],
+      linkedRoadmapId: null,
     });
   });
 
@@ -795,5 +797,188 @@ describe('UI Component Audit Regressions', () => {
     } finally {
       window.localStorage.removeItem('vitara_portal_locale_v1');
     }
+  });
+
+  it('RequestsTab waits for requestsReady before locking employee default My requests view and preserves Details dialog under stacked Update dialog', async () => {
+    const teamOnly = SEED_REQUESTS.filter((r) => r.requesterUid !== 'emp-live-1').slice(0, 3);
+    const ownRestricted: RequestRecord = {
+      ...SEED_REQUESTS[0],
+      id: 'emp-own-restricted',
+      displayId: 'REQ-888',
+      title: 'My private ops request',
+      requesterUid: 'emp-live-1',
+      visibility: 'restricted',
+    };
+
+    const baseProps = {
+      prds: SEED_PRDS,
+      roadmap: SEED_ROADMAP,
+      vision: SEED_VISION,
+      aiSettings: SEED_AI_SETTINGS,
+      persona: {
+        uid: 'emp-live-1',
+        displayName: 'Live Employee',
+        email: 'emp@vitara.ag',
+        role: 'employee' as const,
+        unit: 'Ops' as const,
+        permissions: [],
+        isLive: true,
+      },
+      isAdmin: false,
+      isLive: true,
+      openCount: 3,
+      needsUpdateCount: 0,
+      avgAlignment: 75,
+      sandboxHistory: SEED_HISTORY,
+      selectedRequestId: null as string | null,
+      onSelectRequest: vi.fn(),
+      search: '',
+      teamFilter: 'ALL',
+      timingFilter: 'ALL' as const,
+      statusFilter: 'ALL' as const,
+      minAiScore: 0,
+      onStatusFilterChange: vi.fn(),
+      onTeamFilterChange: vi.fn(),
+      onResetTopFilters: vi.fn(),
+      onOpenSubmitModal: vi.fn(),
+      onEdit: vi.fn(),
+      onDecline: vi.fn(),
+      onWithdraw: vi.fn(),
+      onToggleWatch: vi.fn(async () => {}),
+      onRespondUnit: vi.fn(async () => {}),
+      onRescore: vi.fn(async () => {}),
+      onDraftPrd: vi.fn(async () => {}),
+      onError: vi.fn(),
+    };
+
+    // Bucket 1 ('team') arrives before bucket 2 ('mine'): requestsReady=false
+    const { rerender } = wrap(
+      React.createElement(RequestsTab, {
+        ...baseProps,
+        requests: teamOnly,
+        requestsReady: false,
+      })
+    );
+    expect(
+      screen
+        .getByRole('button', { name: /^My requests\s+\d+$/i })
+        .getAttribute('aria-pressed')
+    ).toBe('false');
+
+    // Bucket 2 ('mine') arrives and requestsReady becomes true -> switches to My requests
+    rerender(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(RequestsTab, {
+          ...baseProps,
+          requests: [...teamOnly, ownRestricted],
+          requestsReady: true,
+        })
+      )
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole('button', { name: /^My requests\s+\d+$/i })
+          .getAttribute('aria-pressed')
+      ).toBe('true');
+    });
+    expect(document.querySelectorAll('article[data-request-id]').length).toBe(1);
+
+    cleanup();
+
+    // Verify stacked Radix Dialogs: Details open + UpdateRequestModal open -> Escape closes ONLY UpdateRequestModal
+    function StackedDialogHarness() {
+      const target = SEED_REQUESTS[0];
+      const [selectedId, setSelectedId] = React.useState<string | null>(target.id);
+      const [editing, setEditing] = React.useState<RequestRecord | null>(null);
+      return React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(RequestsTab, {
+          ...baseProps,
+          isAdmin: true,
+          isLive: false,
+          persona: { ...baseProps.persona, role: 'admin', isLive: false },
+          requests: SEED_REQUESTS,
+          requestsReady: true,
+          selectedRequestId: selectedId,
+          onSelectRequest: setSelectedId,
+          onEdit: setEditing,
+        }),
+        React.createElement(UpdateRequestModal, {
+          request: editing,
+          prds: SEED_PRDS,
+          roadmap: SEED_ROADMAP,
+          onClose: () => setEditing(null),
+          onSave: vi.fn(async () => {}),
+        })
+      );
+    }
+
+    render(React.createElement(StackedDialogHarness));
+    expect(
+      screen.getByRole('dialog', { name: SEED_REQUESTS[0].title })
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Update request/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('dialog', {
+          name: new RegExp(`Update ${SEED_REQUESTS[0].displayId}`, 'i'),
+        })
+      ).toBeTruthy();
+    });
+
+    // Press Escape -> closes top UpdateRequestModal while Request Details remains open
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', {
+          name: new RegExp(`Update ${SEED_REQUESTS[0].displayId}`, 'i'),
+        })
+      ).toBeNull();
+    });
+    expect(
+      screen.getByRole('dialog', { name: SEED_REQUESTS[0].title })
+    ).toBeTruthy();
+  });
+
+  it('ProductHubTab hides restricted requests from Roadmap cards even if linkedRoadmapId is present', () => {
+    const restrictedLinked: RequestRecord = {
+      ...SEED_REQUESTS[0],
+      id: 'res-linked-rm',
+      displayId: 'REQ-909',
+      visibility: 'restricted',
+      linkedRoadmapId: SEED_ROADMAP[0].id,
+    };
+    const teamLinked: RequestRecord = {
+      ...SEED_REQUESTS[1],
+      id: 'team-linked-rm',
+      displayId: 'REQ-910',
+      visibility: 'team',
+      linkedRoadmapId: SEED_ROADMAP[0].id,
+    };
+
+    wrap(
+      React.createElement(ProductHubTab, {
+        prds: SEED_PRDS,
+        roadmap: SEED_ROADMAP,
+        framework: SEED_FRAMEWORK,
+        requests: [restrictedLinked, teamLinked],
+        aiSettings: SEED_AI_SETTINGS,
+        isAdmin: true,
+        isLive: false,
+        onUpsertPrd: vi.fn(async () => {}),
+        onIngestRoadmap: vi.fn(async () => 0),
+        onUpdateFramework: vi.fn(async () => {}),
+        onJumpToRequest: vi.fn(),
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Roadmap & Import/i }));
+    expect(screen.getByRole('button', { name: 'REQ-910' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'REQ-909' })).toBeNull();
   });
 });
