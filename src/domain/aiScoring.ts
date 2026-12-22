@@ -1,3 +1,4 @@
+import { findRoadmapMatch, formatRoadmapMatch } from './roadmapMatch';
 import type {
   AiAssessment,
   AlignmentTier,
@@ -203,21 +204,11 @@ export function computeDeterministicAlignment(
   );
 
   // 2. Detect Roadmap Overlap
-  let bestRoadmap: { item: RoadmapItem; overlap: number } | null = null;
-  for (const rm of roadmap) {
-    const rmTokens = tokenize(`${rm.title} ${rm.pillar} ${rm.description}`);
-    let hits = 0;
-    for (const t of rmTokens) {
-      if (tokens.has(t)) hits += 1;
-    }
-    if (!bestRoadmap || hits > bestRoadmap.overlap) {
-      bestRoadmap = { item: rm, overlap: hits };
-    }
-  }
-  const roadmapOverlap =
-    bestRoadmap && bestRoadmap.overlap >= 2
-      ? `${bestRoadmap.item.code} · ${bestRoadmap.item.title} (${bestRoadmap.item.quarter})`
-      : null;
+  const roadmapMatch = findRoadmapMatch(
+    expandBilingualText(`${input.title} ${input.problem}`),
+    roadmap
+  );
+  const roadmapOverlap = roadmapMatch ? formatRoadmapMatch(roadmapMatch) : null;
 
   // 3. Detect Compliance Risks
   const complianceHits = COMPLIANCE_TRIGGERS.filter((t) =>
@@ -314,9 +305,6 @@ export function computeDeterministicAlignment(
     rationaleParts.push(
       `Weak direct overlap with ${vision.quarterLabel} top priorities; verify strategic fit during triage.`
     );
-  }
-  if (roadmapOverlap) {
-    rationaleParts.push(`Related roadmap item: ${roadmapOverlap}.`);
   }
   if (impactedUnits.length > 1) {
     rationaleParts.push(

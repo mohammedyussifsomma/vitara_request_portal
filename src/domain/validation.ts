@@ -137,6 +137,7 @@ export const updateRequestSchema = z
     timingLabel: optionalTrimmedString(120),
     timingEndDate: optionalCalendarDate,
     nextReview: optionalTrimmedString(120),
+    nextReviewDate: optionalCalendarDate,
     priority: z.string().trim().min(1).max(80),
     roadmapLink: optionalTrimmedString(160),
     complianceCheck: z.boolean(),
@@ -190,6 +191,20 @@ export const updateRequestSchema = z
         path: ['nextReview'],
         message:
           'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.',
+      });
+    }
+    if (
+      data.status !== 'Declined' &&
+      data.status !== 'Done' &&
+      data.timingType === 'not_estimated' &&
+      data.nextReviewDate &&
+      data.nextReviewDate < new Date().toISOString().slice(0, 10)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['nextReviewDate'],
+        message:
+          'The next review date has already passed. Choose an upcoming date.',
       });
     }
     if (data.status === 'Declined' && data.reason.length < 10) {
@@ -797,6 +812,7 @@ export function formatValidationError(
     'Committed delivery dates are only allowed for Planned, In progress, or Done requests — Backlog and unscheduled items cannot imply a delivery commitment.':
       'Les dates confirmées ne sont autorisées que pour les demandes Planifiées, En cours ou Terminées — une demande En réserve ou non planifiée ne peut pas impliquer d’engagement de livraison.',
     'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.': 'Indiquez soit une estimation de délai, soit une prochaine date de revue pour les demandes En examen, En réserve, Planifiées ou En cours.',
+    'The next review date has already passed. Choose an upcoming date.': 'La date de prochaine revue est déjà dépassée. Choisissez une date à venir.',
     'Declining a request requires a clear explanation (at least 10 characters).': 'Le refus d’une demande nécessite une explication claire (au moins 10 caractères).',
     'Declining requires a reason (at least 10 characters).': 'Le refus nécessite un motif (au moins 10 caractères).',
     'Reason must be 1000 characters or fewer.': 'Le motif doit contenir 1000 caractères maximum.',

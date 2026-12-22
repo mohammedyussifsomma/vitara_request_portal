@@ -1468,6 +1468,9 @@ export function PortalShell() {
               <LogIn className="h-3 w-3" />
               {lang === 'fr' ? 'Écran de connexion test' : 'Test Login Screen'}
             </button>
+            <p className="w-full text-[11px] text-[var(--text-secondary)]">
+              {t('previewSavedNote')}
+            </p>
           </div>
         )}
 
@@ -1670,6 +1673,8 @@ export function PortalShell() {
           <AdminUsersTab
             users={state.users}
             roleInvites={state.roleInvites}
+            superAdminEmails={state.superAdminEmails}
+            primarySuperAdminEmail={state.primarySuperAdminEmail}
             isSuperAdmin={state.isSuperAdmin}
             isStaging={state.isStaging}
             isLive={state.isLive}

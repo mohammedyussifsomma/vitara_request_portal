@@ -20,6 +20,8 @@ import {
   SEED_ROLE_INVITES,
   SEED_USERS,
   SEED_VISION,
+  BOOTSTRAP_SUPER_ADMIN_EMAILS,
+  PRIMARY_SUPER_ADMIN_EMAIL,
   SANDBOX_ADMIN_NAME,
   SANDBOX_ADMIN_UID,
   SANDBOX_EMPLOYEE_NAME,
@@ -32,6 +34,11 @@ import {
   STAGING_DUMMY_PASSWORD,
   type StagingDummyAccount,
 } from '@/domain/seedData';
+import {
+  DEFAULT_NEXT_REVIEW_LABEL,
+  nextWeeklyTriageDate,
+  reviewDateForUpdate,
+} from '@/domain/reviewDate';
 import { computeNeedsUpdate, isOpenStatus } from '@/domain/staleness';
 import { buildSandboxIssuesReport } from '@/domain/seedIssuesData';
 import {
@@ -41,7 +48,6 @@ import {
 import {
   hasPortalPermission,
   PORTAL_PERMISSIONS,
-  PRIMARY_SUPER_ADMIN_EMAIL,
   type AiSettings,
   type AutomationLogEntry,
   type ConnectorPublicConfig,
@@ -84,6 +90,7 @@ import {
   IS_STAGING,
   PORTAL_ENV,
 } from '@/lib/firebase';
+import { loadPreviewState, savePreviewState } from '@/lib/previewStorage';
 
 export type PortalTab =
   | 'requests'
@@ -106,6 +113,28 @@ export interface ActivePersona {
 
 const MAX_IMPACTED_UNITS = 6;
 const STAGING_DUMMY_SESSION_KEY = 'vrp_staging_dummy_account_v1';
+
+const PREVIEW_DEFAULTS = {
+  requests: SEED_REQUESTS,
+  history: SEED_HISTORY,
+  vision: SEED_VISION,
+  prds: SEED_PRDS,
+  roadmap: SEED_ROADMAP,
+  framework: SEED_FRAMEWORK,
+  notifications: SEED_NOTIFICATIONS,
+  intakeLogs: SEED_INTAKE_LOGS,
+  users: SEED_USERS,
+  roleInvites: SEED_ROLE_INVITES,
+  intakeSettings: {
+    googleFormUrl: DEFAULT_VITARA_GOOGLE_FORM_URL,
+    hasSecret: true,
+    updatedAt: '2026-12-20T09:00:00Z',
+  } as IntakeSettings,
+  aiSettings: SEED_AI_SETTINGS,
+  connectors: SEED_CONNECTORS,
+  automationLogs: SEED_AUTOMATION_LOGS,
+  nextSeq: 108,
+};
 
 function parseClaimPermissions(raw: unknown): PortalPermission[] {
   if (!Array.isArray(raw)) return [];
@@ -141,6 +170,8 @@ function getSandboxPersona(
     };
   }
 
+  const findEmail = (uid: string) =>
+    sandboxUsers.find((u) => u.uid === uid)?.email ?? null;
   const findPerms = (uid: string, fallback: PortalPermission[]) =>
     sandboxUsers.find((u) => u.uid === uid)?.permissions ?? fallback;
 
@@ -159,7 +190,7 @@ function getSandboxPersona(
       return {
         uid: SANDBOX_ADMIN_UID,
         displayName: SANDBOX_ADMIN_NAME,
-        email: 'product.lead@vitara.ag',
+        email: findEmail(SANDBOX_ADMIN_UID),
         role: 'admin',
         unit: 'Product Committee',
         permissions: [...PORTAL_PERMISSIONS],
@@ -169,7 +200,7 @@ function getSandboxPersona(
       return {
         uid: SANDBOX_UNIT_LEAD_UID,
         displayName: SANDBOX_UNIT_LEAD_NAME,
-        email: 'senyo.dordzi@vitara.ag',
+        email: findEmail(SANDBOX_UNIT_LEAD_UID),
         role: 'unit_lead',
         unit: 'Finance',
         permissions: findPerms(SANDBOX_UNIT_LEAD_UID, [
@@ -182,7 +213,7 @@ function getSandboxPersona(
       return {
         uid: SANDBOX_EMPLOYEE_UID,
         displayName: SANDBOX_EMPLOYEE_NAME,
-        email: 'ama.boateng@vitara.ag',
+        email: findEmail(SANDBOX_EMPLOYEE_UID),
         role: 'employee',
         unit: 'Ops',
         permissions: findPerms(SANDBOX_EMPLOYEE_UID, []),
@@ -383,11 +414,7 @@ export function usePortalState() {
   const [sandboxRoleInvites, setSandboxRoleInvites] =
     useState<RoleInvite[]>(SEED_ROLE_INVITES);
   const [sandboxIntakeSettings, setSandboxIntakeSettings] =
-    useState<IntakeSettings>({
-      googleFormUrl: DEFAULT_VITARA_GOOGLE_FORM_URL,
-      hasSecret: true,
-      updatedAt: '2026-12-20T09:00:00Z',
-    });
+    useState<IntakeSettings>(PREVIEW_DEFAULTS.intakeSettings);
   const [sandboxAiSettings, setSandboxAiSettings] =
     useState<AiSettings>(SEED_AI_SETTINGS);
   const [sandboxConnectors, setSandboxConnectors] =
@@ -395,7 +422,7 @@ export function usePortalState() {
   const [sandboxAutomationLogs, setSandboxAutomationLogs] = useState<
     AutomationLogEntry[]
   >(SEED_AUTOMATION_LOGS);
-  const [sandboxNextSeq, setSandboxNextSeq] = useState(108);
+  const [sandboxNextSeq, setSandboxNextSeq] = useState(PREVIEW_DEFAULTS.nextSeq);
 
   const [liveRequests, setLiveRequests] = useState<RequestRecord[]>([]);
   const [liveRequestsLoaded, setLiveRequestsLoaded] = useState(false);
@@ -414,6 +441,10 @@ export function usePortalState() {
   const [liveUserEmails, setLiveUserEmails] = useState<Record<string, string>>(
     {}
   );
+  const [liveSuperAdmins, setLiveSuperAdmins] = useState<{
+    primary: string | null;
+    emails: string[];
+  }>({ primary: null, emails: [] });
   const [liveIntakeSettings, setLiveIntakeSettings] =
     useState<IntakeSettings | null>(null);
   const [liveAiSettings, setLiveAiSettings] = useState<AiSettings | null>(null);
@@ -456,7 +487,7 @@ export function usePortalState() {
 
   const clearError = useCallback(() => setErrorBanner(null), []);
 
-  // Hydrate Staging-only dummy login session from localStorage (tree-shaken out of Production builds)
+  // Hydrate Staging-only preview edits and dummy login session from localStorage (tree-shaken out of Production builds)
   useEffect(() => {
     if (
       process.env.NEXT_PUBLIC_PORTAL_ENV !== 'staging' ||
@@ -464,6 +495,24 @@ export function usePortalState() {
     ) {
       setStagingDummyHydrated(true);
       return;
+    }
+    const saved = loadPreviewState(PREVIEW_DEFAULTS);
+    if (saved) {
+      setSandboxRequests(saved.requests);
+      setSandboxHistory(saved.history);
+      setSandboxVision(saved.vision);
+      setSandboxPrds(saved.prds);
+      setSandboxRoadmap(saved.roadmap);
+      setSandboxFramework(saved.framework);
+      setSandboxNotifications(saved.notifications);
+      setSandboxIntakeLogs(saved.intakeLogs);
+      setSandboxUsers(saved.users);
+      setSandboxRoleInvites(saved.roleInvites);
+      setSandboxIntakeSettings(saved.intakeSettings);
+      setSandboxAiSettings(saved.aiSettings);
+      setSandboxConnectors(saved.connectors);
+      setSandboxAutomationLogs(saved.automationLogs);
+      setSandboxNextSeq(saved.nextSeq);
     }
     try {
       const raw = window.localStorage.getItem(STAGING_DUMMY_SESSION_KEY);
@@ -484,6 +533,53 @@ export function usePortalState() {
       setStagingDummyHydrated(true);
     }
   }, []);
+
+  // Save preview edits so a refresh or a shared request link still finds them
+  useEffect(() => {
+    if (
+      process.env.NEXT_PUBLIC_PORTAL_ENV !== 'staging' ||
+      !stagingDummyHydrated
+    ) {
+      return;
+    }
+    savePreviewState(
+      {
+        requests: sandboxRequests,
+        history: sandboxHistory,
+        vision: sandboxVision,
+        prds: sandboxPrds,
+        roadmap: sandboxRoadmap,
+        framework: sandboxFramework,
+        notifications: sandboxNotifications,
+        intakeLogs: sandboxIntakeLogs,
+        users: sandboxUsers,
+        roleInvites: sandboxRoleInvites,
+        intakeSettings: sandboxIntakeSettings,
+        aiSettings: sandboxAiSettings,
+        connectors: sandboxConnectors,
+        automationLogs: sandboxAutomationLogs,
+        nextSeq: sandboxNextSeq,
+      },
+      PREVIEW_DEFAULTS
+    );
+  }, [
+    stagingDummyHydrated,
+    sandboxRequests,
+    sandboxHistory,
+    sandboxVision,
+    sandboxPrds,
+    sandboxRoadmap,
+    sandboxFramework,
+    sandboxNotifications,
+    sandboxIntakeLogs,
+    sandboxUsers,
+    sandboxRoleInvites,
+    sandboxIntakeSettings,
+    sandboxAiSettings,
+    sandboxConnectors,
+    sandboxAutomationLogs,
+    sandboxNextSeq,
+  ]);
 
   const signInStagingDummy = useCallback(
     (accountId: string) => {
@@ -872,6 +968,10 @@ export function usePortalState() {
         .then((res) => {
           setLiveRoleInvites(res.invites);
           setLiveUserEmails(res.userEmails);
+          setLiveSuperAdmins({
+            primary: res.primarySuperAdminEmail ?? null,
+            emails: res.superAdminEmails ?? [],
+          });
         })
         .catch(() => {
           // Non-fatal if callable isn't deployed yet
@@ -879,6 +979,7 @@ export function usePortalState() {
     } else {
       setLiveRoleInvites([]);
       setLiveUserEmails({});
+      setLiveSuperAdmins({ primary: null, emails: [] });
     }
 
     return () => {
@@ -920,6 +1021,12 @@ export function usePortalState() {
     }));
   }, [isLive, liveUsers, liveUserEmails, sandboxUsers]);
   const roleInvites = isLive ? liveRoleInvites : sandboxRoleInvites;
+  const primarySuperAdminEmail = isLive
+    ? liveSuperAdmins.primary
+    : PRIMARY_SUPER_ADMIN_EMAIL;
+  const superAdminEmails = isLive
+    ? liveSuperAdmins.emails
+    : BOOTSTRAP_SUPER_ADMIN_EMAILS;
   const intakeSettings = isLive
     ? {
         googleFormUrl:
@@ -1034,11 +1141,12 @@ export function usePortalState() {
       source: input.source ?? 'VitaraRequestPortal',
       status: 'Submitted',
       priority: input.priority,
-      roadmapLink: aiAssessment.roadmapOverlap,
+      roadmapLink: null, // AI matches stay suggestions until the product team links one
       timingType: 'not_estimated',
       timingLabel: null,
       timingEndDate: null,
-      nextReview: 'Next weekly triage',
+      nextReview: DEFAULT_NEXT_REVIEW_LABEL,
+      nextReviewDate: nextWeeklyTriageDate(),
       complianceCheck: aiAssessment.complianceRisk,
       complianceNote: aiAssessment.complianceHint,
       visibility: input.visibility,
@@ -1132,6 +1240,7 @@ export function usePortalState() {
     timingLabel: string | null;
     timingEndDate: string | null;
     nextReview: string | null;
+    nextReviewDate?: string | null;
     priority: string;
     roadmapLink: string | null;
     complianceCheck: boolean;
@@ -1173,6 +1282,14 @@ export function usePortalState() {
       isTerminalStatus || effectiveTimingType !== 'not_estimated'
         ? null
         : input.nextReview;
+    const effectiveNextReviewDate = reviewDateForUpdate(
+      { label: effectiveNextReview, date: input.nextReviewDate },
+      {
+        label: existing.nextReview,
+        date: existing.nextReviewDate,
+        writtenAt: new Date(existing.latestUpdateAt),
+      }
+    );
 
     const changes: HistoryEntry['changes'] = [];
     if (existing.status !== input.status) {
@@ -1205,6 +1322,13 @@ export function usePortalState() {
         field: 'nextReview',
         from: existing.nextReview ?? '—',
         to: effectiveNextReview ?? '—',
+      });
+    }
+    if ((existing.nextReviewDate ?? null) !== effectiveNextReviewDate) {
+      changes.push({
+        field: 'nextReviewDate',
+        from: existing.nextReviewDate ?? '—',
+        to: effectiveNextReviewDate ?? '—',
       });
     }
     if (existing.priority !== input.priority) {
@@ -1322,6 +1446,7 @@ export function usePortalState() {
       timingLabel: effectiveTimingLabel,
       timingEndDate: effectiveTimingEndDate,
       nextReview: effectiveNextReview,
+      nextReviewDate: effectiveNextReviewDate,
       priority: input.priority,
       roadmapLink: input.roadmapLink,
       complianceCheck: input.complianceCheck,
@@ -1477,6 +1602,7 @@ export function usePortalState() {
       timingLabel: null,
       timingEndDate: null,
       nextReview: null,
+      nextReviewDate: null,
       complianceCheck,
       complianceNote: effectiveComplianceNote,
       latestUpdate: `Declined: ${input.reason}`,
@@ -1610,6 +1736,7 @@ export function usePortalState() {
       timingLabel: null,
       timingEndDate: null,
       nextReview: null,
+      nextReviewDate: null,
       latestUpdate: `Withdrawn by requester: ${reasonText}`,
       latestUpdateAt: nowIso,
       latestUpdateBy: persona.displayName,
@@ -2049,9 +2176,9 @@ export function usePortalState() {
     displayName?: string | null
   ) => {
     const cleanEmail = email.trim().toLowerCase();
-    if (cleanEmail === PRIMARY_SUPER_ADMIN_EMAIL && role !== 'super_admin') {
+    if (cleanEmail === primarySuperAdminEmail && role !== 'super_admin') {
       throw new Error(
-        `Primary Super Admin (${PRIMARY_SUPER_ADMIN_EMAIL}) cannot be demoted.`
+        `Primary Super Admin (${primarySuperAdminEmail}) cannot be demoted.`
       );
     }
     if (
@@ -2215,7 +2342,8 @@ export function usePortalState() {
     setSandboxAiSettings(SEED_AI_SETTINGS);
     setSandboxConnectors(SEED_CONNECTORS);
     setSandboxAutomationLogs(SEED_AUTOMATION_LOGS);
-    setSandboxNextSeq(108);
+    setSandboxIntakeSettings(PREVIEW_DEFAULTS.intakeSettings);
+    setSandboxNextSeq(PREVIEW_DEFAULTS.nextSeq);
     showToast('Preview data restored to Vitara defaults.');
   };
 
@@ -2406,11 +2534,12 @@ export function usePortalState() {
         source: sourceLabel,
         status: 'Submitted',
         priority: row.priority,
-        roadmapLink: aiAssessment.roadmapOverlap,
+        roadmapLink: null, // AI matches stay suggestions until the product team links one
         timingType: 'not_estimated',
         timingLabel: null,
         timingEndDate: null,
-        nextReview: 'Next weekly triage',
+        nextReview: DEFAULT_NEXT_REVIEW_LABEL,
+        nextReviewDate: nextWeeklyTriageDate(),
         complianceCheck: aiAssessment.complianceRisk,
         complianceNote: aiAssessment.complianceHint,
         visibility: row.visibility,
@@ -2677,6 +2806,8 @@ export function usePortalState() {
     intakeLogs,
     users,
     roleInvites,
+    primarySuperAdminEmail,
+    superAdminEmails,
     intakeSettings,
     aiSettings,
     connectors,

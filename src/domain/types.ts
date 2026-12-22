@@ -121,6 +121,7 @@ export interface RequestRecord {
   timingLabel: string | null;
   timingEndDate: string | null; // YYYY-MM-DD
   nextReview: string | null;
+  nextReviewDate?: string | null; // YYYY-MM-DD; absent on records created before it existed
   complianceCheck: boolean;
   complianceNote: string | null;
   visibility: RequestVisibility;
@@ -291,15 +292,6 @@ export interface IntakeSettings {
   hasSecret: boolean;
   updatedAt: string | null;
 }
-
-export const PRIMARY_SUPER_ADMIN_EMAIL = 'mohammedyussif@vitara.ag';
-
-export const BOOTSTRAP_SUPER_ADMIN_EMAILS = [
-  'mohammedyussif@vitara.ag',
-  'francisca@vitara.ag',
-  'benjamin@vitara.ag',
-  'douglas@vitara.ag',
-] as const;
 
 export interface UserProfile {
   uid: string;

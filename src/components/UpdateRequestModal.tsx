@@ -10,6 +10,7 @@ import {
   type TeamName,
   type TimingType,
 } from '@/domain/types';
+import { deriveReviewDate, resolveReviewDate } from '@/domain/reviewDate';
 import {
   formatValidationError,
   PRE_PLANNED_STATUSES,
@@ -33,6 +34,7 @@ interface UpdateRequestModalProps {
     timingLabel: string | null;
     timingEndDate: string | null;
     nextReview: string | null;
+    nextReviewDate?: string | null;
     priority: string;
     roadmapLink: string | null;
     complianceCheck: boolean;
@@ -60,7 +62,8 @@ export function UpdateRequestModal({
   const [timingType, setTimingType] = useState<TimingType>('not_estimated');
   const [timingLabel, setTimingLabel] = useState('');
   const [timingEndDate, setTimingEndDate] = useState('');
-  const [nextReview, setNextReview] = useState('');
+  const [nextReview, setNextReviewLabel] = useState('');
+  const [nextReviewDate, setNextReviewDate] = useState('');
   const [priority, setPriority] = useState('Not yet assigned');
   const [roadmapLink, setRoadmapLink] = useState('');
   const [linkedRoadmapId, setLinkedRoadmapId] = useState<string>('');
@@ -92,7 +95,14 @@ export function UpdateRequestModal({
     setLegacyTimingAdjusted(hasLegacyCommittedOnPrePlanned);
     setTimingLabel(request.timingLabel ?? '');
     setTimingEndDate(request.timingEndDate ?? '');
-    setNextReview(request.nextReview ?? '');
+    setNextReviewLabel(request.nextReview ?? '');
+    setNextReviewDate(
+      resolveReviewDate(
+        request.nextReview,
+        request.nextReviewDate,
+        new Date(request.latestUpdateAt)
+      ) ?? ''
+    );
     setPriority(request.priority);
     setRoadmapLink(request.roadmapLink ?? '');
     setLinkedRoadmapId(request.linkedRoadmapId ?? '');
@@ -107,6 +117,29 @@ export function UpdateRequestModal({
     setError(null);
     setSaving(false);
   }, [request]);
+
+  const storedReviewDate = request
+    ? resolveReviewDate(
+        request.nextReview,
+        request.nextReviewDate,
+        new Date(request.latestUpdateAt)
+      )
+    : null;
+  // Left untouched, an overdue review is saved as is and stays flagged
+  const keepsOverdueReview =
+    storedReviewDate !== null &&
+    nextReviewDate === storedReviewDate &&
+    nextReview === (request?.nextReview ?? '') &&
+    storedReviewDate < new Date().toISOString().slice(0, 10);
+
+  const roadmapSuggestion =
+    request?.aiAssessment?.roadmapOverlap?.slice(0, 160) ?? null;
+
+  // Editing the label proposes the matching calendar date, which stays editable
+  const setNextReview = (label: string) => {
+    setNextReviewLabel(label);
+    setNextReviewDate(deriveReviewDate(label, new Date()) ?? '');
+  };
 
   const isPrePlanned = (PRE_PLANNED_STATUSES as readonly string[]).includes(
     status
@@ -177,7 +210,7 @@ export function UpdateRequestModal({
     const effectiveNextReview =
       isDeclined || isDone || effectiveTimingType !== 'not_estimated'
         ? null
-        : nextReview || null;
+        : nextReview.trim() || nextReviewDate || null;
 
     const effectiveLinkedPrdIds =
       visibility === 'restricted' ? [] : linkedPrdIds;
@@ -191,6 +224,10 @@ export function UpdateRequestModal({
       timingEndDate:
         effectiveTimingType === 'not_estimated' ? null : timingEndDate || null,
       nextReview: effectiveNextReview,
+      nextReviewDate:
+        effectiveNextReview && !keepsOverdueReview
+          ? nextReviewDate || null
+          : null,
       priority,
       roadmapLink: roadmapLink || null,
       complianceCheck,
@@ -374,13 +411,18 @@ export function UpdateRequestModal({
                 </div>
 
                 {timingType === 'not_estimated' ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    <label
+                      htmlFor="next-review-label"
+                      className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                    >
                       {lang === 'fr'
                         ? 'Prochaine date ou cycle de revue'
                         : 'Next review date or cycle'}
                     </label>
                     <input
+                      id="next-review-label"
                       type="text"
                       value={nextReview}
                       onChange={(e) => setNextReview(e.target.value)}
@@ -391,6 +433,31 @@ export function UpdateRequestModal({
                       }
                       className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
                     />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="next-review-date"
+                      className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      {lang === 'fr'
+                        ? 'Signaler si non revue après le'
+                        : 'Flag if not reviewed by'}
+                    </label>
+                    <input
+                      id="next-review-date"
+                      type="date"
+                      value={nextReviewDate}
+                      onChange={(e) => setNextReviewDate(e.target.value)}
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                    />
+                  </div>
+                  {keepsOverdueReview && (
+                    <p className="rounded-xl px-3 py-2 text-[11px] badge-warning sm:col-span-2">
+                      {lang === 'fr'
+                        ? 'Cette revue est en retard. Choisissez une nouvelle date pour retirer le signalement.'
+                        : 'This review is overdue. Choose a new date to clear the flag.'}
+                    </p>
+                  )}
                   </div>
                 ) : (
                   <div className="grid gap-3 sm:grid-cols-2">
@@ -484,6 +551,17 @@ export function UpdateRequestModal({
                   placeholder="e.g., F11 · HR commissions reporting"
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
                 />
+                {roadmapSuggestion && roadmapSuggestion !== roadmapLink && (
+                  <button
+                    type="button"
+                    onClick={() => setRoadmapLink(roadmapSuggestion)}
+                    className="mt-1.5 text-left text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    {lang === 'fr'
+                      ? `Utiliser la suggestion IA : ${roadmapSuggestion}`
+                      : `Use AI suggestion: ${roadmapSuggestion}`}
+                  </button>
+                )}
               </div>
             </div>
 

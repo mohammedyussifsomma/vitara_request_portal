@@ -220,6 +220,7 @@ export function formatHistoryFieldLabel(
     timing: 'Delivery timing',
     timingEndDate: 'Target end date',
     nextReview: 'Next review',
+    nextReviewDate: 'Review by',
     priority: 'Priority',
     roadmapLink: 'Roadmap link',
     complianceCheck: 'Compliance check',
@@ -235,6 +236,7 @@ export function formatHistoryFieldLabel(
     timing: 'Délai prévu',
     timingEndDate: 'Date de fin estimée',
     nextReview: 'Prochaine revue',
+    nextReviewDate: 'Revue au plus tard le',
     priority: 'Priorité',
     roadmapLink: 'Lien feuille de route',
     complianceCheck: 'Vérification conformité',
@@ -502,6 +504,9 @@ export const UI_STRINGS = {
     stagingTestLogin: 'Staging Test Login',
     stagingTestLoginSub:
       'Pick any test account below or sign in with a test email to experience every role.',
+    previewSavedNote:
+      'Sample data. Your changes are saved in this browser only and are not sent to the team.',
+    allRequests: 'All requests',
     switchTestAccount: 'Switch test account',
     protectedWorkspace: 'Protected Vitara Workspace',
     assistantName: 'Vitara Assistant',
@@ -622,6 +627,9 @@ export const UI_STRINGS = {
     stagingTestLogin: 'Connexion de test Staging',
     stagingTestLoginSub:
       'Choisissez un compte de test ci-dessous ou connectez-vous pour tester chaque rôle.',
+    previewSavedNote:
+      'Données d’exemple. Vos modifications sont enregistrées uniquement dans ce navigateur et ne sont pas envoyées à l’équipe.',
+    allRequests: 'Toutes les demandes',
     switchTestAccount: 'Changer de compte test',
     protectedWorkspace: 'Espace Vitara protégé',
     assistantName: 'Assistant Vitara',

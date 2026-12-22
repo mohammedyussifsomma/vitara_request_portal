@@ -19,6 +19,20 @@ import {
   type VisionConfig,
 } from './types';
 
+/**
+ * Preview copy of the super admin list. Live sessions get it from
+ * vrpListRoleInvites so production never ships these emails.
+ */
+export const PRIMARY_SUPER_ADMIN_EMAIL: string | null =
+  'mohammedyussif@vitara.ag';
+
+export const BOOTSTRAP_SUPER_ADMIN_EMAILS: readonly string[] = [
+  'mohammedyussif@vitara.ag',
+  'francisca@vitara.ag',
+  'benjamin@vitara.ag',
+  'douglas@vitara.ag',
+];
+
 export const SANDBOX_EMPLOYEE_UID = 'sandbox-ops-user';
 export const SANDBOX_EMPLOYEE_NAME = 'Ama Boateng';
 export const SANDBOX_UNIT_LEAD_UID = 'sandbox-finance-lead';

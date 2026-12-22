@@ -170,6 +170,7 @@ export const updateRequestSchema = z
     timingLabel: optionalTrimmedString(120),
     timingEndDate: optionalCalendarDate,
     nextReview: optionalTrimmedString(120),
+    nextReviewDate: optionalCalendarDate,
     priority: z.string().trim().min(1).max(80),
     roadmapLink: optionalTrimmedString(160),
     complianceCheck: z.boolean(),
@@ -218,6 +219,20 @@ export const updateRequestSchema = z
         path: ['nextReview'],
         message:
           'Provide either a timing estimate or a next review date for Under review, Backlog, Planned, or In progress requests.',
+      });
+    }
+    if (
+      data.status !== 'Declined' &&
+      data.status !== 'Done' &&
+      data.timingType === 'not_estimated' &&
+      data.nextReviewDate &&
+      data.nextReviewDate < new Date().toISOString().slice(0, 10)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['nextReviewDate'],
+        message:
+          'The next review date has already passed. Choose an upcoming date.',
       });
     }
     if (data.status === 'Declined' && data.reason.length < 10) {

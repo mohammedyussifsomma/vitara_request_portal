@@ -1,8 +1,10 @@
 import type { PortalLang } from './i18n';
+import { resolveReviewDate } from './reviewDate';
 import type { NeedsUpdateInfo, RequestRecord, RequestStatus } from './types';
 
 const TERMINAL_SET = new Set<RequestStatus>(['Done', 'Declined', 'Withdrawn']);
 const NEEDS_TIMING_OR_REVIEW_SET = new Set<RequestStatus>([
+  'Submitted',
   'Under review',
   'Backlog',
   'Planned',
@@ -21,13 +23,16 @@ export function toUtcDateString(date: Date): string {
  * Determines whether an open request requires a Product-team timing or status update:
  * - Terminal requests (Done, Declined, Withdrawn) never require updates.
  * - Provisional or committed timing whose end date has strictly passed triggers an update flag.
- * - Under review / Backlog / Planned / In progress items marked "Not estimated" with no next review date trigger an update flag.
+ * - "Not estimated" items whose next review date has passed trigger an update flag. Free-text review
+ *   labels on older records ("January planning cycle") are dated from when they were last updated.
+ * - Open items marked "Not estimated" with no next review at all trigger an update flag.
  */
 export function computeNeedsUpdate(
   req: Pick<
     RequestRecord,
     'status' | 'timingType' | 'timingEndDate' | 'nextReview'
-  >,
+  > &
+    Partial<Pick<RequestRecord, 'nextReviewDate' | 'latestUpdateAt'>>,
   now: Date = new Date(),
   lang: PortalLang = 'en'
 ): NeedsUpdateInfo {
@@ -63,11 +68,14 @@ export function computeNeedsUpdate(
 
   if (req.timingType === 'not_estimated') {
     const trimmedReview = req.nextReview?.trim() ?? '';
-    if (
-      trimmedReview &&
-      /^\d{4}-\d{2}-\d{2}$/.test(trimmedReview) &&
-      trimmedReview < todayUtc
-    ) {
+    const reviewDate = trimmedReview
+      ? resolveReviewDate(
+          trimmedReview,
+          req.nextReviewDate,
+          req.latestUpdateAt ? new Date(req.latestUpdateAt) : null
+        )
+      : null;
+    if (reviewDate && reviewDate < todayUtc) {
       return {
         needed: true,
         reason:

@@ -512,7 +512,7 @@ export function AuthModal({
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Mohammed Yussif"
+                  placeholder={lang === 'fr' ? 'Prénom et nom' : 'First and last name'}
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 />
               </div>

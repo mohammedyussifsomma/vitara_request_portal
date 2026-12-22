@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -198,7 +198,7 @@ export function RequestsTab({
 }: RequestsTabProps) {
   const { lang, t, formatDate } = useLanguage();
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
-  const [showCharts, setShowCharts] = useState(true);
+  const [showCharts, setShowCharts] = useState(false);
   const [sortBy, setSortBy] = useState<SortMode>('updated');
   const [selectedSignals, setSelectedSignals] = useState<OpSignal[]>([]);
   const [selectedStatuses, setSelectedStatuses] = useState<RequestStatus[]>([]);
@@ -209,6 +209,40 @@ export function RequestsTab({
     setSelectedStatuses([]);
     setSelectedSignals([requestedSignal.signal]);
   }, [requestedSignal]);
+
+  // Employees land on their own requests. This applies once per person and gives
+  // way as soon as they search or filter, so duplicate checks cover everything.
+  const defaultViewAppliedFor = useRef<string | null>(null);
+  const showingDefaultMine = useRef(false);
+  const hasOwnRequests = requests.some((r) => r.requesterUid === persona.uid);
+
+  useEffect(() => {
+    if (requests.length === 0 || defaultViewAppliedFor.current === persona.uid) {
+      return;
+    }
+    const switchedPersona = defaultViewAppliedFor.current !== null;
+    defaultViewAppliedFor.current = persona.uid;
+    if (persona.role === 'employee' && hasOwnRequests && !requestedSignal) {
+      showingDefaultMine.current = true;
+      setSelectedSignals(['mine']);
+    } else if (switchedPersona && showingDefaultMine.current) {
+      showingDefaultMine.current = false;
+      setSelectedSignals((prev) => prev.filter((s) => s !== 'mine'));
+    }
+  }, [requests.length, persona.uid, persona.role, hasOwnRequests, requestedSignal]);
+
+  const hasTopFilter =
+    search.trim().length > 0 ||
+    teamFilter !== 'ALL' ||
+    timingFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    minAiScore > 0;
+
+  useEffect(() => {
+    if (!hasTopFilter || !showingDefaultMine.current) return;
+    showingDefaultMine.current = false;
+    setSelectedSignals((prev) => prev.filter((s) => s !== 'mine'));
+  }, [hasTopFilter]);
 
   const [liveHistory, setLiveHistory] = useState<HistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -518,11 +552,7 @@ export function RequestsTab({
   ]);
 
   const hasActiveFilters =
-    search.trim().length > 0 ||
-    teamFilter !== 'ALL' ||
-    timingFilter !== 'ALL' ||
-    statusFilter !== 'ALL' ||
-    minAiScore > 0 ||
+    hasTopFilter ||
     selectedSignals.length > 0 ||
     selectedStatuses.length > 0;
 
@@ -532,7 +562,16 @@ export function RequestsTab({
     setSelectedStatuses([]);
   };
 
+  const setMineOnly = (mineOnly: boolean) => {
+    showingDefaultMine.current = false;
+    setSelectedSignals((prev) => {
+      const others = prev.filter((s) => s !== 'mine');
+      return mineOnly ? [...others, 'mine'] : others;
+    });
+  };
+
   const toggleSignal = (sig: OpSignal) => {
+    showingDefaultMine.current = false;
     setSelectedSignals((prev) =>
       prev.includes(sig) ? prev.filter((x) => x !== sig) : [...prev, sig]
     );
@@ -784,7 +823,7 @@ export function RequestsTab({
                 <button
                   type="button"
                   onClick={onOpenTutorial}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-[11px] font-semibold text-white/90 transition-colors hover:bg-white/10 cursor-pointer"
+                  className="hidden w-full items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-[11px] font-semibold text-white/90 transition-colors hover:bg-white/10 cursor-pointer lg:flex"
                 >
                   <HelpCircle className="h-3.5 w-3.5 text-[#52e58f]" />
                   {t('takeTour')}
@@ -970,6 +1009,38 @@ export function RequestsTab({
               <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-0.5 font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
                 {filtered.length}
               </span>
+            </div>
+
+            <div className="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-xs">
+              {[
+                { mineOnly: true, label: t('sigMine'), count: counts.mine },
+                {
+                  mineOnly: false,
+                  label: t('allRequests'),
+                  count: requests.length,
+                },
+              ].map((view) => {
+                const active =
+                  selectedSignals.includes('mine') === view.mineOnly;
+                return (
+                  <button
+                    key={view.label}
+                    type="button"
+                    onClick={() => setMineOnly(view.mineOnly)}
+                    aria-pressed={active}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold btn-tactile cursor-pointer ${
+                      active
+                        ? 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {view.label}
+                    <span className="font-mono-tabular text-[11px] opacity-75">
+                      {view.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1813,6 +1884,11 @@ export function RequestsTab({
                             <div className="text-[11px] text-[var(--text-muted)]">
                               {lang === 'fr' ? 'Prochaine revue :' : 'Next review:'}{' '}
                               {req.nextReview}
+                              {req.nextReviewDate &&
+                                req.nextReviewDate !== req.nextReview &&
+                                (lang === 'fr'
+                                  ? ` (au plus tard le ${formatDate(req.nextReviewDate)})`
+                                  : ` (by ${formatDate(req.nextReviewDate)})`)}
                             </div>
                           )}
                         </div>
@@ -1954,6 +2030,14 @@ export function RequestsTab({
                       <p className="mt-2 leading-relaxed text-[var(--text-secondary)]">
                         {req.aiAssessment.rationale}
                       </p>
+                      {req.aiAssessment.roadmapOverlap &&
+                        req.aiAssessment.roadmapOverlap !== req.roadmapLink && (
+                          <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                            {lang === 'fr'
+                              ? `Lien possible avec la feuille de route, non confirmé : ${req.aiAssessment.roadmapOverlap}`
+                              : `Possible roadmap match, not confirmed: ${req.aiAssessment.roadmapOverlap}`}
+                          </p>
+                        )}
 
                       <div className="mt-3 space-y-2">
                         {req.aiAssessment.frameworkBreakdown.map((fb) => (

@@ -76,6 +76,7 @@ function mapRequestDoc(id: string, data: Record<string, unknown>): RequestRecord
     timingLabel: (data.timingLabel as string | null) ?? null,
     timingEndDate: (data.timingEndDate as string | null) ?? null,
     nextReview: (data.nextReview as string | null) ?? null,
+    nextReviewDate: (data.nextReviewDate as string | null) ?? null,
     complianceCheck: Boolean(data.complianceCheck),
     complianceNote: (data.complianceNote as string | null) ?? null,
     visibility: (data.visibility as RequestRecord['visibility']) ?? 'team',
@@ -715,7 +716,13 @@ export const api = {
   listRoleInvites: () =>
     callFn<
       Record<string, never>,
-      { invites: RoleInvite[]; userEmails: Record<string, string> }
+      {
+        invites: RoleInvite[];
+        userEmails: Record<string, string>;
+        // Missing until the matching Cloud Functions version is deployed
+        primarySuperAdminEmail?: string;
+        superAdminEmails?: string[];
+      }
     >('vrpListRoleInvites', {}),
   deleteRoleInvite: (inviteId: string) =>
     callFn<{ inviteId: string }, { ok: boolean }>('vrpDeleteRoleInvite', {

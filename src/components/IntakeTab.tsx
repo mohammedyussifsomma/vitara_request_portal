@@ -237,8 +237,8 @@ export function IntakeTab({
   const [savingConfig, setSavingConfig] = useState(false);
   const [configError, setConfigError] = useState<string | null>(null);
 
-  const [simRequester, setSimRequester] = useState('Kofi Mensah');
-  const [simEmail, setSimEmail] = useState('kofi.mensah@vitara.ag');
+  const [simRequester, setSimRequester] = useState('Sample Requester');
+  const [simEmail, setSimEmail] = useState('sample.requester@vitara.ag');
   const [simTeam, setSimTeam] = useState<TeamName>('Logistics');
   const [simProblem, setSimProblem] = useState(
     'Warehouse bag transfers between regional depots take manual spreadsheets to reconcile against inbound receipts.'

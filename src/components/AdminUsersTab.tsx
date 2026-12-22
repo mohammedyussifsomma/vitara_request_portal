@@ -15,10 +15,8 @@ import {
 } from 'lucide-react';
 import { translateRole, translateTeam } from '@/domain/i18n';
 import {
-  BOOTSTRAP_SUPER_ADMIN_EMAILS,
   PORTAL_PERMISSION_META,
   PORTAL_PERMISSIONS,
-  PRIMARY_SUPER_ADMIN_EMAIL,
   TEAMS,
   USER_ROLES,
   type PortalPermission,
@@ -37,6 +35,8 @@ import { useLanguage } from './LanguageProvider';
 interface AdminUsersTabProps {
   users: UserProfile[];
   roleInvites: RoleInvite[];
+  superAdminEmails?: readonly string[];
+  primarySuperAdminEmail?: string | null;
   isSuperAdmin: boolean;
   isStaging: boolean;
   isLive: boolean;
@@ -84,6 +84,8 @@ const PERMISSION_LABELS_FR: Record<
 export function AdminUsersTab({
   users,
   roleInvites,
+  superAdminEmails = [],
+  primarySuperAdminEmail = null,
   isSuperAdmin,
   isStaging,
   isLive,
@@ -111,7 +113,8 @@ export function AdminUsersTab({
   const isSelectedRoleAdmin = role === 'admin' || role === 'super_admin';
   const needsStagingAuthConfirm = isStaging && isLive;
   const isPrimaryTarget =
-    email.trim().toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL;
+    primarySuperAdminEmail !== null &&
+    email.trim().toLowerCase() === primarySuperAdminEmail;
 
   const handleRoleChange = (nextRole: UserRole) => {
     setRole(nextRole);
@@ -251,6 +254,7 @@ export function AdminUsersTab({
           </div>
 
           {/* Bootstrap Super Admins Summary */}
+          {superAdminEmails.length > 0 && (
           <div className="rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5 text-xs space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-[var(--accent)]">
               <Crown className="h-3.5 w-3.5" />
@@ -259,8 +263,8 @@ export function AdminUsersTab({
                 : 'Configured Vitara Super Admins'}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {BOOTSTRAP_SUPER_ADMIN_EMAILS.map((saEmail) => {
-                const isPrimary = saEmail === PRIMARY_SUPER_ADMIN_EMAIL;
+              {superAdminEmails.map((saEmail) => {
+                const isPrimary = saEmail === primarySuperAdminEmail;
                 return (
                   <span
                     key={saEmail}
@@ -277,6 +281,7 @@ export function AdminUsersTab({
               })}
             </div>
           </div>
+          )}
 
           {isSuperAdmin ? (
             <form onSubmit={handleAssign} className="space-y-3">
@@ -324,7 +329,7 @@ export function AdminUsersTab({
                       const val = e.target.value;
                       setEmail(val);
                       if (
-                        val.trim().toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL
+                        val.trim().toLowerCase() === primarySuperAdminEmail
                       ) {
                         setRole('super_admin');
                         setPermissions([...PORTAL_PERMISSIONS]);
@@ -344,7 +349,7 @@ export function AdminUsersTab({
                     type="text"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder={lang === 'fr' ? 'ex. Aminata Diallo' : 'e.g., Aminata Diallo'}
+                    placeholder={lang === 'fr' ? 'Prénom et nom' : 'First and last name'}
                     className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                   />
                 </div>
@@ -359,8 +364,8 @@ export function AdminUsersTab({
               {isPrimaryTarget && (
                 <div className="rounded-xl px-3 py-2 text-[11px] badge-accent">
                   {lang === 'fr'
-                    ? `${PRIMARY_SUPER_ADMIN_EMAIL} est le Super Admin principal protégé et ne peut pas être rétrogradé.`
-                    : `${PRIMARY_SUPER_ADMIN_EMAIL} is the protected Primary Super Admin and cannot be demoted.`}
+                    ? `${primarySuperAdminEmail} est le Super Admin principal protégé et ne peut pas être rétrogradé.`
+                    : `${primarySuperAdminEmail} is the protected Primary Super Admin and cannot be demoted.`}
                 </div>
               )}
 
@@ -483,19 +488,12 @@ export function AdminUsersTab({
             <div className="rounded-2xl p-3.5 text-xs badge-warning">
               {lang === 'fr' ? (
                 <>
-                  Seuls les Super Admins (
-                  <span className="font-mono-tabular font-semibold">
-                    {PRIMARY_SUPER_ADMIN_EMAIL}
-                  </span>
-                  ) peuvent attribuer ou modifier les rôles.
+                  Seuls les Super Admins peuvent attribuer ou modifier les
+                  rôles.
                 </>
               ) : (
                 <>
-                  Only Super Admins (
-                  <span className="font-mono-tabular font-semibold">
-                    {PRIMARY_SUPER_ADMIN_EMAIL}
-                  </span>
-                  ) can assign or revoke user roles.
+                  Only Super Admins can assign or revoke user roles.
                 </>
               )}
             </div>
@@ -752,7 +750,8 @@ export function AdminUsersTab({
                     u.role === 'admin' || u.role === 'super_admin';
                   const rowPerms = u.permissions ?? [];
                   const isPrimaryUser =
-                    u.email?.toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL;
+                    primarySuperAdminEmail !== null &&
+                    u.email?.toLowerCase() === primarySuperAdminEmail;
                   return (
                     <div
                       key={u.uid}

@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  findRoadmapMatch,
+  formatRoadmapMatch,
+  resolveSuggestedRoadmap,
+} from './roadmapMatch';
 import { TEAMS, type TeamName } from './schemas';
 
 export interface VisionPriority {
@@ -305,21 +310,11 @@ export function computeDeterministicAlignment(
     Math.max(22, 24 + priorityScoreAccumulator)
   );
 
-  let bestRoadmap: { item: RoadmapContextItem; overlap: number } | null = null;
-  for (const rm of roadmap) {
-    const rmTokens = tokenize(`${rm.title} ${rm.pillar} ${rm.description}`);
-    let hits = 0;
-    for (const t of rmTokens) {
-      if (tokens.has(t)) hits += 1;
-    }
-    if (!bestRoadmap || hits > bestRoadmap.overlap) {
-      bestRoadmap = { item: rm, overlap: hits };
-    }
-  }
-  const roadmapOverlap =
-    bestRoadmap && bestRoadmap.overlap >= 2
-      ? `${bestRoadmap.item.code} · ${bestRoadmap.item.title} (${bestRoadmap.item.quarter})`
-      : null;
+  const roadmapMatch = findRoadmapMatch(
+    expandBilingualText(`${input.title} ${input.problem}`),
+    roadmap
+  );
+  const roadmapOverlap = roadmapMatch ? formatRoadmapMatch(roadmapMatch) : null;
 
   const complianceHits = COMPLIANCE_TRIGGERS.filter((t) =>
     t.pattern.test(combined)
@@ -411,9 +406,6 @@ export function computeDeterministicAlignment(
     rationaleParts.push(
       `Weak direct overlap with ${vision.quarterLabel} top priorities; verify strategic fit during triage.`
     );
-  }
-  if (roadmapOverlap) {
-    rationaleParts.push(`Related roadmap item: ${roadmapOverlap}.`);
   }
   if (impactedUnits.length > 1) {
     rationaleParts.push(
@@ -542,7 +534,7 @@ Return STRICT JSON matching this schema:
   "impactedUnits": ("Logistics"|"Finance"|"Ops"|"BD"|"Conservation"|"Product Committee"|"Engineering"|"Other")[],
   "complianceRisk": boolean,
   "complianceHint": string | null,
-  "roadmapOverlap": string | null,
+  "roadmapOverlap": string | null (exact code and title of a listed roadmap item that already covers this same work, otherwise null),
   "frameworkScores": [{ "criterion": string, "score": number (0-100) }],
   "rationale": string (max 2 sentences)
 }
@@ -681,6 +673,12 @@ Problem: ${safeProblem}
       frameworkBreakdown = reconcileBreakdown(frameworkBreakdown, finalScore);
     }
 
+    // A null from the model is a real answer: never fall back to the word matcher
+    const suggestedRoadmap = resolveSuggestedRoadmap(
+      parsed.data.roadmapOverlap,
+      roadmap
+    );
+
     return {
       ...baseline,
       alignmentScore: finalScore,
@@ -690,7 +688,9 @@ Problem: ${safeProblem}
       impactedUnits: mergedUnits,
       complianceRisk: parsed.data.complianceRisk || baseline.complianceRisk,
       complianceHint: parsed.data.complianceHint ?? baseline.complianceHint,
-      roadmapOverlap: parsed.data.roadmapOverlap ?? baseline.roadmapOverlap,
+      roadmapOverlap: suggestedRoadmap
+        ? formatRoadmapMatch(suggestedRoadmap)
+        : null,
       frameworkBreakdown,
       rationale: parsed.data.rationale,
       engine: engineLabel,

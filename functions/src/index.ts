@@ -33,6 +33,12 @@ import {
   PRIMARY_SUPER_ADMIN_EMAIL,
   shouldBootstrapPromoteSuperAdmin,
 } from './rbacHelpers';
+import {
+  DEFAULT_NEXT_REVIEW_LABEL,
+  nextWeeklyTriageDate,
+  resolveReviewDate,
+  reviewDateForUpdate,
+} from './reviewDate';
 import { parseRoadmapText } from './roadmapParser';
 import {
   analyzeReportedIssuesSchema,
@@ -809,11 +815,12 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       source: canonicalSource,
       status: 'Submitted',
       priority: input.priority,
-      roadmapLink: aiAssessment.roadmapOverlap,
+      roadmapLink: null, // AI matches stay suggestions until the product team links one
       timingType: 'not_estimated',
       timingLabel: null,
       timingEndDate: null,
-      nextReview: 'Next weekly triage',
+      nextReview: DEFAULT_NEXT_REVIEW_LABEL,
+      nextReviewDate: nextWeeklyTriageDate(),
       complianceCheck: aiAssessment.complianceRisk,
       complianceNote: aiAssessment.complianceHint,
       visibility: input.visibility,
@@ -876,7 +883,7 @@ export const vrpCreateRequest = onVrpCall(async (request) => {
       team: input.team,
       status: 'Submitted',
       timing: 'Not estimated',
-      nextReview: 'Next weekly triage',
+      nextReview: DEFAULT_NEXT_REVIEW_LABEL,
       aiScore: aiAssessment.alignmentScore,
       summary: `Submitted by ${caller.displayName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
       requesterName: caller.displayName,
@@ -934,6 +941,14 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       isTerminalStatus || effectiveTimingType !== 'not_estimated'
         ? null
         : input.nextReview;
+    const effectiveNextReviewDate = reviewDateForUpdate(
+      { label: effectiveNextReview, date: input.nextReviewDate },
+      {
+        label: existing.nextReview as string | null,
+        date: existing.nextReviewDate as string | null,
+        writtenAt: toDateOrNull(existing.latestUpdateAt),
+      }
+    );
 
     const changes: Array<{ field: string; from: string; to: string }> = [];
 
@@ -970,6 +985,13 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
         field: 'nextReview',
         from: existing.nextReview ?? '—',
         to: effectiveNextReview ?? '—',
+      });
+    }
+    if ((existing.nextReviewDate ?? null) !== effectiveNextReviewDate) {
+      changes.push({
+        field: 'nextReviewDate',
+        from: existing.nextReviewDate ?? '—',
+        to: effectiveNextReviewDate ?? '—',
       });
     }
 
@@ -1162,6 +1184,7 @@ export const vrpUpdateRequest = onVrpCall(async (request) => {
       timingLabel: effectiveTimingLabel,
       timingEndDate: effectiveTimingEndDate,
       nextReview: effectiveNextReview,
+      nextReviewDate: effectiveNextReviewDate,
       priority: input.priority,
       roadmapLink: input.roadmapLink,
       complianceCheck: input.complianceCheck,
@@ -1358,6 +1381,7 @@ export const vrpDeclineRequest = onVrpCall(async (request) => {
       timingLabel: null,
       timingEndDate: null,
       nextReview: null,
+      nextReviewDate: null,
       complianceCheck,
       complianceNote: effectiveComplianceNote,
       latestUpdate: `Declined: ${input.reason}`,
@@ -1475,6 +1499,7 @@ export const vrpWithdrawRequest = onVrpCall(async (request) => {
       timingLabel: null,
       timingEndDate: null,
       nextReview: null,
+      nextReviewDate: null,
       latestUpdate: isAdminWithdrawingExternalIntake && !isOwner
         ? `Withdrawn (on behalf of requester): ${reasonText}`
         : `Withdrawn by requester: ${reasonText}`,
@@ -2178,7 +2203,12 @@ export const vrpListRoleInvites = onVrpCall(async (request) => {
     }
   }
 
-  return { invites, userEmails };
+  return {
+    invites,
+    userEmails,
+    primarySuperAdminEmail: PRIMARY_SUPER_ADMIN_EMAIL,
+    superAdminEmails: [...getBootstrapEmails()],
+  };
 });
 
 export const vrpDeleteRoleInvite = onVrpCall(async (request) => {
@@ -2713,11 +2743,12 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       sourceResponseId: input.formResponseId ?? null,
       status: 'Submitted',
       priority: input.priority,
-      roadmapLink: aiAssessment.roadmapOverlap,
+      roadmapLink: null, // AI matches stay suggestions until the product team links one
       timingType: 'not_estimated',
       timingLabel: null,
       timingEndDate: null,
-      nextReview: 'Next weekly triage',
+      nextReview: DEFAULT_NEXT_REVIEW_LABEL,
+      nextReviewDate: nextWeeklyTriageDate(),
       complianceCheck: aiAssessment.complianceRisk,
       complianceNote: aiAssessment.complianceHint,
       visibility: 'team',
@@ -2784,7 +2815,7 @@ export const vrpGoogleFormWebhook = onVrpRequest(async (req, res) => {
       team: resolvedTeam,
       status: 'Submitted',
       timing: 'Not estimated',
-      nextReview: 'Next weekly triage',
+      nextReview: DEFAULT_NEXT_REVIEW_LABEL,
       aiScore: aiAssessment.alignmentScore,
       summary: `Google Form submission by ${requesterName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
       requesterName,
@@ -3042,11 +3073,12 @@ export const vrpBulkImportRequests = onVrpCall(async (request) => {
         source: input.sourceLabel,
         status: 'Submitted',
         priority: row.priority,
-        roadmapLink: aiAssessment.roadmapOverlap,
+        roadmapLink: null, // AI matches stay suggestions until the product team links one
         timingType: 'not_estimated',
         timingLabel: null,
         timingEndDate: null,
-        nextReview: 'Next weekly triage',
+        nextReview: DEFAULT_NEXT_REVIEW_LABEL,
+        nextReviewDate: nextWeeklyTriageDate(),
         complianceCheck: aiAssessment.complianceRisk,
         complianceNote: aiAssessment.complianceHint,
         visibility: row.visibility,
@@ -3343,6 +3375,10 @@ export const vrpImportGoogleDoc = onVrpCall(async (request) => {
   };
 });
 
+function toDateOrNull(value: unknown): Date | null {
+  return value instanceof Timestamp ? value.toDate() : null;
+}
+
 async function executeStalenessSweep(actorName: string) {
   const openStatuses = ['Submitted', 'Under review', 'Backlog', 'Planned', 'In progress'];
   const snap = await db
@@ -3372,14 +3408,21 @@ async function executeStalenessSweep(actorName: string) {
       Boolean(timingEndDate) &&
       timingEndDate! < todayUtc;
     const trimmedReview = nextReview?.trim() ?? '';
+    const reviewDate = trimmedReview
+      ? resolveReviewDate(
+          trimmedReview,
+          (d.nextReviewDate as string | null) ?? null,
+          toDateOrNull(d.latestUpdateAt)
+        )
+      : null;
     const reviewDatePassed =
       timingType === 'not_estimated' &&
-      /^\d{4}-\d{2}-\d{2}$/.test(trimmedReview) &&
-      trimmedReview < todayUtc;
+      reviewDate !== null &&
+      reviewDate < todayUtc;
     const missingTiming =
       timingType === 'not_estimated' &&
       !trimmedReview &&
-      ['Under review', 'Backlog', 'Planned', 'In progress'].includes(status);
+      openStatuses.includes(status);
 
     if (datePassed || reviewDatePassed || missingTiming) {
       staleList.push({
@@ -3610,11 +3653,12 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
         source: 'Google Chat',
         status: 'Submitted',
         priority: 'Not yet assigned',
-        roadmapLink: aiAssessment.roadmapOverlap,
+        roadmapLink: null, // AI matches stay suggestions until the product team links one
         timingType: 'not_estimated',
         timingLabel: null,
         timingEndDate: null,
-        nextReview: 'Next weekly triage',
+        nextReview: DEFAULT_NEXT_REVIEW_LABEL,
+        nextReviewDate: nextWeeklyTriageDate(),
         complianceCheck: aiAssessment.complianceRisk,
         complianceNote: aiAssessment.complianceHint,
         visibility: 'team',
@@ -3677,7 +3721,7 @@ export const vrpGoogleChatWebhook = onVrpRequest(async (req, res) => {
         team,
         status: 'Submitted',
         timing: 'Not estimated',
-        nextReview: 'Next weekly triage',
+        nextReview: DEFAULT_NEXT_REVIEW_LABEL,
         aiScore: aiAssessment.alignmentScore,
         summary: `Submitted from Google Chat by ${senderName}. AI alignment: ${aiAssessment.alignmentScore}/100 (${aiAssessment.alignmentTier}).`,
         requesterName: senderName,
