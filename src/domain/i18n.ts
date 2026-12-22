@@ -444,8 +444,7 @@ export const UI_STRINGS = {
     portalTour: 'Interactive portal tour',
     showChecklist: 'Show Getting Started checklist',
     hideChecklist: 'Hide Getting Started checklist',
-    switchToProd: 'Switch to Production',
-    openStaging: 'Open Staging Site',
+    switchToProd: 'Open Vitara Portal',
     signOut: 'Sign out',
     signInStaging: 'Sign in to Staging',
     trackedRequests: 'Tracked requests',
@@ -481,7 +480,6 @@ export const UI_STRINGS = {
     emptyRequestsSub:
       'Try broadening your search, lowering the minimum AI alignment slider, or clearing filters.',
     clearAllFilters: 'Clear all filters',
-    authProdBadge: 'Production Workspace',
     authTitle: 'Vitara Request Portal',
     authSub: 'Sign in with your verified @vitara.ag or @sommalife.com account.',
     continueGoogle: 'Continue with Google',
@@ -562,8 +560,7 @@ export const UI_STRINGS = {
     portalTour: 'Visite guidée du portail',
     showChecklist: 'Afficher la liste de démarrage',
     hideChecklist: 'Masquer la liste de démarrage',
-    switchToProd: 'Passer en Production',
-    openStaging: 'Ouvrir le site Staging',
+    switchToProd: 'Ouvrir le Portail Vitara',
     signOut: 'Se déconnecter',
     signInStaging: 'Se connecter en Staging',
     trackedRequests: 'Demandes suivies',
@@ -599,7 +596,6 @@ export const UI_STRINGS = {
     emptyRequestsSub:
       'Élargissez votre recherche, réduisez le seuil IA minimum ou réinitialisez les filtres.',
     clearAllFilters: 'Effacer les filtres',
-    authProdBadge: 'Espace de Production',
     authTitle: 'Portail des Demandes Vitara',
     authSub:
       'Connectez-vous avec votre compte vérifié @vitara.ag ou @sommalife.com.',

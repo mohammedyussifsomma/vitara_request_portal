@@ -4,7 +4,6 @@ import { useState } from 'react';
 import {
   Lock,
   MailCheck,
-  ShieldCheck,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
@@ -167,11 +166,6 @@ export function ProductionAuthGate({
               alt="VITARA"
               className="h-4 w-auto object-contain"
             />
-          </div>
-
-          <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold badge-success">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            {t('authProdBadge')}
           </div>
 
           <h1 className="font-serif-editorial text-2xl font-medium tracking-tight text-[var(--text-primary)]">
